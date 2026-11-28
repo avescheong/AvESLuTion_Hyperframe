@@ -15,6 +15,7 @@ export type EmbedFramework = 'html5' | 'iframe' | 'react' | 'webcomponent';
 export type DeliveryMode = 'cdn' | 'inline';
 export type EmbedPlacement = 'scroll-backdrop' | 'inline-frame';
 export type BackdropMotionMode = 'scroll-scrub' | 'ambient-loop';
+export type ScrollEngineMode = 'frame-sequence' | 'video-scrub';
 export type CameraPresetId =
   | 'dolly-zoom'
   | 'pull-reveal'
@@ -59,8 +60,13 @@ export interface ConversionSettings {
   fallbackChain: boolean;
   blurUpPlaceholder: boolean;
   loadingStrategy: LoadingStrategy;
-  // Scroll-background cinematic & camera rig controls
+  // Scroll-background cinematic, frame sequence & camera rig controls
   backdropMotion: BackdropMotionMode;
+  scrollEngine: ScrollEngineMode;
+  sequenceFrameCount: number; // 24 - 300 frames
+  scrollDamping: number; // 0 - 100 inertia smoothness %
+  scrollRunwayVh: number; // 150 - 600 vh scroll length
+  frameBlending: boolean; // cross-frame optical sub-frame blend
   scrimStyle: ScrimStyle;
   scrimOpacity: number; // 0 - 85
   cameraPreset: CameraPresetId;
@@ -163,4 +169,12 @@ export interface ScrollBackdropState {
   translateYPercent: number;
   translateXPercent: number;
   rotateDeg: number;
+}
+
+export interface SequenceFrameState {
+  frameIndex: number;
+  nextFrameIndex: number;
+  frameNumber: number;
+  totalFrames: number;
+  blendAlpha: number;
 }

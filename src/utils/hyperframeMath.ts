@@ -14,6 +14,7 @@ import type {
   ResizePresetId,
   ScrimStyle,
   ScrollBackdropState,
+  SequenceFrameState,
 } from '../types/hyperframe';
 
 export const RESIZE_PRESETS: ResizePreset[] = [
@@ -270,6 +271,72 @@ export function calculateScrollBackdropState(
   };
 }
 
+export const SEQUENCE_FRAME_PRESETS = [60, 120, 180, 240] as const;
+
+export function calculateLerpFactor(dampingPct: number): number {
+  const d = Number.isFinite(dampingPct) ? Math.max(0, Math.min(100, dampingPct)) : 75;
+  if (d <= 0) return 1;
+  // Exponential feel: 50% -> ~0.22, 75% -> ~0.11, 100% -> 0.045 ultra-silky steadicam
+  const normalized = d / 100;
+  return Number(Math.max(0.045, Math.pow(1 - normalized * 0.78, 2.2)).toFixed(4));
+}
+
+export function stepSmoothedProgress(
+  current: number,
+  target: number,
+  dampingPct: number,
+  dtMs = 16.67
+): number {
+  const safeTarget = Number.isFinite(target) ? Math.max(0, Math.min(1, target)) : 0;
+  const safeCurrent = Number.isFinite(current) ? Math.max(0, Math.min(1, current)) : safeTarget;
+  const delta = safeTarget - safeCurrent;
+  if (Math.abs(delta) < 0.00025 || dampingPct <= 0) {
+    return safeTarget;
+  }
+  const baseLerp = calculateLerpFactor(dampingPct);
+  const clampedDt = Math.max(4, Math.min(64, Number.isFinite(dtMs) ? dtMs : 16.67));
+  const frameAdjusted = 1 - Math.pow(1 - baseLerp, clampedDt / 16.67);
+  return Math.max(0, Math.min(1, safeCurrent + delta * frameAdjusted));
+}
+
+export function calculateSequenceFrameState(
+  progress: number,
+  totalFrames: number,
+  enableBlending = true
+): SequenceFrameState {
+  const safeTotal = Math.max(2, Math.min(600, Math.round(Number.isFinite(totalFrames) ? totalFrames : 120)));
+  const p = Number.isFinite(progress) ? Math.max(0, Math.min(1, progress)) : 0;
+  const exact = p * (safeTotal - 1);
+  const frameIndex = Math.min(safeTotal - 1, Math.floor(exact));
+  const nextFrameIndex = Math.min(safeTotal - 1, frameIndex + 1);
+  const rawFrac = exact - frameIndex;
+  const blendAlpha = enableBlending ? Math.round(rawFrac * 1000) / 1000 : 0;
+
+  return {
+    frameIndex,
+    nextFrameIndex,
+    frameNumber: frameIndex + 1,
+    totalFrames: safeTotal,
+    blendAlpha,
+  };
+}
+
+export function estimateSequencePayloadBytes(
+  posterBytes: number,
+  totalFrames: number,
+  qualityPct: number
+): { totalBytes: number; perFrameBytes: number } {
+  const safeFrames = Math.max(1, Math.round(Number.isFinite(totalFrames) ? totalFrames : 120));
+  const safePoster = Math.max(4096, Number.isFinite(posterBytes) ? posterBytes : 32_000);
+  const qFactor = 0.45 + (Math.max(10, Math.min(100, qualityPct)) / 100) * 0.45;
+  // Individual WebP/AVIF sequence frames compress tighter than hero posters (~55% of hero poster at balanced quality)
+  const perFrameBytes = Math.max(4096, Math.round(safePoster * 0.58 * qFactor));
+  return {
+    perFrameBytes,
+    totalBytes: perFrameBytes * safeFrames,
+  };
+}
+
 export function calculateLockedDimension(
   changedAxis: 'width' | 'height',
   newValue: number,
@@ -508,6 +575,11 @@ export function getDefaultSettings(
     blurUpPlaceholder: true,
     loadingStrategy: 'lazy',
     backdropMotion: 'scroll-scrub',
+    scrollEngine: 'frame-sequence',
+    sequenceFrameCount: 120,
+    scrollDamping: 75,
+    scrollRunwayVh: 320,
+    frameBlending: true,
     scrimStyle: 'dark-wash',
     scrimOpacity: 42,
     cameraPreset: 'dolly-zoom',

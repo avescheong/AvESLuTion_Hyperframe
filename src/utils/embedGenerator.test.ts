@@ -74,11 +74,16 @@ test('escapeHtmlAttr neutralizes quotes, ampersands, and angle brackets', () => 
   );
 });
 
-test('generateEmbedCode produces sticky scroll-backdrop code with multi-axis camera rig and scroll-scrubbing script', () => {
-  const customVideo: MediaItem = {
+test('generateEmbedCode produces Canvas Frame-Sequence and Video-Scrub scroll-backdrop code with multi-axis camera rig', () => {
+  const sequenceVideo: MediaItem = {
     ...sampleVideoItem,
     settings: {
       ...sampleVideoItem.settings,
+      scrollEngine: 'frame-sequence',
+      sequenceFrameCount: 180,
+      scrollDamping: 80,
+      scrollRunwayVh: 420,
+      frameBlending: true,
       cameraPreset: 'horizon-pan',
       parallaxStrength: 75,
       parallaxDirection: 'up',
@@ -90,35 +95,71 @@ test('generateEmbedCode produces sticky scroll-backdrop code with multi-axis cam
     },
   };
 
-  const backdropHtml = generateEmbedCode([customVideo], customVideo, {
+  // High-density Canvas Frame-Sequence mode (default)
+  const seqHtml = generateEmbedCode([sequenceVideo], sequenceVideo, {
     ...baseOptions,
     embedPlacement: 'scroll-backdrop',
   });
-  assert.ok(backdropHtml.includes('position:sticky;top:0;height:100vh'));
-  assert.ok(backdropHtml.includes('media.currentTime = p * media.duration'));
-  assert.ok(backdropHtml.includes('prefers-reduced-motion'));
-  assert.ok(backdropHtml.includes('rotate(${rot}deg)'));
-  assert.ok(backdropHtml.includes('Parallax 75%'));
+  assert.ok(seqHtml.includes('<canvas'));
+  assert.ok(seqHtml.includes('min-height:420vh'));
+  assert.ok(seqHtml.includes('const TOTAL = 180'));
+  assert.ok(seqHtml.includes('const LERP ='));
+  assert.ok(seqHtml.includes('prefers-reduced-motion'));
+  assert.ok(seqHtml.includes('180 Frames'));
 
-  const backdropReact = generateEmbedCode([sampleImageItem], sampleImageItem, {
+  const seqReact = generateEmbedCode([sequenceVideo], sequenceVideo, {
     ...baseOptions,
     framework: 'react',
     embedPlacement: 'scroll-backdrop',
   });
-  assert.ok(backdropReact.includes('HyperframeScrollBackdrop'));
-  assert.ok(backdropReact.includes("position: 'sticky'"));
-  assert.ok(backdropReact.includes('rotate(${rot}deg)'));
+  assert.ok(seqReact.includes('HyperframeSequenceBackdrop'));
+  assert.ok(seqReact.includes('const TOTAL_FRAMES = 180'));
+  assert.ok(seqReact.includes("minHeight: '420vh'"));
 
-  const backdropWc = generateEmbedCode([customVideo], customVideo, {
+  const seqWc = generateEmbedCode([sequenceVideo], sequenceVideo, {
     ...baseOptions,
     framework: 'webcomponent',
     embedPlacement: 'scroll-backdrop',
   });
-  assert.ok(backdropWc.includes('parallax="75"'));
-  assert.ok(backdropWc.includes('parallax-direction="up"'));
-  assert.ok(backdropWc.includes('pan-x="16"'));
-  assert.ok(backdropWc.includes('tilt-deg="2.5"'));
-  assert.ok(backdropWc.includes('easing="dramatic"'));
+  assert.ok(seqWc.includes('engine="frame-sequence"'));
+  assert.ok(seqWc.includes('frames="180"'));
+  assert.ok(seqWc.includes('damping="80"'));
+  assert.ok(seqWc.includes('runway-vh="420"'));
+  assert.ok(seqWc.includes('frame-blend'));
+  assert.ok(seqWc.includes('parallax="75"'));
+  assert.ok(seqWc.includes('parallax-direction="up"'));
+  assert.ok(seqWc.includes('pan-x="16"'));
+  assert.ok(seqWc.includes('tilt-deg="2.5"'));
+  assert.ok(seqWc.includes('easing="dramatic"'));
+
+  // Video / CSS Scroll-Scrub mode
+  const videoScrubItem: MediaItem = {
+    ...sequenceVideo,
+    settings: {
+      ...sequenceVideo.settings,
+      scrollEngine: 'video-scrub',
+    },
+  };
+  const scrubHtml = generateEmbedCode([videoScrubItem], videoScrubItem, {
+    ...baseOptions,
+    embedPlacement: 'scroll-backdrop',
+  });
+  assert.ok(scrubHtml.includes('position:sticky;top:0;height:100vh'));
+  assert.ok(scrubHtml.includes('media.currentTime = p * media.duration'));
+  assert.ok(scrubHtml.includes('rotate(${rot}deg)'));
+
+  const scrubReact = generateEmbedCode(
+    [{ ...sampleImageItem, settings: { ...sampleImageItem.settings, scrollEngine: 'video-scrub' } }],
+    { ...sampleImageItem, settings: { ...sampleImageItem.settings, scrollEngine: 'video-scrub' } },
+    {
+      ...baseOptions,
+      framework: 'react',
+      embedPlacement: 'scroll-backdrop',
+    }
+  );
+  assert.ok(scrubReact.includes('HyperframeScrollBackdrop'));
+  assert.ok(scrubReact.includes("position: 'sticky'"));
+  assert.ok(scrubReact.includes('rotate(${rot}deg)'));
 });
 
 test('generateEmbedCode produces responsive HTML5 picture with fallback, focal point, and escaped alt text', () => {

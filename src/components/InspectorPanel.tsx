@@ -24,14 +24,18 @@ import type {
   ParallaxDirection,
   ResizePresetId,
   ScrimStyle,
+  ScrollEngineMode,
   VideoOutputFormat,
 } from '../types/hyperframe';
 import {
   AVAILABLE_BREAKPOINTS,
   CAMERA_PRESETS,
   RESIZE_PRESETS,
+  SEQUENCE_FRAME_PRESETS,
   applyPresetDimensions,
   calculateLockedDimension,
+  estimateSequencePayloadBytes,
+  formatBytes,
   getCameraPresetPatch,
   validateDimensions,
 } from '../utils/hyperframeMath';
@@ -179,10 +183,10 @@ export function InspectorPanel({
       className="w-full xl:w-[360px] xl:h-full xl:min-h-0 shrink-0 bg-white border-t xl:border-t-0 xl:border-l border-slate-200 flex flex-col"
     >
       <div className="flex-1 min-h-0 overflow-y-auto divide-y divide-slate-200">
-        {/* Section 1: Scroll Background, Camera Movement & Parallax Rig */}
+        {/* Section 1: Frame Sequence, Scroll Smoothness & Camera Rig */}
         <div className="p-5 space-y-3.5">
           <div className="flex items-center justify-between">
-            <h2 className="text-sm font-semibold text-slate-900">Camera &amp; Scroll Parallax</h2>
+            <h2 className="text-sm font-semibold text-slate-900">Scroll Cinema &amp; Camera</h2>
             <button
               type="button"
               onClick={onResetItem}
@@ -220,6 +224,163 @@ export function InspectorPanel({
                 {mode.label}
               </button>
             ))}
+          </div>
+
+          {/* Scroll Playback Engine & High-Density Frame Sequence */}
+          <div className="space-y-3 pb-3 border-b border-slate-100">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-medium text-slate-700">Scroll Engine</span>
+              <div
+                role="radiogroup"
+                aria-label="Scroll playback engine"
+                className="inline-flex p-0.5 bg-slate-100 rounded-md gap-0.5"
+              >
+                {(
+                  [
+                    { id: 'frame-sequence', label: 'Frame Stack' },
+                    { id: 'video-scrub', label: 'Video / CSS' },
+                  ] as { id: ScrollEngineMode; label: string }[]
+                ).map((eng) => (
+                  <button
+                    key={eng.id}
+                    type="button"
+                    role="radio"
+                    aria-checked={settings.scrollEngine === eng.id}
+                    onClick={() => onUpdateSettings({ scrollEngine: eng.id })}
+                    className={`px-2 py-0.5 text-[11px] font-medium rounded transition-colors whitespace-nowrap ${
+                      settings.scrollEngine === eng.id
+                        ? 'bg-white text-slate-900 shadow-xs'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    {eng.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {settings.scrollEngine === 'frame-sequence' && (
+              <div className="space-y-2.5">
+                <div>
+                  <div className="flex items-center justify-between mb-1">
+                    <label htmlFor="sequence-frame-count-slider" className="text-xs text-slate-600">
+                      Sequence Frames
+                    </label>
+                    <span
+                      data-testid="sequence-frame-count-readout"
+                      className="font-mono text-xs font-semibold tabular-nums text-blue-700"
+                    >
+                      {settings.sequenceFrameCount} frames
+                    </span>
+                  </div>
+                  <input
+                    id="sequence-frame-count-slider"
+                    type="range"
+                    min={24}
+                    max={300}
+                    step={12}
+                    value={settings.sequenceFrameCount}
+                    onChange={(e) =>
+                      onUpdateSettings({ sequenceFrameCount: Number(e.target.value) })
+                    }
+                    className="hf-slider w-full"
+                  />
+                  <div className="mt-1.5 grid grid-cols-4 gap-1">
+                    {SEQUENCE_FRAME_PRESETS.map((count) => {
+                      const active = settings.sequenceFrameCount === count;
+                      return (
+                        <button
+                          key={count}
+                          type="button"
+                          onClick={() => onUpdateSettings({ sequenceFrameCount: count })}
+                          aria-pressed={active}
+                          className={`py-1 font-mono text-[11px] tabular-nums rounded border transition-colors whitespace-nowrap ${
+                            active
+                              ? 'bg-blue-50 border-blue-600/40 text-blue-700 font-medium'
+                              : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'
+                          }`}
+                        >
+                          {count}f
+                        </button>
+                      );
+                    })}
+                  </div>
+                  {(() => {
+                    const est = estimateSequencePayloadBytes(
+                      item.result?.variants[item.result.variants.length - 1]?.bytes ?? 36_000,
+                      settings.sequenceFrameCount,
+                      settings.quality
+                    );
+                    const framesPerScreen = Math.round(
+                      settings.sequenceFrameCount / Math.max(1, settings.scrollRunwayVh / 100)
+                    );
+                    return (
+                      <p className="mt-1.5 font-mono text-[11px] text-slate-500 tabular-nums">
+                        {framesPerScreen}f / screen · ~{formatBytes(est.perFrameBytes)}/f · ~
+                        {formatBytes(est.totalBytes)}
+                      </p>
+                    );
+                  })()}
+                </div>
+
+                {/* Scroll Inertia / Smoothness & Scroll Runway Length */}
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <div className="flex items-center justify-between mb-1">
+                      <label htmlFor="scroll-damping-slider" className="text-xs text-slate-600">
+                        Motion Smoothness
+                      </label>
+                      <span
+                        data-testid="scroll-damping-readout"
+                        className="font-mono text-[11px] tabular-nums text-slate-700"
+                      >
+                        {settings.scrollDamping}%
+                      </span>
+                    </div>
+                    <input
+                      id="scroll-damping-slider"
+                      type="range"
+                      min={0}
+                      max={100}
+                      step={5}
+                      value={settings.scrollDamping}
+                      onChange={(e) => onUpdateSettings({ scrollDamping: Number(e.target.value) })}
+                      className="hf-slider w-full"
+                    />
+                  </div>
+                  <div>
+                    <div className="flex items-center justify-between mb-1">
+                      <label htmlFor="scroll-runway-slider" className="text-xs text-slate-600">
+                        Scroll Runway
+                      </label>
+                      <span className="font-mono text-[11px] tabular-nums text-slate-700">
+                        {settings.scrollRunwayVh}vh
+                      </span>
+                    </div>
+                    <input
+                      id="scroll-runway-slider"
+                      type="range"
+                      min={150}
+                      max={600}
+                      step={10}
+                      value={settings.scrollRunwayVh}
+                      onChange={(e) => onUpdateSettings({ scrollRunwayVh: Number(e.target.value) })}
+                      className="hf-slider w-full"
+                    />
+                  </div>
+                </div>
+
+                <label className="flex items-center justify-between gap-3 text-xs text-slate-700 cursor-pointer pt-0.5">
+                  <span>Sub-frame optical cross-blend (60fps)</span>
+                  <input
+                    type="checkbox"
+                    checked={settings.frameBlending}
+                    onChange={(e) => onUpdateSettings({ frameBlending: e.target.checked })}
+                    className="w-4 h-4 rounded border-slate-300 text-blue-600 focus:ring-blue-600"
+                  />
+                </label>
+              </div>
+            )}
           </div>
 
           {/* Camera Choreography Preset */}

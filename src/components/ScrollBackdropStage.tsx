@@ -4,8 +4,10 @@ import type { MediaItem, ViewportPreset } from '../types/hyperframe';
 import {
   buildScrimCss,
   calculateScrollBackdropState,
+  calculateSequenceFrameState,
   formatDuration,
   formatObjectPosition,
+  stepSmoothedProgress,
 } from '../utils/hyperframeMath';
 
 interface ScrollBackdropStageProps {
@@ -14,26 +16,175 @@ interface ScrollBackdropStageProps {
 }
 
 export function ScrollBackdropStage({ item, compressedSrc }: ScrollBackdropStageProps) {
-  const [scrollProgress, setScrollProgress] = useState(0);
+  const [targetProgress, setTargetProgress] = useState(0);
+  const [smoothProgress, setSmoothProgress] = useState(0);
   const [isAutoScrolling, setIsAutoScrolling] = useState(false);
   const [viewport, setViewport] = useState<ViewportPreset>('desktop');
   const [ambientTimeSec, setAmbientTimeSec] = useState(0);
+  const [extractedFrames, setExtractedFrames] = useState<HTMLCanvasElement[]>([]);
+  const [isExtractingFrames, setIsExtractingFrames] = useState(false);
+  const [canvasReadyTick, setCanvasReadyTick] = useState(0);
 
   const scrollerRef = useRef<HTMLDivElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const loadedImageRef = useRef<HTMLImageElement | null>(null);
+  const targetProgressRef = useRef(0);
+  const smoothProgressRef = useRef(0);
+
   const duration = item.durationSec || 12.4;
   const isScrollScrub = item.settings.backdropMotion === 'scroll-scrub';
+  const isFrameSequence = item.settings.scrollEngine === 'frame-sequence';
 
   // Reset scroll when switching assets
   useEffect(() => {
     if (scrollerRef.current) {
       scrollerRef.current.scrollTop = 0;
     }
-    setScrollProgress(0);
+    targetProgressRef.current = 0;
+    smoothProgressRef.current = 0;
+    setTargetProgress(0);
+    setSmoothProgress(0);
     setIsAutoScrolling(false);
   }, [item.id]);
 
-  // Ambient loop timer for synthetic video or photo ambient drift
+  // Decode current image source for GPU canvas frame rendering
+  useEffect(() => {
+    let cancelled = false;
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.onload = () => {
+      if (!cancelled) {
+        loadedImageRef.current = img;
+        setCanvasReadyTick((t) => t + 1);
+      }
+    };
+    img.src = compressedSrc;
+    if (img.complete && img.naturalWidth > 0) {
+      loadedImageRef.current = img;
+      setCanvasReadyTick((t) => t + 1);
+    }
+    return () => {
+      cancelled = true;
+    };
+  }, [compressedSrc]);
+
+  // Keep canvas resolution crisp when viewport switches between Desktop and Mobile or resizes
+  useEffect(() => {
+    if (!isFrameSequence) return;
+    const canvas = canvasRef.current;
+    if (!canvas || typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(() => {
+      setCanvasReadyTick((t) => t + 1);
+    });
+    ro.observe(canvas);
+    return () => ro.disconnect();
+  }, [isFrameSequence]);
+
+  // Extract a real decoded frame bank from uploaded user videos so scrolling scrubs frames smoothly at 60fps
+  useEffect(() => {
+    if (!isFrameSequence || item.kind !== 'video' || item.isSyntheticVideo || !item.sourceUrl) {
+      setExtractedFrames([]);
+      setIsExtractingFrames(false);
+      return;
+    }
+
+    let cancelled = false;
+    setIsExtractingFrames(true);
+
+    async function extractRealVideoFrames() {
+      const video = document.createElement('video');
+      video.crossOrigin = 'anonymous';
+      video.muted = true;
+      video.playsInline = true;
+      video.preload = 'auto';
+      video.src = item.sourceUrl;
+
+      await new Promise<void>((resolve, reject) => {
+        video.onloadedmetadata = () => resolve();
+        video.onerror = () => reject(new Error('Video decode failed'));
+      });
+
+      const vidDur = Math.max(0.5, Number.isFinite(video.duration) ? video.duration : 8);
+      // Sample up to 48 high-res preview keyframes in browser memory (exported site uses full sequenceFrameCount)
+      const sampleCount = Math.min(48, Math.max(12, item.settings.sequenceFrameCount));
+      const frameW = Math.min(720, video.videoWidth || 720);
+      const frameH = Math.max(
+        180,
+        Math.round((frameW * (video.videoHeight || 405)) / Math.max(1, video.videoWidth || 720))
+      );
+      const bank: HTMLCanvasElement[] = [];
+
+      for (let i = 0; i < sampleCount; i++) {
+        if (cancelled) break;
+        const seekTime = (i / Math.max(1, sampleCount - 1)) * Math.max(0.05, vidDur - 0.05);
+        await new Promise<void>((resolve) => {
+          const onSeeked = () => {
+            video.removeEventListener('seeked', onSeeked);
+            resolve();
+          };
+          video.addEventListener('seeked', onSeeked);
+          video.currentTime = seekTime;
+        });
+
+        const frameCanvas = document.createElement('canvas');
+        frameCanvas.width = frameW;
+        frameCanvas.height = frameH;
+        const fctx = frameCanvas.getContext('2d');
+        if (fctx) {
+          fctx.drawImage(video, 0, 0, frameW, frameH);
+          bank.push(frameCanvas);
+        }
+      }
+
+      video.removeAttribute('src');
+      video.load();
+      if (!cancelled) {
+        setExtractedFrames(bank);
+        setIsExtractingFrames(false);
+      }
+    }
+
+    extractRealVideoFrames().catch(() => {
+      if (!cancelled) {
+        setExtractedFrames([]);
+        setIsExtractingFrames(false);
+      }
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [isFrameSequence, item.id, item.kind, item.isSyntheticVideo, item.sourceUrl, item.settings.sequenceFrameCount]);
+
+  // Smooth inertia / lerp damping loop (60fps movie glide toward scroll target)
+  useEffect(() => {
+    let rafId = 0;
+    let last = performance.now();
+
+    const tick = (now: number) => {
+      const dtMs = now - last;
+      last = now;
+      const target = targetProgressRef.current;
+      const current = smoothProgressRef.current;
+      const next = stepSmoothedProgress(
+        current,
+        target,
+        isFrameSequence ? item.settings.scrollDamping : 0,
+        dtMs
+      );
+      if (Math.abs(next - current) > 0.00005) {
+        smoothProgressRef.current = next;
+        setSmoothProgress(next);
+      }
+      rafId = requestAnimationFrame(tick);
+    };
+
+    rafId = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(rafId);
+  }, [isFrameSequence, item.settings.scrollDamping]);
+
+  // Ambient loop timer when in ambient-loop mode
   useEffect(() => {
     if (isScrollScrub) return;
     let rafId = 0;
@@ -48,21 +199,21 @@ export function ScrollBackdropStage({ item, compressedSrc }: ScrollBackdropStage
     return () => cancelAnimationFrame(rafId);
   }, [isScrollScrub, duration]);
 
-  // Sync real uploaded video element playback or scroll-scrubbed timestamp
+  // Sync native <video> element when in video-scrub engine mode
   useEffect(() => {
     const vid = videoRef.current;
-    if (!vid || item.kind !== 'video' || item.isSyntheticVideo) return;
+    if (!vid || isFrameSequence || item.kind !== 'video' || item.isSyntheticVideo) return;
     if (isScrollScrub) {
       vid.pause();
       if (Number.isFinite(vid.duration) && vid.duration > 0) {
-        vid.currentTime = scrollProgress * vid.duration;
+        vid.currentTime = smoothProgress * vid.duration;
       }
     } else {
       vid.play().catch(() => {});
     }
-  }, [isScrollScrub, scrollProgress, item.kind, item.isSyntheticVideo]);
+  }, [isFrameSequence, isScrollScrub, smoothProgress, item.kind, item.isSyntheticVideo]);
 
-  // Smooth auto-scroll tour so users can watch the background movie react hands-free
+  // Smooth hands-free Auto-Scroll tour
   useEffect(() => {
     if (!isAutoScrolling) return;
     const scroller = scrollerRef.current;
@@ -74,9 +225,11 @@ export function ScrollBackdropStage({ item, compressedSrc }: ScrollBackdropStage
       if (scroller.scrollTop >= maxScroll - 2) {
         scroller.scrollTop = 0;
       } else {
-        scroller.scrollTop += 2.2;
+        scroller.scrollTop += 2.0;
       }
-      setScrollProgress(Math.max(0, Math.min(1, scroller.scrollTop / maxScroll)));
+      const next = Math.max(0, Math.min(1, scroller.scrollTop / maxScroll));
+      targetProgressRef.current = next;
+      setTargetProgress(next);
       rafId = requestAnimationFrame(step);
     };
 
@@ -87,11 +240,15 @@ export function ScrollBackdropStage({ item, compressedSrc }: ScrollBackdropStage
   const handleScroll = (e: React.UIEvent<HTMLDivElement>) => {
     const el = e.currentTarget;
     const maxScroll = Math.max(1, el.scrollHeight - el.clientHeight);
-    setScrollProgress(Math.max(0, Math.min(1, el.scrollTop / maxScroll)));
+    const next = Math.max(0, Math.min(1, el.scrollTop / maxScroll));
+    targetProgressRef.current = next;
+    setTargetProgress(next);
   };
 
+  const activeProgress = isScrollScrub ? smoothProgress : (ambientTimeSec / duration) % 1;
+
   const backdropState = calculateScrollBackdropState(
-    scrollProgress,
+    activeProgress,
     {
       parallaxStrength: item.settings.parallaxStrength,
       parallaxDirection: item.settings.parallaxDirection,
@@ -103,6 +260,12 @@ export function ScrollBackdropStage({ item, compressedSrc }: ScrollBackdropStage
     },
     item.settings.backdropMotion,
     duration
+  );
+
+  const frameState = calculateSequenceFrameState(
+    activeProgress,
+    item.settings.sequenceFrameCount,
+    item.settings.frameBlending
   );
 
   // Subtle ambient drift when in ambient-loop mode
@@ -121,23 +284,146 @@ export function ScrollBackdropStage({ item, compressedSrc }: ScrollBackdropStage
   const scrimCss = buildScrimCss(item.settings.scrimStyle, item.settings.scrimOpacity);
   const objectPos = formatObjectPosition(item.settings.focalX, item.settings.focalY);
 
+  // Render GPU-accelerated <canvas> frame sequence with optional optical sub-frame cross-blending
+  useEffect(() => {
+    if (!isFrameSequence) return;
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    const cssW = canvas.clientWidth || 720;
+    const cssH = canvas.clientHeight || 410;
+    const targetW = Math.round(cssW * dpr);
+    const targetH = Math.round(cssH * dpr);
+    if (canvas.width !== targetW || canvas.height !== targetH) {
+      canvas.width = targetW;
+      canvas.height = targetH;
+    }
+
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    const drawCoverFrame = (
+      source: CanvasImageSource,
+      srcW: number,
+      srcH: number,
+      alpha: number,
+      extraScale = 1,
+      extraShiftX = 0
+    ) => {
+      if (srcW <= 0 || srcH <= 0) return;
+      ctx.save();
+      ctx.globalAlpha = alpha;
+      ctx.translate(targetW / 2, targetH / 2);
+      ctx.rotate((combinedRotate * Math.PI) / 180);
+      ctx.scale(combinedScale * extraScale, combinedScale * extraScale);
+      ctx.translate(
+        ((combinedTx + extraShiftX) / 100) * targetW,
+        (combinedTy / 100) * targetH
+      );
+
+      const srcRatio = srcW / srcH;
+      const dstRatio = targetW / targetH;
+      const fx = item.settings.focalX / 100;
+      const fy = item.settings.focalY / 100;
+      let cropW = srcW;
+      let cropH = srcH;
+      let sx = 0;
+      let sy = 0;
+      if (srcRatio > dstRatio) {
+        cropW = srcH * dstRatio;
+        sx = (srcW - cropW) * fx;
+      } else {
+        cropH = srcW / dstRatio;
+        sy = (srcH - cropH) * fy;
+      }
+      ctx.drawImage(source, sx, sy, cropW, cropH, -targetW / 2, -targetH / 2, targetW, targetH);
+      ctx.restore();
+    };
+
+    ctx.clearRect(0, 0, targetW, targetH);
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+
+    if (extractedFrames.length >= 2) {
+      const bankState = calculateSequenceFrameState(
+        activeProgress,
+        extractedFrames.length,
+        item.settings.frameBlending
+      );
+      const frameA = extractedFrames[bankState.frameIndex];
+      const frameB = extractedFrames[bankState.nextFrameIndex];
+      drawCoverFrame(frameA, frameA.width, frameA.height, 1);
+      if (item.settings.frameBlending && bankState.blendAlpha > 0.01 && frameB !== frameA) {
+        drawCoverFrame(frameB, frameB.width, frameB.height, bankState.blendAlpha);
+      }
+      return;
+    }
+
+    const img = loadedImageRef.current;
+    if (img && img.naturalWidth > 0) {
+      // Smooth continuous frame-quantized progression for demo video / photo frame stacks
+      const quantizedProgress = item.settings.frameBlending
+        ? activeProgress
+        : frameState.frameIndex / Math.max(1, frameState.totalFrames - 1);
+      const microGlideX = item.isSyntheticVideo ? Math.sin(quantizedProgress * Math.PI * 2) * 1.8 : 0;
+      const microZoom = item.isSyntheticVideo ? 1 + Math.sin(quantizedProgress * Math.PI) * 0.03 : 1;
+      drawCoverFrame(img, img.naturalWidth, img.naturalHeight, 1, microZoom, microGlideX);
+
+      // Subtle atmospheric light progression across the frame stack for cinematic depth feel
+      if (item.isSyntheticVideo) {
+        const sunShift = (quantizedProgress - 0.5) * 0.14;
+        const grad = ctx.createLinearGradient(0, 0, targetW, targetH);
+        grad.addColorStop(0, `rgba(96, 165, 250, ${Math.max(0, 0.06 - sunShift).toFixed(3)})`);
+        grad.addColorStop(1, `rgba(251, 146, 60, ${Math.max(0, 0.06 + sunShift).toFixed(3)})`);
+        ctx.fillStyle = grad;
+        ctx.fillRect(0, 0, targetW, targetH);
+      }
+    }
+  }, [
+    isFrameSequence,
+    activeProgress,
+    extractedFrames,
+    combinedScale,
+    combinedTx,
+    combinedTy,
+    combinedRotate,
+    frameState.frameIndex,
+    frameState.totalFrames,
+    item.settings.focalX,
+    item.settings.focalY,
+    item.settings.frameBlending,
+    item.isSyntheticVideo,
+    viewport,
+    compressedSrc,
+    canvasReadyTick,
+  ]);
+
   const handleScrubSlider = (pct: number) => {
     const normalized = Math.max(0, Math.min(1, pct / 100));
     setIsAutoScrolling(false);
-    setScrollProgress(normalized);
+    targetProgressRef.current = normalized;
+    setTargetProgress(normalized);
     if (scrollerRef.current) {
       const maxScroll = Math.max(1, scrollerRef.current.scrollHeight - scrollerRef.current.clientHeight);
       scrollerRef.current.scrollTop = Math.round(normalized * maxScroll);
     }
   };
 
+  // Scale scrollable chapter runway inside the 410px simulated viewport to match scrollRunwayVh
+  const stagePx = 410;
+  const totalRunwayPx = Math.round((item.settings.scrollRunwayVh / 100) * stagePx);
+  const chapterMinPx = Math.max(240, Math.round(totalRunwayPx / 3));
+  const frameDigits = String(frameState.totalFrames).length;
+  const paddedFrameNum = String(frameState.frameNumber).padStart(frameDigits, '0');
+
   return (
     <div data-testid="scroll-backdrop-stage" className="w-full max-w-4xl mx-auto space-y-2.5">
-      {/* Compact Interactive Controls */}
+      {/* Compact Single-Row Interactive Controls */}
       <div className="bg-white border border-slate-200 rounded-xl px-4 py-2.5 flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-2 text-xs min-w-0">
           <span className="font-medium text-slate-900 whitespace-nowrap">
-            {isScrollScrub ? 'Scroll-Scrubbed' : 'Ambient Loop'}
+            {isFrameSequence ? 'Frame Sequence' : isScrollScrub ? 'Scroll-Scrubbed' : 'Ambient Loop'}
           </span>
           <span className="text-slate-300" aria-hidden="true">
             ·
@@ -146,10 +432,13 @@ export function ScrollBackdropStage({ item, compressedSrc }: ScrollBackdropStage
             data-testid="backdrop-scroll-readout"
             className="font-mono tabular-nums text-slate-600 whitespace-nowrap"
           >
-            Scroll {Math.round(scrollProgress * 100)}%
-            {item.kind === 'video'
+            {isFrameSequence
+              ? `Frame ${paddedFrameNum} / ${frameState.totalFrames}`
+              : `Scroll ${Math.round(activeProgress * 100)}%`}
+            {item.kind === 'video' && !isFrameSequence
               ? ` · ${formatDuration(isScrollScrub ? backdropState.videoTimeSec : ambientTimeSec)} / ${formatDuration(duration)}`
-              : ''}
+              : ` · ${Math.round(activeProgress * 100)}%`}
+            {isExtractingFrames ? ' · Decoding...' : ''}
           </span>
         </div>
 
@@ -212,7 +501,7 @@ export function ScrollBackdropStage({ item, compressedSrc }: ScrollBackdropStage
             <span className="whitespace-nowrap shrink-0">Scroll inside frame ↓</span>
           </div>
 
-            {/* Scrollable container with sticky full-bleed Hyperframe background */}
+          {/* Scrollable container with sticky full-bleed Hyperframe background */}
           <div
             ref={scrollerRef}
             data-testid="backdrop-scroll-container"
@@ -220,11 +509,17 @@ export function ScrollBackdropStage({ item, compressedSrc }: ScrollBackdropStage
             onWheel={() => {
               if (isAutoScrolling) setIsAutoScrolling(false);
             }}
-            className="relative h-[410px] overflow-y-auto scroll-smooth"
+            className="relative h-[410px] overflow-y-auto"
           >
             {/* Sticky cinematic background layer */}
             <div className="sticky top-0 h-[410px] w-full overflow-hidden z-0">
-              {item.kind === 'video' && !item.isSyntheticVideo ? (
+              {isFrameSequence ? (
+                <canvas
+                  ref={canvasRef}
+                  aria-label={`Scroll-driven ${item.settings.sequenceFrameCount}-frame Hyperframe canvas preview of ${item.name}`}
+                  className="w-full h-full block"
+                />
+              ) : item.kind === 'video' && !item.isSyntheticVideo ? (
                 <video
                   ref={videoRef}
                   src={item.sourceUrl}
@@ -264,49 +559,58 @@ export function ScrollBackdropStage({ item, compressedSrc }: ScrollBackdropStage
               <div className="absolute bottom-0 inset-x-0 h-0.5 bg-white/15">
                 <div
                   className="h-full bg-white/85"
-                  style={{ width: `${Math.round(scrollProgress * 100)}%` }}
+                  style={{ width: `${Math.round(activeProgress * 100)}%` }}
                 />
               </div>
             </div>
 
             {/* Foreground website chapters scrolling seamlessly over the sticky movie/photo */}
             <div className="relative z-10 -mt-[410px] text-white">
-              <div className="min-h-[380px] px-7 sm:px-10 py-10 flex flex-col justify-center max-w-xl">
+              <div
+                style={{ minHeight: `${chapterMinPx}px` }}
+                className="px-7 sm:px-10 py-10 flex flex-col justify-center max-w-xl"
+              >
                 <p className="text-xs font-mono text-white/75 mb-2">
-                  01 · AvESLuTion Hyperframe Backdrop
+                  01 · AvESLuTion Hyperframe ({item.settings.sequenceFrameCount} Frames ·{' '}
+                  {item.settings.scrollDamping}% Inertia)
                 </p>
                 <h3 className="font-display text-2xl sm:text-3xl font-bold tracking-tight leading-tight text-balance">
-                  Your media plays smoothly behind every scroll chapter.
+                  Silky frame-by-frame cinema playing behind every scroll.
                 </h3>
                 <p className="mt-3 text-sm text-white/85 leading-relaxed">
-                  Scroll down inside this preview to feel how foreground copy glides cleanly over
-                  your compressed Hyperframe without jank or layout shift.
+                  Scroll inside this viewport or drag the scrubber below to feel inertia-damped
+                  canvas frame playback with zero keyframe stutter.
                 </p>
               </div>
 
-              <div className="min-h-[360px] px-7 sm:px-10 py-10 flex flex-col justify-center max-w-xl">
+              <div
+                style={{ minHeight: `${chapterMinPx}px` }}
+                className="px-7 sm:px-10 py-10 flex flex-col justify-center max-w-xl"
+              >
                 <p className="text-xs font-mono text-white/75 mb-2">
-                  02 · Parallax Depth ({item.settings.parallaxStrength}% · {item.settings.parallaxDirection === 'up' ? 'Inverted' : 'Standard'})
+                  02 · Parallax Depth ({item.settings.parallaxStrength}% ·{' '}
+                  {item.settings.parallaxDirection === 'up' ? 'Inverted' : 'Standard'})
                 </p>
                 <h4 className="font-display text-xl sm:text-2xl font-bold tracking-tight leading-tight">
-                  Tune camera glide, zoom travel, pan, and tilt in real time.
+                  Tune frame density, smoothness, zoom, pan, and tilt live.
                 </h4>
                 <p className="mt-2.5 text-sm text-white/85 leading-relaxed">
-                  Adjust scroll parallax depth, start/end zoom, horizontal pan, tilt, and easing in
-                  the inspector on the right to dial in exact cinema movement.
+                  Adjust sequence frames (24–300), motion smoothness, runway height ({item.settings.scrollRunwayVh}vh),
+                  and optical cross-frame blending directly from the right inspector.
                 </p>
               </div>
 
-              <div className="min-h-[340px] px-7 sm:px-10 py-10 flex flex-col justify-center max-w-xl">
-                <p className="text-xs font-mono text-white/75 mb-2">
-                  03 · Cross-Platform Ready
-                </p>
+              <div
+                style={{ minHeight: `${chapterMinPx}px` }}
+                className="px-7 sm:px-10 py-10 flex flex-col justify-center max-w-xl"
+              >
+                <p className="text-xs font-mono text-white/75 mb-2">03 · Cross-Platform Ready</p>
                 <h4 className="font-display text-xl sm:text-2xl font-bold tracking-tight leading-tight">
-                  Export sticky HTML5, React, or Web Component code.
+                  Export Canvas Frame-Stack HTML5, React, or Web Component.
                 </h4>
                 <p className="mt-2.5 text-sm text-white/85 leading-relaxed">
-                  Includes automatic prefers-reduced-motion fallback, edge-safe overscan math,
-                  muted playsinline video compatibility, and instant blur-up loading.
+                  Includes progressive frame preloading, lerp scroll damping, optical sub-frame
+                  blending, edge-safe overscan math, and automatic prefers-reduced-motion fallback.
                 </p>
               </div>
             </div>
@@ -314,7 +618,7 @@ export function ScrollBackdropStage({ item, compressedSrc }: ScrollBackdropStage
         </div>
       </div>
 
-      {/* Direct scroll timeline scrubber + live camera axis telemetry */}
+      {/* Direct scroll timeline scrubber + live camera & frame telemetry */}
       <div className="flex flex-wrap items-center gap-3 px-1">
         <label
           htmlFor="backdrop-scroll-scrubber"
@@ -328,7 +632,7 @@ export function ScrollBackdropStage({ item, compressedSrc }: ScrollBackdropStage
           min={0}
           max={100}
           step={1}
-          value={Math.round(scrollProgress * 100)}
+          value={Math.round(targetProgress * 100)}
           onChange={(e) => handleScrubSlider(Number(e.target.value))}
           className="hf-slider flex-1 min-w-[140px]"
         />
@@ -338,7 +642,9 @@ export function ScrollBackdropStage({ item, compressedSrc }: ScrollBackdropStage
         >
           {combinedScale.toFixed(2)}× · Y {combinedTy >= 0 ? '+' : ''}
           {combinedTy.toFixed(1)}%
-          {Math.abs(combinedTx) >= 0.1 ? ` · X ${combinedTx >= 0 ? '+' : ''}${combinedTx.toFixed(1)}%` : ''}
+          {Math.abs(combinedTx) >= 0.1
+            ? ` · X ${combinedTx >= 0 ? '+' : ''}${combinedTx.toFixed(1)}%`
+            : ''}
           {Math.abs(combinedRotate) >= 0.05
             ? ` · ${combinedRotate >= 0 ? '+' : ''}${combinedRotate.toFixed(1)}°`
             : ''}

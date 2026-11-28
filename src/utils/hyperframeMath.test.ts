@@ -6,12 +6,15 @@ import {
   applyPresetDimensions,
   buildScrimCss,
   calculateLockedDimension,
+  calculateLerpFactor,
   calculateRaceFrame,
   calculateResponsiveWidths,
   calculateScrollBackdropState,
+  calculateSequenceFrameState,
   clampFocalPoint,
   computeSavings,
   estimateLoadTimeMs,
+  estimateSequencePayloadBytes,
   evaluateEmbedReadiness,
   formatBytes,
   formatDuration,
@@ -20,6 +23,7 @@ import {
   getDefaultSettings,
   getEffectiveQuality,
   sanitizeSlug,
+  stepSmoothedProgress,
   validateDimensions,
 } from './hyperframeMath';
 
@@ -131,6 +135,46 @@ test('calculateScrollBackdropState maps scroll progress, multi-axis camera rig, 
 
   assert.equal(buildScrimCss('none', 50), 'none');
   assert.ok(buildScrimCss('bottom-gradient', 40).includes('linear-gradient'));
+});
+
+test('frame-sequence lerp inertia, frame indexing, optical blending, and payload estimates work accurately', () => {
+  // Higher smoothness damping produces a smaller per-frame lerp factor
+  const instantLerp = calculateLerpFactor(0);
+  const silkyLerp = calculateLerpFactor(75);
+  const ultraLerp = calculateLerpFactor(100);
+  assert.equal(instantLerp, 1);
+  assert.ok(silkyLerp > ultraLerp && silkyLerp < 0.25);
+
+  // Instant mode snaps immediately; damped mode glides smoothly toward target
+  assert.equal(stepSmoothedProgress(0, 0.8, 0, 16.67), 0.8);
+  const stepped = stepSmoothedProgress(0, 1, 75, 16.67);
+  assert.ok(stepped > 0.02 && stepped < 0.35);
+  // Snaps cleanly when within epsilon
+  assert.equal(stepSmoothedProgress(0.49995, 0.5, 85, 16.67), 0.5);
+
+  // Sequence frame state maps scroll progress onto 1..totalFrames with optional sub-frame blend alpha
+  const startFrame = calculateSequenceFrameState(0, 180, true);
+  assert.equal(startFrame.frameIndex, 0);
+  assert.equal(startFrame.frameNumber, 1);
+  assert.equal(startFrame.totalFrames, 180);
+
+  const midBlended = calculateSequenceFrameState(0.5, 120, true);
+  assert.equal(midBlended.frameIndex, 59);
+  assert.equal(midBlended.nextFrameIndex, 60);
+  assert.equal(midBlended.blendAlpha, 0.5);
+
+  const midHard = calculateSequenceFrameState(0.5, 120, false);
+  assert.equal(midHard.blendAlpha, 0);
+
+  const endFrame = calculateSequenceFrameState(1, 240, true);
+  assert.equal(endFrame.frameIndex, 239);
+  assert.equal(endFrame.frameNumber, 240);
+  assert.equal(endFrame.nextFrameIndex, 239);
+
+  // Payload estimation scales with frame count and stays reasonable per frame
+  const payload = estimateSequencePayloadBytes(64_000, 180, 78);
+  assert.ok(payload.perFrameBytes >= 6_000 && payload.perFrameBytes <= 64_000);
+  assert.equal(payload.totalBytes, payload.perFrameBytes * 180);
 });
 
 test('calculateLockedDimension preserves aspect ratio across width and height edits', () => {
@@ -270,5 +314,10 @@ test('formatBytes, formatDuration, sanitizeSlug, and profile quality work determ
   assert.equal(defaults.focalX, 50);
   assert.equal(defaults.focalY, 50);
   assert.equal(defaults.backdropMotion, 'scroll-scrub');
+  assert.equal(defaults.scrollEngine, 'frame-sequence');
+  assert.equal(defaults.sequenceFrameCount, 120);
+  assert.equal(defaults.scrollDamping, 75);
+  assert.equal(defaults.scrollRunwayVh, 320);
+  assert.equal(defaults.frameBlending, true);
   assert.equal(defaults.format, 'webp');
 });
