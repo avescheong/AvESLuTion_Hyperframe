@@ -1,0 +1,681 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { X } from 'lucide-react';
+import { BatchQueueView } from './components/BatchQueueView';
+import { EmbedBuilderView } from './components/EmbedBuilderView';
+import { InspectorPanel } from './components/InspectorPanel';
+import { PreviewStage } from './components/PreviewStage';
+import { Sidebar } from './components/Sidebar';
+import { TopBar } from './components/TopBar';
+import type {
+  ConversionSettings,
+  EmbedOptions,
+  MediaItem,
+  WorkspaceTab,
+} from './types/hyperframe';
+import { generateEmbedCode, generateSandboxPreviewHtml } from './utils/embedGenerator';
+import { formatBytes, getDefaultSettings, sanitizeSlug } from './utils/hyperframeMath';
+import {
+  createMediaItemFromFile,
+  encodeMediaItem,
+  exportPlayableWebmClip,
+  findQualityForByteBudget,
+  probeSampleAsset,
+  triggerFileDownload,
+} from './utils/mediaProcessor';
+import { createInitialSampleItems } from './utils/sampleMedia';
+
+export default function App() {
+  const [activeTab, setActiveTab] = useState<WorkspaceTab>('studio');
+  const [items, setItems] = useState<MediaItem[]>(() => createInitialSampleItems());
+  // Default to the coastal video reel so users immediately experience scroll-linked movie backgrounds
+  const [selectedId, setSelectedId] = useState<string | null>('sample-coastal-reel');
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [isEncodingPreview, setIsEncodingPreview] = useState(false);
+  const [isOptimizingBudget, setIsOptimizingBudget] = useState(false);
+  const [isExportingVideo, setIsExportingVideo] = useState(false);
+  const [isBatchRunning, setIsBatchRunning] = useState(false);
+  const [toastMessage, setToastMessage] = useState<string>('');
+
+  const [embedOptions, setEmbedOptions] = useState<EmbedOptions>({
+    framework: 'html5',
+    embedPlacement: 'scroll-backdrop',
+    deliveryMode: 'cdn',
+    layoutMode: 'fluid',
+    aspectRatioLock: true,
+    includeLqip: true,
+    includeFrameBorder: true,
+    borderRadius: 8,
+    cdnBaseUrl: 'https://cdn.aveslution.com/hyperframes',
+    caption: '',
+    includeAllBatch: false,
+  });
+
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
+  const itemsRef = useRef<MediaItem[]>(items);
+  itemsRef.current = items;
+
+  const activeItem = useMemo(
+    () => items.find((item) => item.id === selectedId) ?? items[0],
+    [items, selectedId]
+  );
+
+  const showToast = useCallback((msg: string) => {
+    setToastMessage(msg);
+    if (toastTimerRef.current) {
+      window.clearTimeout(toastTimerRef.current);
+    }
+    toastTimerRef.current = window.setTimeout(() => {
+      setToastMessage('');
+    }, 3400);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+    };
+  }, []);
+
+  // Probe true dimensions/byte sizes for seeded sample assets and run initial real preview encoding
+  useEffect(() => {
+    let cancelled = false;
+
+    async function hydrateSamples() {
+      const initial = itemsRef.current;
+      const updates = await Promise.all(
+        initial.map(async (item) => {
+          if (!item.isDemo) return item;
+          const probed = await probeSampleAsset(item);
+          const hydrated: MediaItem = { ...item, ...probed };
+          try {
+            const result = await encodeMediaItem(hydrated);
+            return {
+              ...hydrated,
+              result,
+              status: 'converted' as const,
+              progress: 100,
+            };
+          } catch {
+            return hydrated;
+          }
+        })
+      );
+
+      if (!cancelled) {
+        setItems((current) =>
+          current.map((cur) => updates.find((u) => u.id === cur.id) ?? cur)
+        );
+      }
+    }
+
+    hydrateSamples();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // Real-time debounced encoding whenever active item settings change
+  const activeSettingsKey = activeItem ? JSON.stringify(activeItem.settings) : '';
+  const activeId = activeItem?.id;
+
+  useEffect(() => {
+    if (!activeId) return;
+    const current = itemsRef.current.find((i) => i.id === activeId);
+    if (!current) return;
+
+    let cancelled = false;
+    setIsEncodingPreview(true);
+
+    const timer = window.setTimeout(async () => {
+      try {
+        const latest = itemsRef.current.find((i) => i.id === activeId);
+        if (!latest) return;
+        const result = await encodeMediaItem(latest, latest.settings);
+        if (cancelled) return;
+
+        setItems((prev) =>
+          prev.map((item) => {
+            if (item.id !== activeId) return item;
+            if (item.result?.posterUrl && item.result.posterUrl !== item.posterUrl) {
+              URL.revokeObjectURL(item.result.posterUrl);
+            }
+            return {
+              ...item,
+              result,
+              status: 'converted',
+              progress: 100,
+              errorMessage: undefined,
+            };
+          })
+        );
+      } catch (err) {
+        if (cancelled) return;
+        const message = err instanceof Error ? err.message : 'Encoding failed';
+        setItems((prev) =>
+          prev.map((item) =>
+            item.id === activeId
+              ? { ...item, status: 'error', progress: 0, errorMessage: message }
+              : item
+          )
+        );
+      } finally {
+        if (!cancelled) {
+          setIsEncodingPreview(false);
+        }
+      }
+    }, 140);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [activeId, activeSettingsKey]);
+
+  const handleUpdateActiveSettings = useCallback(
+    (patch: Partial<ConversionSettings>) => {
+      if (!activeId) return;
+      setItems((prev) =>
+        prev.map((item) =>
+          item.id === activeId
+            ? {
+                ...item,
+                status: 'pending',
+                settings: { ...item.settings, ...patch },
+              }
+            : item
+        )
+      );
+    },
+    [activeId]
+  );
+
+  const handleUpdateAltText = useCallback(
+    (altText: string) => {
+      if (!activeId) return;
+      setItems((prev) =>
+        prev.map((item) => (item.id === activeId ? { ...item, altText } : item))
+      );
+    },
+    [activeId]
+  );
+
+  const handleResetActiveItem = useCallback(() => {
+    if (!activeItem) return;
+    const defaults = getDefaultSettings(
+      activeItem.kind,
+      activeItem.originalWidth,
+      activeItem.originalHeight
+    );
+    handleUpdateActiveSettings(defaults);
+    showToast(`Reset settings for ${activeItem.name} to defaults.`);
+  }, [activeItem, handleUpdateActiveSettings, showToast]);
+
+  const handleOptimizeBudgetKb = useCallback(
+    async (targetKb: number) => {
+      if (!activeItem || isOptimizingBudget) return;
+      setIsOptimizingBudget(true);
+      try {
+        const targetBytes = targetKb * 1024;
+        const solved = await findQualityForByteBudget(activeItem, targetBytes);
+        handleUpdateActiveSettings({
+          format: activeItem.settings.format === 'png' ? 'webp' : activeItem.settings.format,
+          quality: solved.quality,
+        });
+        showToast(
+          solved.metBudget
+            ? `Auto-tuned quality to ${solved.quality}% (${formatBytes(solved.achievedBytes)} ≤ ${targetKb} KB).`
+            : `Closest fit at Q${solved.quality}% (${formatBytes(solved.achievedBytes)}) — reduce width to hit ≤ ${targetKb} KB.`
+        );
+      } finally {
+        setIsOptimizingBudget(false);
+      }
+    },
+    [activeItem, isOptimizingBudget, handleUpdateActiveSettings, showToast]
+  );
+
+  const handleApplySettingsToAll = useCallback(() => {
+    if (!activeItem) return;
+    const src = activeItem.settings;
+    setItems((prev) =>
+      prev.map((item) => ({
+        ...item,
+        status: 'pending',
+        progress: 0,
+        settings: {
+          ...item.settings,
+          quality: src.quality,
+          optimizationProfile: src.optimizationProfile,
+          fit: src.fit,
+          focalX: src.focalX,
+          focalY: src.focalY,
+          backdropMotion: src.backdropMotion,
+          scrimStyle: src.scrimStyle,
+          scrimOpacity: src.scrimOpacity,
+          cameraPreset: src.cameraPreset,
+          parallaxStrength: src.parallaxStrength,
+          parallaxDirection: src.parallaxDirection,
+          cameraZoomStart: src.cameraZoomStart,
+          cameraZoomEnd: src.cameraZoomEnd,
+          cameraPanX: src.cameraPanX,
+          cameraTiltDeg: src.cameraTiltDeg,
+          cameraEasing: src.cameraEasing,
+          breakpoints: [...src.breakpoints],
+          fallbackChain: src.fallbackChain,
+          blurUpPlaceholder: src.blurUpPlaceholder,
+          loadingStrategy: src.loadingStrategy,
+          ...(item.kind === activeItem.kind ? { format: src.format } : {}),
+          ...(src.presetId !== 'custom'
+            ? {
+                presetId: src.presetId,
+                width: src.width,
+                height: src.height,
+                lockAspect: src.lockAspect,
+              }
+            : {}),
+        },
+      }))
+    );
+    showToast(`Applied studio settings to all ${itemsRef.current.length} assets.`);
+  }, [activeItem, showToast]);
+
+  const handleFilesAdded = useCallback(
+    async (fileList: FileList | File[]) => {
+      const files = Array.from(fileList).filter(
+        (f) => f.type.startsWith('image/') || f.type.startsWith('video/')
+      );
+      if (files.length === 0) {
+        showToast('Please select supported photo or video files.');
+        return;
+      }
+
+      const created: MediaItem[] = [];
+      for (const file of files) {
+        try {
+          const mediaItem = await createMediaItemFromFile(file);
+          created.push(mediaItem);
+        } catch {
+          // Skip unreadable files gracefully
+        }
+      }
+
+      if (created.length > 0) {
+        setItems((prev) => [...created, ...prev]);
+        setSelectedId(created[0].id);
+        showToast(`Added ${created.length} media ${created.length === 1 ? 'file' : 'files'} to queue.`);
+      }
+    },
+    [showToast]
+  );
+
+  const handleConvertIds = useCallback(
+    async (ids: string[]) => {
+      if (ids.length === 0 || isBatchRunning) return;
+      setIsBatchRunning(true);
+
+      let successCount = 0;
+      for (const id of ids) {
+        const target = itemsRef.current.find((item) => item.id === id);
+        if (!target) continue;
+
+        setItems((prev) =>
+          prev.map((item) =>
+            item.id === id ? { ...item, status: 'processing', progress: 15, errorMessage: undefined } : item
+          )
+        );
+
+        try {
+          const result = await encodeMediaItem(target, target.settings, (pct) => {
+            setItems((prev) =>
+              prev.map((item) => (item.id === id ? { ...item, progress: pct } : item))
+            );
+          });
+
+          setItems((prev) =>
+            prev.map((item) =>
+              item.id === id
+                ? {
+                    ...item,
+                    result,
+                    status: 'converted',
+                    progress: 100,
+                    errorMessage: undefined,
+                  }
+                : item
+            )
+          );
+          successCount += 1;
+        } catch (err) {
+          const message = err instanceof Error ? err.message : 'Conversion failed';
+          setItems((prev) =>
+            prev.map((item) =>
+              item.id === id ? { ...item, status: 'error', progress: 0, errorMessage: message } : item
+            )
+          );
+        }
+      }
+
+      setIsBatchRunning(false);
+      showToast(`Converted ${successCount} of ${ids.length} assets into Hyperframes.`);
+    },
+    [isBatchRunning, showToast]
+  );
+
+  const handleApplyBatchPreset = useCallback(
+    (preset: 'scroll-backdrop' | 'web-card' | 'ultra-light') => {
+      const updatedIds = itemsRef.current.map((i) => i.id);
+      setItems((prev) =>
+        prev.map((item) => {
+          const ratio = item.originalWidth / Math.max(1, item.originalHeight);
+          if (preset === 'scroll-backdrop') {
+            return {
+              ...item,
+              status: 'pending',
+              settings: {
+                ...item.settings,
+                presetId: 'hero-16-9',
+                width: 1920,
+                height: 1080,
+                lockAspect: false,
+                fit: 'cover',
+                quality: 78,
+                backdropMotion: 'scroll-scrub',
+                scrimStyle: 'dark-wash',
+                scrimOpacity: 42,
+                loadingStrategy: 'eager',
+                format: item.kind === 'video' ? 'webm' : 'webp',
+              },
+            };
+          }
+          if (preset === 'web-card') {
+            const w = Math.min(1200, item.originalWidth);
+            return {
+              ...item,
+              status: 'pending',
+              settings: {
+                ...item.settings,
+                presetId: 'custom',
+                width: w,
+                height: Math.max(32, Math.round(w / ratio)),
+                lockAspect: true,
+                quality: 75,
+                optimizationProfile: 'balanced',
+                format: item.kind === 'video' ? 'webm' : 'webp',
+              },
+            };
+          }
+          const w = Math.min(960, item.originalWidth);
+          return {
+            ...item,
+            status: 'pending',
+            settings: {
+              ...item.settings,
+              presetId: 'custom',
+              width: w,
+              height: Math.max(32, Math.round(w / ratio)),
+              lockAspect: true,
+              quality: 58,
+              optimizationProfile: 'fast-load',
+              format: item.kind === 'video' ? 'webm' : 'webp',
+            },
+          };
+        })
+      );
+
+      setTimeout(() => {
+        handleConvertIds(updatedIds);
+      }, 40);
+    },
+    [handleConvertIds]
+  );
+
+  const handleDownloadItem = useCallback(
+    async (item: MediaItem) => {
+      if (!item.result) return;
+      const slug = sanitizeSlug(item.name);
+
+      // Export real playable WebM clip for video items when video output is selected
+      if (item.kind === 'video' && item.settings.format !== 'hyperframe-poster') {
+        if (!item.isSyntheticVideo && item.sourceUrl) {
+          fetch(item.sourceUrl)
+            .then((res) => res.blob())
+            .then((blob) => {
+              triggerFileDownload(`${slug}-hyperframe.webm`, blob, blob.type || 'video/webm');
+              showToast(`Downloaded ${slug}-hyperframe.webm.`);
+            })
+            .catch(() => {});
+          return;
+        }
+
+        setIsExportingVideo(true);
+        const recorded = await exportPlayableWebmClip(item);
+        setIsExportingVideo(false);
+        if (recorded && recorded.size > 0) {
+          triggerFileDownload(`${slug}-backdrop.webm`, recorded, recorded.type || 'video/webm');
+          showToast(`Exported playable ${slug}-backdrop.webm (${formatBytes(recorded.size)}).`);
+          return;
+        }
+      }
+
+      const ext =
+        item.settings.format === 'jpeg'
+          ? 'jpg'
+          : item.kind === 'video'
+          ? 'webp'
+          : item.settings.format;
+      const filename = `${slug}-${item.result.outputWidth}w.${ext}`;
+      fetch(item.result.posterUrl)
+        .then((res) => res.blob())
+        .then((blob) => {
+          triggerFileDownload(filename, blob, blob.type);
+          showToast(`Saved ${filename}.`);
+        })
+        .catch(() => {});
+    },
+    [showToast]
+  );
+
+  const handleExportManifest = useCallback(() => {
+    const manifest = {
+      generator: 'AvESLuTion Hyperframe',
+      generatedAt: new Date().toISOString(),
+      totalAssets: items.length,
+      assets: items.map((item) => ({
+        name: item.name,
+        kind: item.kind,
+        originalBytes: item.originalBytes,
+        outputBytes: item.result?.outputBytes ?? null,
+        outputDimensions: item.result
+          ? { width: item.result.outputWidth, height: item.result.outputHeight }
+          : { width: item.settings.width, height: item.settings.height },
+        focalPoint: { x: item.settings.focalX, y: item.settings.focalY },
+        backdropMotion: item.settings.backdropMotion,
+        cameraRig: {
+          preset: item.settings.cameraPreset,
+          parallaxStrength: item.settings.parallaxStrength,
+          parallaxDirection: item.settings.parallaxDirection,
+          zoomStart: item.settings.cameraZoomStart,
+          zoomEnd: item.settings.cameraZoomEnd,
+          panX: item.settings.cameraPanX,
+          tiltDeg: item.settings.cameraTiltDeg,
+          easing: item.settings.cameraEasing,
+        },
+        format: item.settings.format,
+        quality: item.settings.quality,
+        breakpoints: item.settings.breakpoints,
+        embedSnippet: generateEmbedCode(items, item, { ...embedOptions, includeAllBatch: false }),
+      })),
+    };
+    triggerFileDownload(
+      'aveslution-hyperframe-manifest.json',
+      JSON.stringify(manifest, null, 2),
+      'application/json'
+    );
+    showToast('Downloaded AvESLuTion Hyperframe batch manifest JSON.');
+  }, [items, embedOptions, showToast]);
+
+  const handleExportBundle = useCallback(() => {
+    const html = generateSandboxPreviewHtml(items, activeItem, {
+      ...embedOptions,
+      includeAllBatch: activeTab === 'batch' || embedOptions.includeAllBatch,
+    });
+    const slug = activeItem ? sanitizeSlug(activeItem.name) : 'hyperframe-bundle';
+    triggerFileDownload(`${slug}-hyperframe.html`, html, 'text/html;charset=utf-8');
+    showToast(`Exported standalone ${slug}-hyperframe.html bundle.`);
+  }, [items, activeItem, embedOptions, activeTab, showToast]);
+
+  const handleRemoveItem = useCallback(
+    (id: string) => {
+      setItems((prev) => {
+        const next = prev.filter((item) => item.id !== id);
+        if (selectedId === id) {
+          setSelectedId(next[0]?.id ?? null);
+        }
+        return next;
+      });
+    },
+    [selectedId]
+  );
+
+  const handleClearAll = useCallback(() => {
+    setItems([]);
+    setSelectedId(null);
+    showToast('Cleared batch queue.');
+  }, [showToast]);
+
+  const handleLoadSamples = useCallback(() => {
+    const fresh = createInitialSampleItems();
+    setItems(fresh);
+    setSelectedId('sample-coastal-reel');
+    setTimeout(() => {
+      handleConvertIds(fresh.map((i) => i.id));
+    }, 50);
+  }, [handleConvertIds]);
+
+  const pendingCount = useMemo(
+    () => items.filter((item) => item.status !== 'converted').length,
+    [items]
+  );
+
+  return (
+    <div className="min-h-screen flex bg-[#F8FAFC] text-[#0F172A]">
+      {/* Hidden global file input triggered from Sidebar or empty states */}
+      <input
+        ref={fileInputRef}
+        type="file"
+        multiple
+        accept="image/*,video/*"
+        aria-label="Upload photos or videos"
+        onChange={(e) => {
+          if (e.target.files && e.target.files.length > 0) {
+            handleFilesAdded(e.target.files);
+            e.target.value = '';
+          }
+        }}
+        className="sr-only"
+      />
+
+      <Sidebar
+        activeTab={activeTab}
+        onTabChange={setActiveTab}
+        items={items}
+        selectedId={activeItem?.id ?? null}
+        onSelectItem={(id) => setSelectedId(id)}
+        onTriggerUpload={() => fileInputRef.current?.click()}
+        mobileOpen={mobileMenuOpen}
+        onCloseMobile={() => setMobileMenuOpen(false)}
+      />
+
+      <div className="flex-1 flex flex-col min-w-0 min-h-screen">
+        <TopBar
+          activeTab={activeTab}
+          activeItem={activeItem}
+          totalCount={items.length}
+          pendingCount={pendingCount}
+          isBatchRunning={isBatchRunning}
+          onOpenMobileMenu={() => setMobileMenuOpen(true)}
+          onConvertAll={() => handleConvertIds(items.map((i) => i.id))}
+          onExportBundle={handleExportBundle}
+        />
+
+        <main className="flex-1 flex flex-col min-w-0 min-h-0">
+          {activeTab === 'studio' && (
+            <div className="flex-1 xl:flex-none flex flex-col xl:flex-row min-w-0 min-h-0 xl:h-[calc(100vh-3.5rem)] xl:overflow-hidden">
+              <PreviewStage
+                item={activeItem}
+                isEncoding={isEncodingPreview}
+                onCapturePosterTime={(timeSec) =>
+                  handleUpdateActiveSettings({ posterTimeSec: timeSec })
+                }
+                onTriggerUpload={() => fileInputRef.current?.click()}
+                onLoadSamples={handleLoadSamples}
+              />
+              <InspectorPanel
+                item={activeItem}
+                totalItems={items.length}
+                isOptimizingBudget={isOptimizingBudget}
+                isExportingVideo={isExportingVideo}
+                onUpdateSettings={handleUpdateActiveSettings}
+                onUpdateAltText={handleUpdateAltText}
+                onOptimizeBudgetKb={handleOptimizeBudgetKb}
+                onResetItem={handleResetActiveItem}
+                onApplyToAll={handleApplySettingsToAll}
+                onOpenEmbedBuilder={() => setActiveTab('embed')}
+                onDownloadOutput={() => activeItem && handleDownloadItem(activeItem)}
+              />
+            </div>
+          )}
+
+          {activeTab === 'batch' && (
+            <BatchQueueView
+              items={items}
+              isBatchRunning={isBatchRunning}
+              onFilesAdded={handleFilesAdded}
+              onInspectItem={(id) => {
+                setSelectedId(id);
+                setActiveTab('studio');
+              }}
+              onConvertIds={handleConvertIds}
+              onApplyBatchPreset={handleApplyBatchPreset}
+              onDownloadItem={handleDownloadItem}
+              onRemoveItem={handleRemoveItem}
+              onClearAll={handleClearAll}
+              onLoadSamples={handleLoadSamples}
+              onExportManifest={handleExportManifest}
+            />
+          )}
+
+          {activeTab === 'embed' && (
+            <EmbedBuilderView
+              items={items}
+              activeItem={activeItem}
+              onSelectItem={(id) => setSelectedId(id)}
+              embedOptions={embedOptions}
+              onUpdateOptions={(patch) =>
+                setEmbedOptions((prev) => ({ ...prev, ...patch }))
+              }
+            />
+          )}
+        </main>
+
+        {/* Visible, accessible action confirmation toast */}
+        {toastMessage && (
+          <div
+            role="status"
+            aria-live="polite"
+            className="fixed bottom-5 right-5 z-50 max-w-sm bg-slate-900 text-white text-xs font-medium px-4 py-3 rounded-lg shadow-lg border border-slate-700 flex items-center gap-3"
+          >
+            <span className="leading-snug">{toastMessage}</span>
+            <button
+              type="button"
+              onClick={() => setToastMessage('')}
+              aria-label="Dismiss notification"
+              className="p-0.5 text-slate-400 hover:text-white rounded"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}

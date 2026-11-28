@@ -1,0 +1,8 @@
+{
+  "name": "Hyperframe",
+  "description": "Convert photos and videos into fast-loading, responsive Hyperframe website embeds with customizable resizing, compression, batch processing, and real-time preview.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
