@@ -12,12 +12,18 @@ import type {
   MediaItem,
   WorkspaceTab,
 } from './types/hyperframe';
-import { generateEmbedCode, generateSandboxPreviewHtml } from './utils/embedGenerator';
+import {
+  generateEmbedCode,
+  generateSandboxPreviewHtml,
+  type StandaloneBundleAssets,
+} from './utils/embedGenerator';
 import { formatBytes, getDefaultSettings, sanitizeSlug } from './utils/hyperframeMath';
 import {
+  blobUrlToDataUrl,
   createMediaItemFromFile,
   encodeMediaItem,
   exportPlayableWebmClip,
+  extractVideoFrameSequence,
   findQualityForByteBudget,
   probeSampleAsset,
   triggerFileDownload,
@@ -33,6 +39,8 @@ export default function App() {
   const [isEncodingPreview, setIsEncodingPreview] = useState(false);
   const [isOptimizingBudget, setIsOptimizingBudget] = useState(false);
   const [isExportingVideo, setIsExportingVideo] = useState(false);
+  const [isExportingBundle, setIsExportingBundle] = useState(false);
+  const [exportBundleLabel, setExportBundleLabel] = useState('');
   const [isBatchRunning, setIsBatchRunning] = useState(false);
   const [toastMessage, setToastMessage] = useState<string>('');
 
@@ -525,15 +533,115 @@ export default function App() {
     showToast('Downloaded AvESLuTion Hyperframe batch manifest JSON.');
   }, [items, embedOptions, showToast]);
 
-  const handleExportBundle = useCallback(() => {
-    const html = generateSandboxPreviewHtml(items, activeItem, {
-      ...embedOptions,
-      includeAllBatch: activeTab === 'batch' || embedOptions.includeAllBatch,
-    });
-    const slug = activeItem ? sanitizeSlug(activeItem.name) : 'hyperframe-bundle';
-    triggerFileDownload(`${slug}-hyperframe.html`, html, 'text/html;charset=utf-8');
-    showToast(`Exported standalone ${slug}-hyperframe.html bundle.`);
-  }, [items, activeItem, embedOptions, activeTab, showToast]);
+  const handleExportBundle = useCallback(async () => {
+    if (isExportingBundle) return;
+    setIsExportingBundle(true);
+    setExportBundleLabel('Preparing...');
+
+    try {
+      const includeBatch =
+        embedOptions.includeAllBatch ||
+        (activeTab === 'batch' && embedOptions.embedPlacement === 'inline-frame');
+      const exportOpts: EmbedOptions = {
+        ...embedOptions,
+        includeAllBatch: includeBatch,
+      };
+
+      const bundleAssets: StandaloneBundleAssets = {};
+      let packedSummary = '';
+
+      if (includeBatch) {
+        const batchInlineVideos: Record<string, string> = {};
+        const uploadedVideos = items.filter(
+          (i) => i.kind === 'video' && !i.isSyntheticVideo && Boolean(i.sourceUrl)
+        );
+        for (let idx = 0; idx < uploadedVideos.length; idx++) {
+          const vid = uploadedVideos[idx];
+          setExportBundleLabel(`Packing video ${idx + 1}/${uploadedVideos.length}...`);
+          const dataUrl = await blobUrlToDataUrl(vid.sourceUrl, 16 * 1024 * 1024);
+          if (dataUrl) {
+            batchInlineVideos[vid.id] = dataUrl;
+          }
+        }
+        bundleAssets.batchInlineVideos = batchInlineVideos;
+      } else if (
+        activeItem &&
+        activeItem.kind === 'video' &&
+        !activeItem.isSyntheticVideo &&
+        activeItem.sourceUrl
+      ) {
+        const useFrameSequence =
+          exportOpts.embedPlacement === 'scroll-backdrop' &&
+          activeItem.settings.scrollEngine === 'frame-sequence';
+
+        if (useFrameSequence) {
+          const targetFrames = activeItem.settings.sequenceFrameCount;
+          const extracted = await extractVideoFrameSequence(
+            activeItem.sourceUrl,
+            {
+              frameCount: targetFrames,
+              maxWidth: activeItem.settings.width,
+              aspectWidth: activeItem.settings.width,
+              aspectHeight: activeItem.settings.height,
+              fit: activeItem.settings.fit,
+              focalX: activeItem.settings.focalX,
+              focalY: activeItem.settings.focalY,
+              quality: activeItem.settings.quality,
+              fallbackDurationSec: activeItem.durationSec,
+            },
+            (cur, total) => {
+              setExportBundleLabel(`Packing ${cur}/${total}...`);
+            }
+          );
+          bundleAssets.sequenceFrames = extracted.dataUrls;
+          packedSummary = ` with ${extracted.dataUrls.length} video frames`;
+        } else {
+          setExportBundleLabel('Embedding video...');
+          const inlineVideo = await blobUrlToDataUrl(activeItem.sourceUrl, 24 * 1024 * 1024);
+          if (inlineVideo) {
+            bundleAssets.inlineVideoDataUrl = inlineVideo;
+            packedSummary = ' with embedded video';
+          } else if (exportOpts.embedPlacement === 'scroll-backdrop') {
+            // Fallback for very large raw video files (>24 MB): pack a smooth 96-frame WebP stack
+            const extracted = await extractVideoFrameSequence(
+              activeItem.sourceUrl,
+              {
+                frameCount: Math.min(96, activeItem.settings.sequenceFrameCount),
+                maxWidth: Math.min(activeItem.settings.width, 854),
+                aspectWidth: activeItem.settings.width,
+                aspectHeight: activeItem.settings.height,
+                fit: activeItem.settings.fit,
+                focalX: activeItem.settings.focalX,
+                focalY: activeItem.settings.focalY,
+                quality: Math.min(activeItem.settings.quality, 72),
+                fallbackDurationSec: activeItem.durationSec,
+              },
+              (cur, total) => {
+                setExportBundleLabel(`Packing ${cur}/${total}...`);
+              }
+            );
+            bundleAssets.sequenceFrames = extracted.dataUrls;
+            packedSummary = ` with ${extracted.dataUrls.length} compressed frames`;
+          }
+        }
+      }
+
+      const html = generateSandboxPreviewHtml(items, activeItem, exportOpts, bundleAssets);
+      const slug =
+        includeBatch || !activeItem ? 'hyperframe-bundle' : sanitizeSlug(activeItem.name);
+      const htmlBlob = new Blob([html], { type: 'text/html;charset=utf-8' });
+      triggerFileDownload(`${slug}-hyperframe.html`, htmlBlob, 'text/html;charset=utf-8');
+      showToast(
+        `Exported standalone ${slug}-hyperframe.html${packedSummary} (${formatBytes(htmlBlob.size)}).`
+      );
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unable to pack video frames.';
+      showToast(`Export error: ${msg}`);
+    } finally {
+      setIsExportingBundle(false);
+      setExportBundleLabel('');
+    }
+  }, [items, activeItem, embedOptions, activeTab, isExportingBundle, showToast]);
 
   const handleRemoveItem = useCallback(
     (id: string) => {
@@ -604,6 +712,8 @@ export default function App() {
           totalCount={items.length}
           pendingCount={pendingCount}
           isBatchRunning={isBatchRunning}
+          isExportingBundle={isExportingBundle}
+          exportBundleLabel={exportBundleLabel}
           onOpenMobileMenu={() => setMobileMenuOpen(true)}
           onConvertAll={() => handleConvertIds(items.map((i) => i.id))}
           onExportBundle={handleExportBundle}
@@ -665,6 +775,9 @@ export default function App() {
               onUpdateOptions={(patch) =>
                 setEmbedOptions((prev) => ({ ...prev, ...patch }))
               }
+              onExportBundle={handleExportBundle}
+              isExportingBundle={isExportingBundle}
+              exportBundleLabel={exportBundleLabel}
             />
           )}
         </main>

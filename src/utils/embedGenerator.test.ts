@@ -223,15 +223,65 @@ test('tokenizeCodeLine classifies HTML tags, attributes, strings, and comments s
   assert.equal(commentTokens[0].type, 'comment');
 });
 
-test('generateSandboxPreviewHtml returns valid self-contained preview document', () => {
+test('generateSandboxPreviewHtml returns valid self-contained preview document with real video frames and zero dead blob URLs', () => {
   const doc = generateSandboxPreviewHtml([sampleImageItem], sampleImageItem, baseOptions);
   assert.ok(doc.startsWith('<!doctype html>'));
   assert.ok(doc.includes('Responsive Layout Integration'));
   assert.ok(doc.includes('Twilight study'));
 
-  const backdropDoc = generateSandboxPreviewHtml([sampleImageItem], sampleImageItem, {
-    ...baseOptions,
-    embedPlacement: 'scroll-backdrop',
-  });
-  assert.ok(backdropDoc.includes('sticky-stage'));
+  // Scroll backdrop with real extracted video frames renders GPU canvas sequence + getBoundingClientRect scroll + Auto-Scroll
+  const frameUrls = [
+    'data:image/webp;base64,FRAME01',
+    'data:image/webp;base64,FRAME02',
+    'data:image/webp;base64,FRAME03',
+  ];
+  const seqBundleDoc = generateSandboxPreviewHtml(
+    [sampleVideoItem],
+    sampleVideoItem,
+    { ...baseOptions, embedPlacement: 'scroll-backdrop' },
+    { sequenceFrames: frameUrls }
+  );
+  assert.ok(seqBundleDoc.includes('sticky-stage'));
+  assert.ok(seqBundleDoc.includes('<canvas id="stage-canvas"'));
+  assert.ok(seqBundleDoc.includes('data:image/webp;base64,FRAME01'));
+  assert.ok(seqBundleDoc.includes('data:image/webp;base64,FRAME03'));
+  assert.ok(seqBundleDoc.includes('wrap.getBoundingClientRect()'));
+  assert.ok(seqBundleDoc.includes('Auto-Scroll'));
+
+  // Scroll backdrop in Video / CSS engine with embedded video data URL renders real <video> scrubbing
+  const videoScrubItem: MediaItem = {
+    ...sampleVideoItem,
+    sourceUrl: 'blob:http://localhost:3000/temp-video',
+    settings: { ...sampleVideoItem.settings, scrollEngine: 'video-scrub' },
+  };
+  const videoBundleDoc = generateSandboxPreviewHtml(
+    [videoScrubItem],
+    videoScrubItem,
+    { ...baseOptions, embedPlacement: 'scroll-backdrop' },
+    { inlineVideoDataUrl: 'data:video/webm;base64,WEBMVIDEO' }
+  );
+  assert.ok(videoBundleDoc.includes('<video id="media"'));
+  assert.ok(videoBundleDoc.includes('data:video/webm;base64,WEBMVIDEO'));
+  assert.ok(videoBundleDoc.includes('media.currentTime = desired'));
+  assert.equal(videoBundleDoc.includes('blob:http://localhost:3000'), false);
+
+  // Inline-frame export replaces temporary blob: video URL with embedded video data URL
+  const inlineFrameDoc = generateSandboxPreviewHtml(
+    [videoScrubItem],
+    videoScrubItem,
+    { ...baseOptions, embedPlacement: 'inline-frame' },
+    { inlineVideoDataUrl: 'data:video/webm;base64,WEBMVIDEO' }
+  );
+  assert.ok(inlineFrameDoc.includes('data:video/webm;base64,WEBMVIDEO'));
+  assert.equal(inlineFrameDoc.includes('blob:http://localhost:3000'), false);
+
+  // Self-Contained Inline embed code embeds INLINE_FRAMES when provided
+  const inlineSeqCode = generateEmbedCode(
+    [sampleVideoItem],
+    sampleVideoItem,
+    { ...baseOptions, embedPlacement: 'scroll-backdrop', deliveryMode: 'inline' },
+    { sequenceFrames: frameUrls }
+  );
+  assert.ok(inlineSeqCode.includes('INLINE_FRAMES'));
+  assert.ok(inlineSeqCode.includes('data:image/webp;base64,FRAME02'));
 });

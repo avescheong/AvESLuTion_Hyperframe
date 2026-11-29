@@ -8,6 +8,8 @@ interface TopBarProps {
   totalCount: number;
   pendingCount: number;
   isBatchRunning: boolean;
+  isExportingBundle?: boolean;
+  exportBundleLabel?: string;
   onOpenMobileMenu: () => void;
   onConvertAll: () => void;
   onExportBundle: () => void;
@@ -25,6 +27,8 @@ export function TopBar({
   totalCount,
   pendingCount,
   isBatchRunning,
+  isExportingBundle = false,
+  exportBundleLabel = '',
   onOpenMobileMenu,
   onConvertAll,
   onExportBundle,
@@ -110,13 +114,22 @@ export function TopBar({
           <button
             type="button"
             onClick={onExportBundle}
-            disabled={totalCount === 0}
-            className="inline-flex items-center gap-2 px-3.5 sm:px-4 py-2 text-xs font-medium text-white bg-blue-600 hover:bg-blue-700 disabled:bg-slate-300 disabled:cursor-not-allowed rounded-lg transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-2"
+            disabled={totalCount === 0 || isExportingBundle}
+            className="inline-flex items-center gap-2 px-3.5 sm:px-4 py-2 text-xs font-medium text-white bg-blue-600 hover:bg-blue-700 disabled:bg-blue-500/80 disabled:cursor-wait rounded-lg transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-2"
           >
-            <Download className="w-3.5 h-3.5" />
-            <span>
-              Export<span className="hidden sm:inline"> Embed Bundle</span>
-            </span>
+            {isExportingBundle ? (
+              <>
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                <span className="tabular-nums">{exportBundleLabel || 'Packing Frames...'}</span>
+              </>
+            ) : (
+              <>
+                <Download className="w-3.5 h-3.5" />
+                <span>
+                  Export<span className="hidden sm:inline"> Embed Bundle</span>
+                </span>
+              </>
+            )}
           </button>
         )}
       </div>

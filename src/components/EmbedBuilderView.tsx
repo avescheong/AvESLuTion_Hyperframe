@@ -1,10 +1,11 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   Check,
   CheckCircle2,
   Copy,
   Download,
+  Loader2,
   Monitor,
   Smartphone,
   Tablet,
@@ -21,13 +22,13 @@ import {
   generateEmbedCode,
   generateSandboxPreviewHtml,
   tokenizeCodeLine,
+  type StandaloneBundleAssets,
 } from '../utils/embedGenerator';
 import {
   evaluateEmbedReadiness,
   formatBytes,
-  sanitizeSlug,
 } from '../utils/hyperframeMath';
-import { triggerFileDownload } from '../utils/mediaProcessor';
+import { blobUrlToDataUrl, extractVideoFrameSequence } from '../utils/mediaProcessor';
 
 interface EmbedBuilderViewProps {
   items: MediaItem[];
@@ -35,6 +36,9 @@ interface EmbedBuilderViewProps {
   onSelectItem: (id: string) => void;
   embedOptions: EmbedOptions;
   onUpdateOptions: (patch: Partial<EmbedOptions>) => void;
+  onExportBundle: () => void;
+  isExportingBundle?: boolean;
+  exportBundleLabel?: string;
 }
 
 const FRAMEWORKS: { id: EmbedFramework; label: string }[] = [
@@ -65,28 +69,89 @@ export function EmbedBuilderView({
   onSelectItem,
   embedOptions,
   onUpdateOptions,
+  onExportBundle,
+  isExportingBundle = false,
+  exportBundleLabel = '',
 }: EmbedBuilderViewProps) {
   const [copied, setCopied] = useState(false);
   const [previewViewport, setPreviewViewport] = useState<ViewportPreset>('desktop');
+  const [previewBundleAssets, setPreviewBundleAssets] = useState<StandaloneBundleAssets | undefined>(
+    undefined
+  );
+
+  // Decode real frames (or inline video) from uploaded videos so Embed Builder live preview & inline snippets actually move
+  useEffect(() => {
+    if (!activeItem || activeItem.kind !== 'video' || activeItem.isSyntheticVideo || !activeItem.sourceUrl) {
+      setPreviewBundleAssets(undefined);
+      return;
+    }
+
+    let cancelled = false;
+    async function hydratePreviewVideo() {
+      if (!activeItem) return;
+      if (activeItem.settings.scrollEngine === 'video-scrub' || embedOptions.embedPlacement === 'inline-frame') {
+        const inlineVideo = await blobUrlToDataUrl(activeItem.sourceUrl, 16 * 1024 * 1024);
+        if (!cancelled && inlineVideo) {
+          setPreviewBundleAssets({ inlineVideoDataUrl: inlineVideo });
+          return;
+        }
+      }
+      try {
+        const previewCount = Math.min(36, Math.max(12, activeItem.settings.sequenceFrameCount));
+        const extracted = await extractVideoFrameSequence(activeItem.sourceUrl, {
+          frameCount: previewCount,
+          maxWidth: Math.min(activeItem.settings.width, 640),
+          aspectWidth: activeItem.settings.width,
+          aspectHeight: activeItem.settings.height,
+          fit: activeItem.settings.fit,
+          focalX: activeItem.settings.focalX,
+          focalY: activeItem.settings.focalY,
+          quality: Math.min(activeItem.settings.quality, 72),
+          fallbackDurationSec: activeItem.durationSec,
+        });
+        if (!cancelled) {
+          setPreviewBundleAssets({ sequenceFrames: extracted.dataUrls });
+        }
+      } catch {
+        if (!cancelled) setPreviewBundleAssets(undefined);
+      }
+    }
+
+    hydratePreviewVideo();
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    activeItem?.id,
+    activeItem?.kind,
+    activeItem?.isSyntheticVideo,
+    activeItem?.sourceUrl,
+    activeItem?.settings.scrollEngine,
+    activeItem?.settings.fit,
+    activeItem?.settings.focalX,
+    activeItem?.settings.focalY,
+    embedOptions.embedPlacement,
+  ]);
 
   const embedCode = useMemo(
-    () => generateEmbedCode(items, activeItem, embedOptions),
-    [items, activeItem, embedOptions]
+    () => generateEmbedCode(items, activeItem, embedOptions, previewBundleAssets),
+    [items, activeItem, embedOptions, previewBundleAssets]
   );
 
   // Truncate very long inline base64 data URIs ONLY in the visual code viewer so scrolling remains crisp,
-  // while Copy Code and Download always copy the full runnable payload!
+  // while Copy Code and Download always export the full runnable payload!
   const displayedCodeLines = useMemo(() => {
     const visual = embedCode.replace(
       /(data:[a-z0-9/+-]+;base64,)[A-Za-z0-9+/=]{80,}/g,
-      (_match, prefix: string) => `${prefix}/* embedded compressed bytes (${formatBytes(activeItem?.result?.outputBytes ?? 0)}) */`
+      (_match, prefix: string) =>
+        `${prefix}/* embedded compressed bytes (${formatBytes(activeItem?.result?.outputBytes ?? 0)}) */`
     );
     return visual.split('\n');
   }, [embedCode, activeItem?.result?.outputBytes]);
 
   const sandboxHtml = useMemo(
-    () => generateSandboxPreviewHtml(items, activeItem, embedOptions),
-    [items, activeItem, embedOptions]
+    () => generateSandboxPreviewHtml(items, activeItem, embedOptions, previewBundleAssets),
+    [items, activeItem, embedOptions, previewBundleAssets]
   );
 
   const readinessChecks = useMemo(
@@ -107,13 +172,6 @@ export function EmbedBuilderView({
     }
     setCopied(true);
     setTimeout(() => setCopied(false), 2000);
-  };
-
-  const handleDownloadStandaloneHtml = () => {
-    const slug = embedOptions.includeAllBatch
-      ? 'hyperframe-batch-gallery'
-      : sanitizeSlug(activeItem?.name || 'hyperframe');
-    triggerFileDownload(`${slug}-embed.html`, sandboxHtml, 'text/html;charset=utf-8');
   };
 
   const isScrollBackdrop = embedOptions.embedPlacement === 'scroll-backdrop';
@@ -394,11 +452,21 @@ export function EmbedBuilderView({
                 </button>
                 <button
                   type="button"
-                  onClick={handleDownloadStandaloneHtml}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-200 bg-slate-800 hover:bg-slate-700 rounded-md transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
+                  onClick={onExportBundle}
+                  disabled={isExportingBundle}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-200 bg-slate-800 hover:bg-slate-700 disabled:opacity-75 disabled:cursor-wait rounded-md transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
                 >
-                  <Download className="w-3.5 h-3.5" />
-                  <span>Download .html</span>
+                  {isExportingBundle ? (
+                    <>
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      <span className="tabular-nums">{exportBundleLabel || 'Packing...'}</span>
+                    </>
+                  ) : (
+                    <>
+                      <Download className="w-3.5 h-3.5" />
+                      <span>Download .html</span>
+                    </>
+                  )}
                 </button>
               </div>
             </div>

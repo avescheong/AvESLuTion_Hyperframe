@@ -245,6 +245,179 @@ export async function captureVideoFrame(
   });
 }
 
+async function seekVideoSafely(video: HTMLVideoElement, targetTime: number, timeoutMs = 1500): Promise<void> {
+  const safeTarget = Math.max(0, targetTime);
+  if (Math.abs(video.currentTime - safeTarget) < 0.002 && video.readyState >= 2) {
+    return;
+  }
+  await new Promise<void>((resolve) => {
+    let settled = false;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(timer);
+      video.removeEventListener('seeked', finish);
+      video.removeEventListener('error', finish);
+      resolve();
+    };
+    const timer = window.setTimeout(finish, timeoutMs);
+    video.addEventListener('seeked', finish, { once: true });
+    video.addEventListener('error', finish, { once: true });
+    try {
+      video.currentTime = safeTarget;
+    } catch {
+      finish();
+    }
+  });
+}
+
+async function resolveVideoDurationSec(video: HTMLVideoElement, fallbackSec = 8): Promise<number> {
+  if (Number.isFinite(video.duration) && video.duration > 0.05) {
+    return video.duration;
+  }
+  // Browser-recorded WebM clips often report Infinity until sought past the end
+  await seekVideoSafely(video, 1e6, 1200);
+  const resolved = Number.isFinite(video.duration) && video.duration > 0.05 ? video.duration : fallbackSec;
+  await seekVideoSafely(video, 0.001, 1000);
+  return resolved;
+}
+
+export interface ExtractedFrameSequence {
+  dataUrls: string[];
+  width: number;
+  height: number;
+  totalBytes: number;
+  durationSec: number;
+}
+
+/**
+ * Decodes real frames from an uploaded video into compressed WebP/JPEG data URLs
+ * so exported standalone HTML bundles and live previews play smoothly frame-by-frame.
+ */
+export async function extractVideoFrameSequence(
+  videoUrl: string,
+  options: {
+    frameCount: number;
+    maxWidth: number;
+    aspectWidth: number;
+    aspectHeight: number;
+    fit: FitMode;
+    focalX: number;
+    focalY: number;
+    quality: number;
+    fallbackDurationSec?: number;
+  },
+  onProgress?: (current: number, total: number) => void
+): Promise<ExtractedFrameSequence> {
+  const video = document.createElement('video');
+  video.crossOrigin = 'anonymous';
+  video.muted = true;
+  video.playsInline = true;
+  video.preload = 'auto';
+
+  const cleanup = () => {
+    video.removeAttribute('src');
+    video.load();
+  };
+
+  try {
+    await new Promise<void>((resolve, reject) => {
+      let settled = false;
+      const timer = window.setTimeout(() => {
+        if (!settled) {
+          settled = true;
+          reject(new Error('Timed out loading video metadata.'));
+        }
+      }, 8000);
+      video.onloadeddata = () => {
+        if (!settled) {
+          settled = true;
+          window.clearTimeout(timer);
+          resolve();
+        }
+      };
+      video.onloadedmetadata = () => {
+        if (!settled && video.readyState >= 2) {
+          settled = true;
+          window.clearTimeout(timer);
+          resolve();
+        }
+      };
+      video.onerror = () => {
+        if (!settled) {
+          settled = true;
+          window.clearTimeout(timer);
+          reject(new Error('Unable to decode video source.'));
+        }
+      };
+      video.src = videoUrl;
+      video.load();
+    });
+
+    const durationSec = await resolveVideoDurationSec(video, options.fallbackDurationSec || 8);
+    const srcW = video.videoWidth || options.aspectWidth || 1280;
+    const srcH = video.videoHeight || options.aspectHeight || 720;
+    const targetRatio = Math.max(0.2, (options.aspectWidth || srcW) / Math.max(1, options.aspectHeight || srcH));
+    const count = Math.max(2, Math.min(300, Math.round(options.frameCount)));
+
+    // Keep high-density standalone bundles fast to decode & compact in size
+    const adaptiveCap = count >= 200 ? 640 : count >= 120 ? 768 : 960;
+    const outW = Math.max(160, Math.min(options.maxWidth, adaptiveCap));
+    const outH = Math.max(90, Math.round(outW / targetRatio));
+
+    const canvas = document.createElement('canvas');
+    canvas.width = outW;
+    canvas.height = outH;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) {
+      throw new Error('2D canvas context unavailable.');
+    }
+
+    const q01 = Math.max(0.38, Math.min(0.88, (options.quality / 100) * 0.85));
+    const probeWebp = canvas.toDataURL('image/webp', q01);
+    const encodeMime = probeWebp.startsWith('data:image/webp') ? 'image/webp' : 'image/jpeg';
+
+    const maxSeek = Math.max(0.05, durationSec - 0.04);
+    const dataUrls: string[] = [];
+    let totalBytes = 0;
+
+    for (let i = 0; i < count; i++) {
+      const ratio = i / Math.max(1, count - 1);
+      const seekTime = i === 0 ? Math.min(0.02, maxSeek) : ratio * maxSeek;
+      await seekVideoSafely(video, seekTime, 1200);
+      drawFitted(ctx, video, srcW, srcH, outW, outH, options.fit, options.focalX, options.focalY);
+      const url = canvas.toDataURL(encodeMime, q01);
+      dataUrls.push(url);
+      totalBytes += Math.round((url.length * 3) / 4);
+      onProgress?.(i + 1, count);
+    }
+
+    return {
+      dataUrls,
+      width: outW,
+      height: outH,
+      totalBytes,
+      durationSec,
+    };
+  } finally {
+    cleanup();
+  }
+}
+
+export async function blobUrlToDataUrl(
+  url: string,
+  maxBytes = 24 * 1024 * 1024
+): Promise<string | null> {
+  try {
+    const res = await fetch(url);
+    const blob = await res.blob();
+    if (blob.size === 0 || blob.size > maxBytes) return null;
+    return await blobToDataUrl(blob);
+  } catch {
+    return null;
+  }
+}
+
 export async function createMediaItemFromFile(file: File): Promise<MediaItem> {
   const isVideo = file.type.startsWith('video/');
   const objectUrl = URL.createObjectURL(file);

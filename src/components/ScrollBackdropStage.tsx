@@ -101,12 +101,51 @@ export function ScrollBackdropStage({ item, compressedSrc }: ScrollBackdropStage
       video.src = item.sourceUrl;
 
       await new Promise<void>((resolve, reject) => {
-        video.onloadedmetadata = () => resolve();
-        video.onerror = () => reject(new Error('Video decode failed'));
+        const timer = window.setTimeout(() => resolve(), 5000);
+        video.onloadeddata = () => {
+          window.clearTimeout(timer);
+          resolve();
+        };
+        video.onloadedmetadata = () => {
+          if (video.readyState >= 2) {
+            window.clearTimeout(timer);
+            resolve();
+          }
+        };
+        video.onerror = () => {
+          window.clearTimeout(timer);
+          reject(new Error('Video decode failed'));
+        };
       });
 
-      const vidDur = Math.max(0.5, Number.isFinite(video.duration) ? video.duration : 8);
-      // Sample up to 48 high-res preview keyframes in browser memory (exported site uses full sequenceFrameCount)
+      const seekSafely = async (time: number) => {
+        if (Math.abs(video.currentTime - time) < 0.002 && video.readyState >= 2) return;
+        await new Promise<void>((resolve) => {
+          let done = false;
+          const finish = () => {
+            if (done) return;
+            done = true;
+            window.clearTimeout(timer);
+            video.removeEventListener('seeked', finish);
+            resolve();
+          };
+          const timer = window.setTimeout(finish, 900);
+          video.addEventListener('seeked', finish, { once: true });
+          try {
+            video.currentTime = time;
+          } catch {
+            finish();
+          }
+        });
+      };
+
+      if (!Number.isFinite(video.duration) || video.duration <= 0.05) {
+        await seekSafely(1e6);
+        await seekSafely(0.001);
+      }
+
+      const vidDur = Math.max(0.5, Number.isFinite(video.duration) ? video.duration : item.durationSec || 8);
+      // Sample up to 48 high-res preview keyframes in browser memory (exported bundle uses full sequenceFrameCount)
       const sampleCount = Math.min(48, Math.max(12, item.settings.sequenceFrameCount));
       const frameW = Math.min(720, video.videoWidth || 720);
       const frameH = Math.max(
@@ -117,15 +156,9 @@ export function ScrollBackdropStage({ item, compressedSrc }: ScrollBackdropStage
 
       for (let i = 0; i < sampleCount; i++) {
         if (cancelled) break;
-        const seekTime = (i / Math.max(1, sampleCount - 1)) * Math.max(0.05, vidDur - 0.05);
-        await new Promise<void>((resolve) => {
-          const onSeeked = () => {
-            video.removeEventListener('seeked', onSeeked);
-            resolve();
-          };
-          video.addEventListener('seeked', onSeeked);
-          video.currentTime = seekTime;
-        });
+        const maxSeek = Math.max(0.05, vidDur - 0.05);
+        const seekTime = i === 0 ? Math.min(0.02, maxSeek) : (i / Math.max(1, sampleCount - 1)) * maxSeek;
+        await seekSafely(seekTime);
 
         const frameCanvas = document.createElement('canvas');
         frameCanvas.width = frameW;
@@ -314,13 +347,12 @@ export function ScrollBackdropStage({ item, compressedSrc }: ScrollBackdropStage
       if (srcW <= 0 || srcH <= 0) return;
       ctx.save();
       ctx.globalAlpha = alpha;
-      ctx.translate(targetW / 2, targetH / 2);
-      ctx.rotate((combinedRotate * Math.PI) / 180);
-      ctx.scale(combinedScale * extraScale, combinedScale * extraScale);
       ctx.translate(
-        ((combinedTx + extraShiftX) / 100) * targetW,
-        (combinedTy / 100) * targetH
+        targetW / 2 + ((combinedTx + extraShiftX) / 100) * targetW,
+        targetH / 2 + (combinedTy / 100) * targetH
       );
+      ctx.rotate((combinedRotate * Math.PI) / 180);
+      ctx.scale(combinedScale * extraScale * 1.01, combinedScale * extraScale * 1.01);
 
       const srcRatio = srcW / srcH;
       const dstRatio = targetW / targetH;

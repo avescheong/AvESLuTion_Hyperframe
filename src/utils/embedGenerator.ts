@@ -7,6 +7,15 @@ import {
   sanitizeSlug,
 } from './hyperframeMath';
 
+export interface StandaloneBundleAssets {
+  /** Extracted base64 data URLs for real video frame-sequence playback (in order 0..N-1) */
+  sequenceFrames?: string[];
+  /** Base64 video data URL when exporting a real uploaded video in Video/CSS or inline mode */
+  inlineVideoDataUrl?: string;
+  /** Map of item.id -> embedded video data URL for multi-asset batch exports */
+  batchInlineVideos?: Record<string, string>;
+}
+
 export function escapeHtmlAttr(value: string): string {
   return value
     .replace(/&/g, '&amp;')
@@ -101,7 +110,11 @@ function buildCameraRigParams(item: MediaItem) {
   return { maxTravelY, dirSign, zoomStart, zoomDelta, panX, tilt, safeFloor, easingExpr };
 }
 
-function generateScrollBackdropSnippet(item: MediaItem, options: EmbedOptions): string {
+function generateScrollBackdropSnippet(
+  item: MediaItem,
+  options: EmbedOptions,
+  bundleAssets?: StandaloneBundleAssets
+): string {
   const slug = sanitizeSlug(item.name);
   const ext = getFileExt(item);
   const width = item.result?.outputWidth ?? item.settings.width;
@@ -134,12 +147,17 @@ function generateScrollBackdropSnippet(item: MediaItem, options: EmbedOptions): 
 
   if (options.framework === 'react') {
     if (isFrameSequence) {
+      const hasInlineSeq = isInline && (bundleAssets?.sequenceFrames?.length ?? 0) >= 2;
+      const effectiveTotal = hasInlineSeq ? bundleAssets!.sequenceFrames!.length : totalFrames;
+      const frameSourceDecl = hasInlineSeq
+        ? `const INLINE_FRAMES: string[] = ${JSON.stringify(bundleAssets!.sequenceFrames!)};\nconst FRAME_URL = (i: number) => INLINE_FRAMES[i] || INLINE_FRAMES[0];`
+        : `const FRAME_URL = (i: number) =>\n  \`${escapeHtmlAttr(baseUrl.replace(/\/+$/, ''))}/${slug}/frame-\${String(i + 1).padStart(4, '0')}.${frameExt}\`;`;
+
       return `import React, { useEffect, useRef } from 'react';
 
-const TOTAL_FRAMES = ${totalFrames};
+const TOTAL_FRAMES = ${effectiveTotal};
 const LERP = ${lerpFactor};
-const FRAME_URL = (i: number) =>
-  \`${escapeHtmlAttr(baseUrl.replace(/\/+$/, ''))}/${slug}/frame-\${String(i + 1).padStart(4, '0')}.${frameExt}\`;
+${frameSourceDecl}
 
 export function HyperframeSequenceBackdrop({ children }: { children: React.ReactNode }) {
   const sectionRef = useRef<HTMLElement>(null);
@@ -175,10 +193,9 @@ export function HyperframeSequenceBackdrop({ children }: { children: React.React
       const sc = Math.max(${rig.safeFloor}, ${rig.zoomStart} + ep * ${rig.zoomDelta});
       ctx.save();
       ctx.globalAlpha = alpha;
-      ctx.translate(w / 2, h / 2);
+      ctx.translate(w / 2 + (tx / 100) * w, h / 2 + (ty / 100) * h);
       ctx.rotate(rot);
-      ctx.scale(sc, sc);
-      ctx.translate((tx / 100) * w, (ty / 100) * h);
+      ctx.scale(sc * 1.01, sc * 1.01);
       const sr = img.naturalWidth / img.naturalHeight;
       const dr = w / h;
       const cw = sr > dr ? img.naturalHeight * dr : img.naturalWidth;
@@ -243,7 +260,6 @@ export function HyperframeScrollBackdrop({ children }: { children: React.ReactNo
 
   useEffect(() => {
     const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    if (reduced) return;
     let raf = 0;
     const onScroll = () => {
       cancelAnimationFrame(raf);
@@ -254,7 +270,8 @@ export function HyperframeScrollBackdrop({ children }: { children: React.ReactNo
         const rect = el.getBoundingClientRect();
         const maxScroll = Math.max(1, rect.height - window.innerHeight);
         const p = Math.max(0, Math.min(1, -rect.top / maxScroll));
-        ${item.kind === 'video' && isScrollScrub ? 'if (media.duration) media.currentTime = p * media.duration;\n        ' : ''}${transformCodeLines}
+        ${item.kind === 'video' && isScrollScrub ? 'if (media.duration) media.currentTime = p * media.duration;\n        ' : ''}if (reduced) return;
+        ${transformCodeLines}
       });
     };
     window.addEventListener('scroll', onScroll, { passive: true });
@@ -349,8 +366,14 @@ export function HyperframeScrollBackdrop({ children }: { children: React.ReactNo
   }
 
   if (isFrameSequence) {
+    const hasInlineSeq = isInline && (bundleAssets?.sequenceFrames?.length ?? 0) >= 2;
+    const effectiveTotal = hasInlineSeq ? bundleAssets!.sequenceFrames!.length : totalFrames;
+    const frameInitJs = hasInlineSeq
+      ? `const INLINE_FRAMES = ${JSON.stringify(bundleAssets!.sequenceFrames!)};\n  const frames = INLINE_FRAMES.map((src) => { const img = new Image(); img.decoding = 'async'; img.src = src; return img; });`
+      : `const frames = Array.from({ length: TOTAL }, (_, i) => {\n    const img = new Image();\n    img.decoding = 'async';\n    img.src = '${escapeHtmlAttr(baseUrl.replace(/\/+$/, ''))}/${slug}/frame-' + String(i + 1).padStart(4, '0') + '.${frameExt}';\n    return img;\n  });`;
+
     // HTML5 Canvas High-Density Frame Sequence (Apple/Porsche-style buttery smooth cinema scrub)
-    return `<!-- AvESLuTion Hyperframe Canvas Sequence (${totalFrames} Frames · ${damping}% Smoothness · Parallax ${parallax}%) -->
+    return `<!-- AvESLuTion Hyperframe Canvas Sequence (${effectiveTotal} Frames · ${damping}% Smoothness · Parallax ${parallax}%) -->
 <section class="hf-backdrop-section" style="position:relative;min-height:${runwayVh}vh;">
   <div style="position:sticky;top:0;height:100vh;overflow:hidden;z-index:0;background:#080c16;">
     <canvas
@@ -364,7 +387,7 @@ export function HyperframeScrollBackdrop({ children }: { children: React.ReactNo
   <!-- Foreground website content scrolls cleanly over the 60fps Hyperframe sequence -->
   <div style="position:relative;z-index:1;margin-top:-100vh;color:#fff;padding:12vh 8vw;">
     <h2>${options.caption.trim() ? escapeHtmlAttr(options.caption.trim()) : 'Your Foreground Story'}</h2>
-    <p>Add hero copy, product milestones, or editorial chapters here while ${totalFrames} compressed frames glide seamlessly behind.</p>
+    <p>Add hero copy, product milestones, or editorial chapters here while ${effectiveTotal} compressed frames glide seamlessly behind.</p>
   </div>
 </section>
 <script>
@@ -373,16 +396,19 @@ export function HyperframeScrollBackdrop({ children }: { children: React.ReactNo
   const section = canvas && canvas.closest('.hf-backdrop-section');
   if (!canvas || !section) return;
   const ctx = canvas.getContext('2d');
-  const TOTAL = ${totalFrames};
+  const TOTAL = ${effectiveTotal};
   const LERP = ${lerpFactor};
   const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
-  const frames = Array.from({ length: TOTAL }, (_, i) => {
-    const img = new Image();
-    img.decoding = 'async';
-    img.src = '${escapeHtmlAttr(baseUrl.replace(/\/+$/, ''))}/${slug}/frame-' + String(i + 1).padStart(4, '0') + '.${frameExt}';
-    return img;
-  });
-  let targetP = 0, smoothP = 0;
+  ${frameInitJs}
+  const getReady = (idx) => {
+    if (frames[idx] && frames[idx].complete && frames[idx].naturalWidth) return frames[idx];
+    for (let d = 1; d < frames.length; d++) {
+      if (frames[idx - d] && frames[idx - d].complete && frames[idx - d].naturalWidth) return frames[idx - d];
+      if (frames[idx + d] && frames[idx + d].complete && frames[idx + d].naturalWidth) return frames[idx + d];
+    }
+    return null;
+  };
+  let targetP = 0, smoothP = 0, lastT = performance.now();
   const drawFrame = (img, alpha, p) => {
     if (!img || !img.complete || !img.naturalWidth) return;
     const w = canvas.width, h = canvas.height;
@@ -393,10 +419,9 @@ export function HyperframeScrollBackdrop({ children }: { children: React.ReactNo
     const sc = Math.max(${rig.safeFloor}, ${rig.zoomStart} + ep * ${rig.zoomDelta});
     ctx.save();
     ctx.globalAlpha = alpha;
-    ctx.translate(w / 2, h / 2);
+    ctx.translate(w / 2 + (tx / 100) * w, h / 2 + (ty / 100) * h);
     ctx.rotate(rot);
-    ctx.scale(sc, sc);
-    ctx.translate((tx / 100) * w, (ty / 100) * h);
+    ctx.scale(sc * 1.01, sc * 1.01);
     const sr = img.naturalWidth / img.naturalHeight, dr = w / h;
     const cw = sr > dr ? img.naturalHeight * dr : img.naturalWidth;
     const ch = sr > dr ? img.naturalHeight : img.naturalWidth / dr;
@@ -405,18 +430,22 @@ export function HyperframeScrollBackdrop({ children }: { children: React.ReactNo
     ctx.drawImage(img, sx, sy, cw, ch, -w / 2, -h / 2, w, h);
     ctx.restore();
   };
-  const render = () => {
+  const render = (now) => {
+    const dt = Math.min(100, Math.max(1, now - lastT));
+    lastT = now;
     const dpr = Math.min(2, devicePixelRatio || 1);
     const cw = Math.round(canvas.clientWidth * dpr), ch = Math.round(canvas.clientHeight * dpr);
-    if (canvas.width !== cw || canvas.height !== ch) { canvas.width = cw; canvas.height = ch; }
-    smoothP = reduced || LERP >= 1 ? targetP : smoothP + (targetP - smoothP) * LERP;
+    if (cw > 0 && ch > 0 && (canvas.width !== cw || canvas.height !== ch)) { canvas.width = cw; canvas.height = ch; }
+    const step = reduced || LERP >= 1 ? 1 : 1 - Math.pow(1 - LERP, dt / 16.67);
+    smoothP += (targetP - smoothP) * step;
     const exact = smoothP * (TOTAL - 1);
     const i0 = Math.min(TOTAL - 1, Math.floor(exact));
     const i1 = Math.min(TOTAL - 1, i0 + 1);
     const blend = ${frameBlend ? 'exact - i0' : '0'};
     ctx.clearRect(0, 0, canvas.width, canvas.height);
-    drawFrame(frames[i0], 1, smoothP);
-    if (blend > 0.01 && i1 !== i0) drawFrame(frames[i1], blend, smoothP);
+    const f0 = getReady(i0);
+    if (f0) drawFrame(f0, 1, smoothP);
+    if (blend > 0.01 && i1 !== i0 && frames[i1] && frames[i1].complete && frames[i1].naturalWidth) drawFrame(frames[i1], blend, smoothP);
     requestAnimationFrame(render);
   };
   const onScroll = () => {
@@ -466,14 +495,15 @@ export function HyperframeScrollBackdrop({ children }: { children: React.ReactNo
 </section>
 <script>
 (() => {
-  if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
   const media = document.getElementById('hf-bg-${slug}');
   const section = media && media.closest('.hf-backdrop-section');
   if (!media || !section) return;
   const update = () => {
     const r = section.getBoundingClientRect();
     const p = Math.max(0, Math.min(1, -r.top / Math.max(1, r.height - innerHeight)));
-    ${item.kind === 'video' && isScrollScrub ? 'if (media.duration) media.currentTime = p * media.duration;\n    ' : ''}const ep = ${rig.easingExpr};
+    ${item.kind === 'video' && isScrollScrub ? 'if (media.duration) media.currentTime = p * media.duration;\n    ' : ''}if (reduced) return;
+    const ep = ${rig.easingExpr};
     const ty = ((0.5 - ep) * ${(rig.maxTravelY * 2 * rig.dirSign).toFixed(2)}).toFixed(2);
     const tx = ((ep - 0.5) * ${rig.panX}).toFixed(2);
     const rot = ((ep - 0.5) * ${rig.tilt}).toFixed(2);
@@ -486,9 +516,13 @@ export function HyperframeScrollBackdrop({ children }: { children: React.ReactNo
 </script>`;
 }
 
-export function generateSingleEmbedCode(item: MediaItem, options: EmbedOptions): string {
+export function generateSingleEmbedCode(
+  item: MediaItem,
+  options: EmbedOptions,
+  bundleAssets?: StandaloneBundleAssets
+): string {
   if (options.embedPlacement === 'scroll-backdrop') {
-    return generateScrollBackdropSnippet(item, options);
+    return generateScrollBackdropSnippet(item, options, bundleAssets);
   }
 
   const slug = sanitizeSlug(item.name);
@@ -724,7 +758,12 @@ export function HyperframeMedia() {
 ></hyper-frame>`;
 }
 
-export function generateEmbedCode(items: MediaItem[], activeItem: MediaItem | undefined, options: EmbedOptions): string {
+export function generateEmbedCode(
+  items: MediaItem[],
+  activeItem: MediaItem | undefined,
+  options: EmbedOptions,
+  bundleAssets?: StandaloneBundleAssets
+): string {
   if (options.includeAllBatch && items.length > 1) {
     const blocks = items.map((item) => generateSingleEmbedCode(item, { ...options, includeAllBatch: false }));
     if (options.framework === 'react') {
@@ -764,16 +803,17 @@ ${blocks.map((b) => `  ${b.replace(/\n/g, '\n  ')}`).join('\n\n')}
   if (!activeItem) {
     return '<!-- Upload or select a media asset to generate responsive Hyperframe embed code. -->';
   }
-  return generateSingleEmbedCode(activeItem, options);
+  return generateSingleEmbedCode(activeItem, options, bundleAssets);
 }
 
 export function generateSandboxPreviewHtml(
   items: MediaItem[],
   activeItem: MediaItem | undefined,
-  options: EmbedOptions
+  options: EmbedOptions,
+  bundleAssets?: StandaloneBundleAssets
 ): string {
   if (options.embedPlacement === 'scroll-backdrop' && activeItem && !options.includeAllBatch) {
-    const src = activeItem.result?.inlineDataUrl || activeItem.result?.posterUrl || activeItem.posterUrl;
+    const posterSrc = activeItem.result?.inlineDataUrl || activeItem.result?.posterUrl || activeItem.posterUrl;
     const objectPos = formatObjectPosition(activeItem.settings.focalX, activeItem.settings.focalY);
     const scrimBg = buildScrimCss(activeItem.settings.scrimStyle, activeItem.settings.scrimOpacity);
     const title = escapeHtmlAttr(options.caption.trim() || activeItem.altText || activeItem.name);
@@ -781,43 +821,205 @@ export function generateSandboxPreviewHtml(
     const totalFrames = activeItem.settings.sequenceFrameCount;
     const runwayVh = activeItem.settings.scrollRunwayVh;
     const lerpFactor = calculateLerpFactor(activeItem.settings.scrollDamping);
+    const frameBlend = activeItem.settings.frameBlending;
+    const durationSec = Math.max(1, Number((activeItem.durationSec || 10).toFixed(2)));
     const rig = buildCameraRigParams(activeItem);
+
+    const extractedFrames =
+      bundleAssets?.sequenceFrames && bundleAssets.sequenceFrames.length >= 2
+        ? bundleAssets.sequenceFrames
+        : [];
+    const inlineVideo = bundleAssets?.inlineVideoDataUrl || '';
+    const useNativeEmbeddedVideo =
+      activeItem.settings.scrollEngine === 'video-scrub' &&
+      activeItem.kind === 'video' &&
+      Boolean(inlineVideo);
+
+    const safeInlineJson = (value: unknown) =>
+      JSON.stringify(value).replace(/</g, '\\u003c');
+
+    if (useNativeEmbeddedVideo) {
+      return `<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AvESLuTion Hyperframe — ${title}</title>
+  <style>
+    * { box-sizing: border-box; }
+    html, body { margin: 0; padding: 0; font-family: system-ui, -apple-system, sans-serif; background: #080c16; color: #fff; }
+    .backdrop-wrap { position: relative; min-height: ${runwayVh}vh; }
+    .sticky-stage { position: sticky; top: 0; height: 100vh; overflow: hidden; z-index: 0; background: #080c16; }
+    .bg-media { display: block; width: 100%; height: 100%; object-fit: cover; object-position: ${objectPos}; transform: scale(${rig.safeFloor}); will-change: transform; }
+    .scrim { position: absolute; inset: 0; background: ${scrimBg}; pointer-events: none; }
+    .progress-bar { position: absolute; bottom: 0; left: 0; right: 0; height: 2px; background: rgba(255,255,255,0.16); pointer-events: none; }
+    .progress-fill { height: 100%; width: 0%; background: rgba(255,255,255,0.88); }
+    .hud-bar { position: fixed; bottom: 16px; right: 16px; z-index: 20; display: flex; align-items: center; gap: 8px; }
+    .frame-hud { font-family: ui-monospace, SFMono-Regular, monospace; font-size: 11px; color: rgba(255,255,255,0.86); background: rgba(8,12,22,0.68); backdrop-filter: blur(8px); padding: 6px 10px; border-radius: 8px; border: 1px solid rgba(255,255,255,0.12); }
+    .auto-btn { cursor: pointer; font-family: inherit; font-size: 11px; font-weight: 600; color: #fff; background: rgba(37,99,235,0.92); border: 0; padding: 6px 10px; border-radius: 8px; }
+    .auto-btn:hover { background: #1d4ed8; }
+    .chapters { position: relative; z-index: 1; margin-top: -100vh; }
+    .chapter { min-height: ${Math.max(60, Math.round(runwayVh / 3))}vh; padding: 48px 8vw; display: flex; flex-direction: column; justify-content: center; max-width: 680px; }
+    .kicker { font-size: 11px; letter-spacing: 0.04em; color: rgba(255,255,255,0.74); margin: 0 0 10px; font-family: ui-monospace, SFMono-Regular, monospace; }
+    h1, h2 { margin: 0 0 12px; line-height: 1.12; letter-spacing: -0.02em; }
+    h1 { font-size: clamp(26px, 4vw, 44px); }
+    h2 { font-size: clamp(20px, 3vw, 32px); }
+    p { margin: 0; font-size: 15px; line-height: 1.65; color: rgba(255,255,255,0.86); }
+  </style>
+</head>
+<body>
+  <section class="backdrop-wrap" id="wrap">
+    <div class="sticky-stage">
+      <video id="media" class="bg-media" poster="${escapeHtmlAttr(posterSrc)}" ${!isScrollScrub ? 'autoplay loop ' : ''}muted playsinline preload="auto" src="${escapeHtmlAttr(inlineVideo)}"></video>
+      <div class="scrim"></div>
+      <div class="progress-bar"><div class="progress-fill" id="pfill"></div></div>
+    </div>
+    <div class="chapters">
+      <div class="chapter">
+        <p class="kicker">01 · AvESLuTion Hyperframe · ${isScrollScrub ? 'Scroll-Scrubbed Video' : 'Ambient Video Loop'} · Parallax ${activeItem.settings.parallaxStrength}%</p>
+        <h1>${title}</h1>
+        <p>Your self-contained AvESLuTion Hyperframe video plays smoothly behind foreground content as visitors scroll down the page.</p>
+      </div>
+      <div class="chapter">
+        <p class="kicker">02 · Zero Layout Shift</p>
+        <h2>Cinematic Storytelling at Web Speed</h2>
+        <p>Scroll further to test foreground legibility across every camera movement on desktop and mobile viewports.</p>
+      </div>
+      <div class="chapter">
+        <p class="kicker">03 · Cross-Platform Ready</p>
+        <h2>Drop Into Any Site</h2>
+        <p>Self-contained HTML5 bundle with smooth scroll inertia and automatic mobile-safe playback.</p>
+      </div>
+    </div>
+  </section>
+  <div class="hud-bar">
+    <div class="frame-hud" id="hud">${isScrollScrub ? 'Scroll 0%' : 'Playing'}</div>
+    <button type="button" class="auto-btn" id="autoBtn">Auto-Scroll</button>
+  </div>
+  <script>
+  (() => {
+    const wrap = document.getElementById('wrap');
+    const media = document.getElementById('media');
+    const hud = document.getElementById('hud');
+    const pfill = document.getElementById('pfill');
+    const autoBtn = document.getElementById('autoBtn');
+    const IS_SCROLL_SCRUB = ${isScrollScrub ? 'true' : 'false'};
+    const LERP = ${lerpFactor};
+    let targetP = 0, smoothP = 0, autoScrolling = false, lastT = performance.now();
+
+    const onScroll = () => {
+      const r = wrap.getBoundingClientRect();
+      const max = Math.max(1, r.height - window.innerHeight);
+      targetP = Math.max(0, Math.min(1, -r.top / max));
+    };
+
+    if (!IS_SCROLL_SCRUB) {
+      media.play().catch(() => {});
+    } else {
+      media.pause();
+    }
+
+    const tick = (now) => {
+      const dt = Math.min(100, Math.max(1, now - lastT));
+      lastT = now;
+
+      if (autoScrolling) {
+        const maxY = Math.max(1, document.documentElement.scrollHeight - window.innerHeight);
+        if (window.scrollY >= maxY - 2) {
+          window.scrollTo(0, 0);
+        } else {
+          window.scrollBy(0, (dt / 16.67) * 2.4);
+        }
+        onScroll();
+      }
+
+      const step = LERP >= 1 ? 1 : 1 - Math.pow(1 - LERP, dt / 16.67);
+      smoothP += (targetP - smoothP) * step;
+      const p = smoothP;
+
+      if (IS_SCROLL_SCRUB && Number.isFinite(media.duration) && media.duration > 0) {
+        const desired = p * media.duration;
+        if (!media.seeking && Math.abs(media.currentTime - desired) > 0.015) {
+          try { media.currentTime = desired; } catch {}
+        }
+      }
+
+      const ep = ${rig.easingExpr};
+      const ty = ((0.5 - ep) * ${(rig.maxTravelY * 2 * rig.dirSign).toFixed(2)}).toFixed(2);
+      const tx = ((ep - 0.5) * ${rig.panX}).toFixed(2);
+      const rot = ((ep - 0.5) * ${rig.tilt}).toFixed(2);
+      const sc = Math.max(${rig.safeFloor}, ${rig.zoomStart} + ep * ${rig.zoomDelta}).toFixed(3);
+      media.style.transform = 'translate3d(' + tx + '%,' + ty + '%,0) scale(' + sc + ') rotate(' + rot + 'deg)';
+      if (pfill) pfill.style.width = Math.round(p * 100) + '%';
+      if (hud) {
+        const dur = Number.isFinite(media.duration) ? media.duration : ${durationSec};
+        const cur = IS_SCROLL_SCRUB ? p * dur : (media.currentTime || 0);
+        hud.textContent = cur.toFixed(1) + 's / ' + dur.toFixed(1) + 's · ' + Math.round(p * 100) + '%';
+      }
+      requestAnimationFrame(tick);
+    };
+
+    autoBtn.addEventListener('click', () => {
+      autoScrolling = !autoScrolling;
+      autoBtn.textContent = autoScrolling ? 'Pause Scroll' : 'Auto-Scroll';
+    });
+    window.addEventListener('wheel', () => { if (autoScrolling) { autoScrolling = false; autoBtn.textContent = 'Auto-Scroll'; } }, { passive: true });
+    window.addEventListener('touchstart', () => { if (autoScrolling) { autoScrolling = false; autoBtn.textContent = 'Auto-Scroll'; } }, { passive: true });
+    window.addEventListener('scroll', onScroll, { passive: true });
+    window.addEventListener('resize', onScroll, { passive: true });
+    onScroll();
+    requestAnimationFrame(tick);
+  })();
+  </script>
+</body>
+</html>`;
+    }
+
+    // Real GPU <canvas> Frame Sequence standalone bundle (embeds all extracted video frames or poster)
+    const frameSrcList = extractedFrames.length >= 2 ? extractedFrames : [posterSrc];
+    const displayFrameCount = extractedFrames.length >= 2 ? extractedFrames.length : totalFrames;
+    const isSyntheticDemo = Boolean(activeItem.isSyntheticVideo && extractedFrames.length < 2);
 
     return `<!doctype html>
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>AvESLuTion Hyperframe Preview</title>
+  <title>AvESLuTion Hyperframe — ${title}</title>
   <style>
     * { box-sizing: border-box; }
     html, body { margin: 0; padding: 0; font-family: system-ui, -apple-system, sans-serif; background: #080c16; color: #fff; }
     .backdrop-wrap { position: relative; min-height: ${runwayVh}vh; }
-    .sticky-stage { position: sticky; top: 0; height: 100vh; overflow: hidden; z-index: 0; }
-    .bg-media { width: 100%; height: 100%; object-fit: cover; object-position: ${objectPos}; transform: scale(${rig.safeFloor}); will-change: transform; }
+    .sticky-stage { position: sticky; top: 0; height: 100vh; overflow: hidden; z-index: 0; background: #080c16; }
+    #stage-canvas { display: block; width: 100%; height: 100%; }
     .scrim { position: absolute; inset: 0; background: ${scrimBg}; pointer-events: none; }
-    .frame-hud { position: absolute; bottom: 14px; right: 16px; font-family: monospace; font-size: 11px; color: rgba(255,255,255,0.78); background: rgba(8,12,22,0.58); padding: 4px 8px; border-radius: 6px; }
+    .progress-bar { position: absolute; bottom: 0; left: 0; right: 0; height: 2px; background: rgba(255,255,255,0.16); pointer-events: none; }
+    .progress-fill { height: 100%; width: 0%; background: rgba(255,255,255,0.88); }
+    .hud-bar { position: fixed; bottom: 16px; right: 16px; z-index: 20; display: flex; align-items: center; gap: 8px; }
+    .frame-hud { font-family: ui-monospace, SFMono-Regular, monospace; font-size: 11px; color: rgba(255,255,255,0.86); background: rgba(8,12,22,0.68); backdrop-filter: blur(8px); padding: 6px 10px; border-radius: 8px; border: 1px solid rgba(255,255,255,0.12); }
+    .auto-btn { cursor: pointer; font-family: inherit; font-size: 11px; font-weight: 600; color: #fff; background: rgba(37,99,235,0.92); border: 0; padding: 6px 10px; border-radius: 8px; }
+    .auto-btn:hover { background: #1d4ed8; }
     .chapters { position: relative; z-index: 1; margin-top: -100vh; }
-    .chapter { min-height: ${Math.max(60, Math.round(runwayVh / 3))}vh; padding: 36px 28px; display: flex; flex-direction: column; justify-content: center; max-width: 560px; }
-    .kicker { font-size: 11px; letter-spacing: 0.04em; color: rgba(255,255,255,0.72); margin: 0 0 8px; font-family: monospace; }
-    h1, h2 { margin: 0 0 10px; line-height: 1.15; letter-spacing: -0.02em; }
-    h1 { font-size: 26px; }
-    h2 { font-size: 20px; }
-    p { margin: 0; font-size: 14px; line-height: 1.6; color: rgba(255,255,255,0.86); }
+    .chapter { min-height: ${Math.max(60, Math.round(runwayVh / 3))}vh; padding: 48px 8vw; display: flex; flex-direction: column; justify-content: center; max-width: 680px; }
+    .kicker { font-size: 11px; letter-spacing: 0.04em; color: rgba(255,255,255,0.74); margin: 0 0 10px; font-family: ui-monospace, SFMono-Regular, monospace; }
+    h1, h2 { margin: 0 0 12px; line-height: 1.12; letter-spacing: -0.02em; }
+    h1 { font-size: clamp(26px, 4vw, 44px); }
+    h2 { font-size: clamp(20px, 3vw, 32px); }
+    p { margin: 0; font-size: 15px; line-height: 1.65; color: rgba(255,255,255,0.86); }
   </style>
 </head>
 <body>
   <section class="backdrop-wrap" id="wrap">
     <div class="sticky-stage">
-      <img id="media" class="bg-media" src="${escapeHtmlAttr(src)}" alt="${escapeHtmlAttr(activeItem.altText)}" />
+      <canvas id="stage-canvas" aria-label="${escapeHtmlAttr(activeItem.altText || activeItem.name)}"></canvas>
       <div class="scrim"></div>
-      <div class="frame-hud" id="hud">Frame 001 / ${totalFrames}</div>
+      <div class="progress-bar"><div class="progress-fill" id="pfill"></div></div>
     </div>
     <div class="chapters">
       <div class="chapter">
-        <p class="kicker">Scroll down inside this preview · ${totalFrames} Frames · ${activeItem.settings.scrollDamping}% Inertia · Parallax ${activeItem.settings.parallaxStrength}%</p>
+        <p class="kicker">Scroll down inside this preview · ${displayFrameCount} Frames · ${activeItem.settings.scrollDamping}% Inertia · Parallax ${activeItem.settings.parallaxStrength}%</p>
         <h1>${title}</h1>
-        <p>Your compressed AvESLuTion Hyperframe plays with silky ${isScrollScrub ? 'inertia-damped frame scrubbing' : 'ambient motion'} behind foreground copy.</p>
+        <p>Your compressed AvESLuTion Hyperframe plays with silky ${isScrollScrub ? 'inertia-damped frame scrubbing' : 'ambient cinema loop'} behind foreground copy.</p>
       </div>
       <div class="chapter">
         <p class="kicker">02 · Zero Layout Shift</p>
@@ -827,37 +1029,167 @@ export function generateSandboxPreviewHtml(
       <div class="chapter">
         <p class="kicker">03 · Ready for Production</p>
         <h2>Drop Into Any Site</h2>
-        <p>Respects prefers-reduced-motion automatically and falls back cleanly on battery-saver mobile browsers.</p>
+        <p>Self-contained GPU canvas playback with optical sub-frame cross-blending and automatic mobile-safe performance.</p>
       </div>
     </div>
   </section>
+  <div class="hud-bar">
+    <div class="frame-hud" id="hud">Frame ${String(1).padStart(String(displayFrameCount).length, '0')} / ${displayFrameCount}</div>
+    <button type="button" class="auto-btn" id="autoBtn">Auto-Scroll</button>
+  </div>
   <script>
+  (() => {
     const wrap = document.getElementById('wrap');
-    const media = document.getElementById('media');
+    const canvas = document.getElementById('stage-canvas');
+    const ctx = canvas.getContext('2d');
     const hud = document.getElementById('hud');
-    const TOTAL = ${totalFrames};
+    const pfill = document.getElementById('pfill');
+    const autoBtn = document.getElementById('autoBtn');
+
+    const FRAME_SRCS = ${safeInlineJson(frameSrcList)};
+    const DISPLAY_TOTAL = ${displayFrameCount};
+    const IS_SCROLL_SCRUB = ${isScrollScrub ? 'true' : 'false'};
+    const FRAME_BLEND = ${frameBlend ? 'true' : 'false'};
+    const IS_SYNTHETIC_DEMO = ${isSyntheticDemo ? 'true' : 'false'};
+    const DURATION_SEC = ${durationSec};
     const LERP = ${lerpFactor};
-    let targetP = 0, smoothP = 0;
-    const onScroll = () => {
-      const max = Math.max(1, wrap.offsetHeight - window.innerHeight);
-      targetP = Math.max(0, Math.min(1, window.scrollY / max));
+    const FOCAL_X = ${(activeItem.settings.focalX / 100).toFixed(2)};
+    const FOCAL_Y = ${(activeItem.settings.focalY / 100).toFixed(2)};
+
+    const frames = FRAME_SRCS.map((src) => {
+      const img = new Image();
+      img.decoding = 'async';
+      img.src = src;
+      return img;
+    });
+
+    const getReadyFrame = (idx) => {
+      if (frames[idx] && frames[idx].complete && frames[idx].naturalWidth > 0) return frames[idx];
+      for (let d = 1; d < frames.length; d++) {
+        if (frames[idx - d] && frames[idx - d].complete && frames[idx - d].naturalWidth > 0) return frames[idx - d];
+        if (frames[idx + d] && frames[idx + d].complete && frames[idx + d].naturalWidth > 0) return frames[idx + d];
+      }
+      return null;
     };
-    const tick = () => {
-      smoothP = LERP >= 1 ? targetP : smoothP + (targetP - smoothP) * LERP;
-      const p = smoothP;
+
+    let targetP = 0;
+    let smoothP = 0;
+    let ambientSec = 0;
+    let autoScrolling = false;
+    let lastT = performance.now();
+
+    const onScroll = () => {
+      const r = wrap.getBoundingClientRect();
+      const max = Math.max(1, r.height - window.innerHeight);
+      targetP = Math.max(0, Math.min(1, -r.top / max));
+    };
+
+    const drawCover = (img, alpha, scaleVal, txVal, tyVal, rotRad) => {
+      if (!img || !img.naturalWidth) return;
+      const w = canvas.width;
+      const h = canvas.height;
+      ctx.save();
+      ctx.globalAlpha = alpha;
+      ctx.translate(w / 2 + (txVal / 100) * w, h / 2 + (tyVal / 100) * h);
+      ctx.rotate(rotRad);
+      ctx.scale(scaleVal * 1.01, scaleVal * 1.01);
+      const sr = img.naturalWidth / img.naturalHeight;
+      const dr = w / h;
+      const cw = sr > dr ? img.naturalHeight * dr : img.naturalWidth;
+      const ch = sr > dr ? img.naturalHeight : img.naturalWidth / dr;
+      const sx = (img.naturalWidth - cw) * FOCAL_X;
+      const sy = (img.naturalHeight - ch) * FOCAL_Y;
+      ctx.drawImage(img, sx, sy, cw, ch, -w / 2, -h / 2, w, h);
+      ctx.restore();
+    };
+
+    const tick = (now) => {
+      const dt = Math.min(100, Math.max(1, now - lastT));
+      lastT = now;
+
+      if (autoScrolling) {
+        const maxY = Math.max(1, document.documentElement.scrollHeight - window.innerHeight);
+        if (window.scrollY >= maxY - 2) {
+          window.scrollTo(0, 0);
+        } else {
+          window.scrollBy(0, (dt / 16.67) * 2.4);
+        }
+        onScroll();
+      }
+
+      const dpr = Math.min(2, window.devicePixelRatio || 1);
+      const cw = Math.round((canvas.clientWidth || window.innerWidth) * dpr);
+      const ch = Math.round((canvas.clientHeight || window.innerHeight) * dpr);
+      if (cw > 0 && ch > 0 && (canvas.width !== cw || canvas.height !== ch)) {
+        canvas.width = cw;
+        canvas.height = ch;
+      }
+
+      const step = LERP >= 1 ? 1 : 1 - Math.pow(1 - LERP, dt / 16.67);
+      smoothP += (targetP - smoothP) * step;
+      if (!IS_SCROLL_SCRUB) {
+        ambientSec = (ambientSec + dt / 1000) % DURATION_SEC;
+      }
+
+      const activeP = IS_SCROLL_SCRUB ? smoothP : (ambientSec / DURATION_SEC) % 1;
+      const p = activeP;
       const ep = ${rig.easingExpr};
-      const ty = ((0.5 - ep) * ${(rig.maxTravelY * 2 * rig.dirSign).toFixed(2)}).toFixed(2);
-      const tx = ((ep - 0.5) * ${rig.panX}).toFixed(2);
-      const rot = ((ep - 0.5) * ${rig.tilt}).toFixed(2);
-      const sc = Math.max(${rig.safeFloor}, ${rig.zoomStart} + ep * ${rig.zoomDelta}).toFixed(3);
-      media.style.transform = 'translate3d(' + tx + '%,' + ty + '%,0) scale(' + sc + ') rotate(' + rot + 'deg)';
-      const f = Math.min(TOTAL, Math.floor(p * (TOTAL - 1)) + 1);
-      if (hud) hud.textContent = 'Frame ' + String(f).padStart(String(TOTAL).length, '0') + ' / ' + TOTAL;
+      const ty = (0.5 - ep) * ${(rig.maxTravelY * 2 * rig.dirSign).toFixed(2)};
+      const ambientDriftX = !IS_SCROLL_SCRUB ? Math.sin(activeP * Math.PI * 2) * 2.2 : 0;
+      const ambientZoom = !IS_SCROLL_SCRUB ? Math.sin(activeP * Math.PI) * 0.035 : 0;
+      const tx = (ep - 0.5) * ${rig.panX} + ambientDriftX;
+      const rotRad = (((ep - 0.5) * ${rig.tilt}) * Math.PI) / 180;
+      const sc = Math.max(${rig.safeFloor}, ${rig.zoomStart} + ep * ${rig.zoomDelta}) + ambientZoom;
+
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = 'high';
+
+      if (frames.length >= 2) {
+        const exact = activeP * (frames.length - 1);
+        const i0 = Math.min(frames.length - 1, Math.floor(exact));
+        const i1 = Math.min(frames.length - 1, i0 + 1);
+        const blend = FRAME_BLEND ? exact - i0 : 0;
+        const f0 = getReadyFrame(i0);
+        if (f0) drawCover(f0, 1, sc, tx, ty, rotRad);
+        if (blend > 0.01 && i1 !== i0 && frames[i1] && frames[i1].complete && frames[i1].naturalWidth > 0) {
+          drawCover(frames[i1], blend, sc, tx, ty, rotRad);
+        }
+      } else {
+        const f0 = getReadyFrame(0);
+        const microX = IS_SYNTHETIC_DEMO ? Math.sin(activeP * Math.PI * 2) * 1.8 : 0;
+        const microScale = IS_SYNTHETIC_DEMO ? 1 + Math.sin(activeP * Math.PI) * 0.03 : 1;
+        if (f0) drawCover(f0, 1, sc * microScale, tx + microX, ty, rotRad);
+        if (IS_SYNTHETIC_DEMO) {
+          const sunShift = (activeP - 0.5) * 0.14;
+          const grad = ctx.createLinearGradient(0, 0, canvas.width, canvas.height);
+          grad.addColorStop(0, 'rgba(96,165,250,' + Math.max(0, 0.06 - sunShift).toFixed(3) + ')');
+          grad.addColorStop(1, 'rgba(251,146,60,' + Math.max(0, 0.06 + sunShift).toFixed(3) + ')');
+          ctx.fillStyle = grad;
+          ctx.fillRect(0, 0, canvas.width, canvas.height);
+        }
+      }
+
+      if (pfill) pfill.style.width = Math.round(activeP * 100) + '%';
+      const fNum = Math.min(DISPLAY_TOTAL, Math.floor(activeP * (DISPLAY_TOTAL - 1)) + 1);
+      if (hud) {
+        hud.textContent = 'Frame ' + String(fNum).padStart(String(DISPLAY_TOTAL).length, '0') + ' / ' + DISPLAY_TOTAL;
+      }
+
       requestAnimationFrame(tick);
     };
+
+    autoBtn.addEventListener('click', () => {
+      autoScrolling = !autoScrolling;
+      autoBtn.textContent = autoScrolling ? 'Pause Scroll' : 'Auto-Scroll';
+    });
+    window.addEventListener('wheel', () => { if (autoScrolling) { autoScrolling = false; autoBtn.textContent = 'Auto-Scroll'; } }, { passive: true });
+    window.addEventListener('touchstart', () => { if (autoScrolling) { autoScrolling = false; autoBtn.textContent = 'Auto-Scroll'; } }, { passive: true });
     window.addEventListener('scroll', onScroll, { passive: true });
+    window.addEventListener('resize', onScroll, { passive: true });
     onScroll();
     requestAnimationFrame(tick);
+  })();
   </script>
 </body>
 </html>`;
@@ -887,10 +1219,15 @@ export function generateSandboxPreviewHtml(
         ? `background-image: url('${lqip}'); background-size: cover; background-position: ${objectPos};`
         : 'background: #0f172a;';
 
-      if (item.kind === 'video' && !item.isSyntheticVideo && item.sourceUrl) {
+      const resolvedVideoSrc =
+        bundleAssets?.batchInlineVideos?.[item.id] ||
+        (item.id === activeItem?.id ? bundleAssets?.inlineVideoDataUrl : undefined) ||
+        (!item.sourceUrl.startsWith('blob:') ? item.sourceUrl : '');
+
+      if (item.kind === 'video' && !item.isSyntheticVideo && resolvedVideoSrc) {
         return `<figure style="${widthCss} margin: 0;">
           <div style="position: relative; overflow: hidden; border-radius: ${radius}px; ${aspectCss} ${borderCss} ${bgCss}">
-            <video src="${escapeHtmlAttr(item.sourceUrl)}" poster="${escapeHtmlAttr(poster)}" ${
+            <video src="${escapeHtmlAttr(resolvedVideoSrc)}" poster="${escapeHtmlAttr(poster)}" ${
           item.settings.videoAutoplay ? 'autoplay' : ''
         } ${item.settings.videoLoop ? 'loop' : ''} ${
           item.settings.videoMuted ? 'muted' : ''
