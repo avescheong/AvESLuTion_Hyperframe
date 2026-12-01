@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
+  Archive,
   Check,
   CheckCircle2,
   Copy,
@@ -37,6 +38,7 @@ interface EmbedBuilderViewProps {
   embedOptions: EmbedOptions;
   onUpdateOptions: (patch: Partial<EmbedOptions>) => void;
   onExportBundle: () => void;
+  onExportReleaseZip: () => void;
   isExportingBundle?: boolean;
   exportBundleLabel?: string;
 }
@@ -70,6 +72,7 @@ export function EmbedBuilderView({
   embedOptions,
   onUpdateOptions,
   onExportBundle,
+  onExportReleaseZip,
   isExportingBundle = false,
   exportBundleLabel = '',
 }: EmbedBuilderViewProps) {
@@ -436,25 +439,25 @@ export function EmbedBuilderView({
         <div className="flex flex-col gap-4">
           {/* Code Pane */}
           <div className="bg-[#0B0F19] rounded-xl overflow-hidden border border-slate-800 flex flex-col flex-1">
-            <div className="px-4 py-3 border-b border-slate-800 flex items-center justify-between gap-3">
-              <span className="font-mono text-xs text-slate-300 truncate">
+            <div className="px-4 py-3 border-b border-slate-800 flex flex-wrap items-center justify-between gap-2">
+              <span className="font-mono text-xs text-slate-300 whitespace-nowrap">
                 {FRAMEWORKS.find((f) => f.id === embedOptions.framework)?.label} ·{' '}
-                {isScrollBackdrop ? 'Scroll Backdrop' : 'Inline Frame'}
+                {isScrollBackdrop ? 'Backdrop' : 'Inline'}
               </span>
-              <div className="flex items-center gap-2 shrink-0">
+              <div className="flex items-center gap-1.5 shrink-0">
                 <button
                   type="button"
                   onClick={handleCopyCode}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white bg-blue-600 hover:bg-blue-700 rounded-md transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-white bg-blue-600 hover:bg-blue-700 rounded-md transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
                 >
                   {copied ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
-                  <span>{copied ? 'Copied' : 'Copy Code'}</span>
+                  <span>{copied ? 'Copied' : 'Copy'}</span>
                 </button>
                 <button
                   type="button"
                   onClick={onExportBundle}
                   disabled={isExportingBundle}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-200 bg-slate-800 hover:bg-slate-700 disabled:opacity-75 disabled:cursor-wait rounded-md transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-slate-200 bg-slate-800 hover:bg-slate-700 disabled:opacity-75 disabled:cursor-wait rounded-md transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
                 >
                   {isExportingBundle ? (
                     <>
@@ -464,9 +467,18 @@ export function EmbedBuilderView({
                   ) : (
                     <>
                       <Download className="w-3.5 h-3.5" />
-                      <span>Download .html</span>
+                      <span>Save .html</span>
                     </>
                   )}
+                </button>
+                <button
+                  type="button"
+                  onClick={onExportReleaseZip}
+                  disabled={isExportingBundle || !activeItem}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-slate-200 bg-slate-800 hover:bg-slate-700 disabled:opacity-60 rounded-md transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
+                >
+                  <Archive className="w-3.5 h-3.5" />
+                  <span>Release .zip</span>
                 </button>
               </div>
             </div>

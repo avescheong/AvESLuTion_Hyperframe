@@ -29,6 +29,7 @@ import {
   triggerFileDownload,
 } from './utils/mediaProcessor';
 import { createInitialSampleItems } from './utils/sampleMedia';
+import { createZipArchive, dataUrlToBytes, type ZipEntryInput } from './utils/zipBuilder';
 
 export default function App() {
   const [activeTab, setActiveTab] = useState<WorkspaceTab>('studio');
@@ -643,6 +644,176 @@ export default function App() {
     }
   }, [items, activeItem, embedOptions, activeTab, isExportingBundle, showToast]);
 
+  const handleExportReleaseZip = useCallback(async () => {
+    if (isExportingBundle || !activeItem) return;
+    setIsExportingBundle(true);
+    setExportBundleLabel('Building ZIP...');
+
+    try {
+      const slug = sanitizeSlug(activeItem.name);
+      const bundleAssets: StandaloneBundleAssets = {};
+      const zipEntries: ZipEntryInput[] = [];
+      let frameFileCount = 0;
+
+      if (activeItem.kind === 'video' && !activeItem.isSyntheticVideo && activeItem.sourceUrl) {
+        if (activeItem.settings.scrollEngine === 'frame-sequence') {
+          const extracted = await extractVideoFrameSequence(
+            activeItem.sourceUrl,
+            {
+              frameCount: activeItem.settings.sequenceFrameCount,
+              maxWidth: activeItem.settings.width,
+              aspectWidth: activeItem.settings.width,
+              aspectHeight: activeItem.settings.height,
+              fit: activeItem.settings.fit,
+              focalX: activeItem.settings.focalX,
+              focalY: activeItem.settings.focalY,
+              quality: activeItem.settings.quality,
+              fallbackDurationSec: activeItem.durationSec,
+            },
+            (cur, total) => setExportBundleLabel(`Packing ${cur}/${total}...`)
+          );
+          bundleAssets.sequenceFrames = extracted.dataUrls;
+          extracted.dataUrls.forEach((dataUrl, idx) => {
+            const decoded = dataUrlToBytes(dataUrl);
+            if (decoded) {
+              const name = `frames/frame-${String(idx + 1).padStart(4, '0')}.${decoded.ext}`;
+              zipEntries.push({ path: name, data: decoded.bytes });
+              frameFileCount += 1;
+            }
+          });
+        } else {
+          setExportBundleLabel('Embedding video...');
+          const inlineVideo = await blobUrlToDataUrl(activeItem.sourceUrl, 24 * 1024 * 1024);
+          if (inlineVideo) {
+            bundleAssets.inlineVideoDataUrl = inlineVideo;
+            const decoded = dataUrlToBytes(inlineVideo);
+            if (decoded) {
+              zipEntries.push({ path: `media/${slug}.${decoded.ext}`, data: decoded.bytes });
+            }
+          }
+        }
+      }
+
+      // Include optimized poster / image output inside media/
+      const posterDataUrl = activeItem.result?.inlineDataUrl;
+      if (posterDataUrl) {
+        const decodedPoster = dataUrlToBytes(posterDataUrl);
+        if (decodedPoster) {
+          const w = activeItem.result?.outputWidth ?? activeItem.settings.width;
+          zipEntries.push({
+            path: `media/${slug}-${w}w.${decodedPoster.ext}`,
+            data: decodedPoster.bytes,
+          });
+        }
+      }
+
+      const standaloneHtml = generateSandboxPreviewHtml(
+        items,
+        activeItem,
+        { ...embedOptions, includeAllBatch: false },
+        bundleAssets
+      );
+      zipEntries.push({ path: 'index.html', data: standaloneHtml });
+
+      // Cross-platform production embed snippets
+      zipEntries.push({
+        path: 'embed/html5-snippet.html',
+        data: generateEmbedCode(items, activeItem, {
+          ...embedOptions,
+          framework: 'html5',
+          includeAllBatch: false,
+        }),
+      });
+      zipEntries.push({
+        path: 'embed/HyperframeBackdrop.tsx',
+        data: generateEmbedCode(items, activeItem, {
+          ...embedOptions,
+          framework: 'react',
+          includeAllBatch: false,
+        }),
+      });
+      zipEntries.push({
+        path: 'embed/webcomponent.html',
+        data: generateEmbedCode(items, activeItem, {
+          ...embedOptions,
+          framework: 'webcomponent',
+          includeAllBatch: false,
+        }),
+      });
+      zipEntries.push({
+        path: 'embed/iframe.html',
+        data: generateEmbedCode(items, activeItem, {
+          ...embedOptions,
+          framework: 'iframe',
+          includeAllBatch: false,
+        }),
+      });
+
+      const releaseManifest = {
+        generator: 'AvESLuTion Hyperframe',
+        releaseVersion: '1.0.0',
+        generatedAt: new Date().toISOString(),
+        asset: {
+          name: activeItem.name,
+          slug,
+          kind: activeItem.kind,
+          outputDimensions: {
+            width: activeItem.result?.outputWidth ?? activeItem.settings.width,
+            height: activeItem.result?.outputHeight ?? activeItem.settings.height,
+          },
+          scrollEngine: activeItem.settings.scrollEngine,
+          sequenceFrameCount: frameFileCount || activeItem.settings.sequenceFrameCount,
+          scrollDamping: activeItem.settings.scrollDamping,
+          scrollRunwayVh: activeItem.settings.scrollRunwayVh,
+          frameBlending: activeItem.settings.frameBlending,
+          cameraRig: {
+            preset: activeItem.settings.cameraPreset,
+            parallaxStrength: activeItem.settings.parallaxStrength,
+            parallaxDirection: activeItem.settings.parallaxDirection,
+            zoomStart: activeItem.settings.cameraZoomStart,
+            zoomEnd: activeItem.settings.cameraZoomEnd,
+            panX: activeItem.settings.cameraPanX,
+            tiltDeg: activeItem.settings.cameraTiltDeg,
+            easing: activeItem.settings.cameraEasing,
+          },
+        },
+        files: zipEntries.map((e) => e.path),
+      };
+      zipEntries.push({
+        path: 'manifest.json',
+        data: JSON.stringify(releaseManifest, null, 2) + '\n',
+      });
+
+      const readmeTxt = `# AvESLuTion Hyperframe — Release Package (${activeItem.name})
+
+Generated by AvESLuTion Hyperframe v1.0.0 on ${new Date().toISOString().slice(0, 10)}.
+
+## Package Contents
+- \`index.html\` — Ready-to-open self-contained scrolling preview (double-click to view locally or deploy directly).
+${frameFileCount > 0 ? `- \`frames/\` — ${frameFileCount} compressed WebP frames ready to upload to your CDN (\`${embedOptions.cdnBaseUrl}/${slug}/\`).\n` : ''}- \`media/\` — Optimized poster / video output asset.
+- \`embed/html5-snippet.html\` — Drop-in HTML5 responsive embed snippet.
+- \`embed/HyperframeBackdrop.tsx\` — Ready-to-use React / TypeScript component.
+- \`embed/webcomponent.html\` — Framework-agnostic Web Component snippet.
+- \`embed/iframe.html\` — Standalone iframe embed snippet.
+- \`manifest.json\` — Complete camera rig, frame-sequence, and dimension metadata.
+`;
+      zipEntries.push({ path: 'README.md', data: readmeTxt });
+
+      const zipBytes = createZipArchive(zipEntries);
+      const zipBlob = new Blob([zipBytes.buffer as ArrayBuffer], { type: 'application/zip' });
+      triggerFileDownload(`${slug}-hyperframe-release.zip`, zipBlob, 'application/zip');
+      showToast(
+        `Exported ${slug}-hyperframe-release.zip (${zipEntries.length} files · ${formatBytes(zipBlob.size)}).`
+      );
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unable to create release ZIP.';
+      showToast(`Release export error: ${msg}`);
+    } finally {
+      setIsExportingBundle(false);
+      setExportBundleLabel('');
+    }
+  }, [items, activeItem, embedOptions, isExportingBundle, showToast]);
+
   const handleRemoveItem = useCallback(
     (id: string) => {
       setItems((prev) => {
@@ -751,6 +922,8 @@ export default function App() {
             <BatchQueueView
               items={items}
               isBatchRunning={isBatchRunning}
+              isExportingBundle={isExportingBundle}
+              exportBundleLabel={exportBundleLabel}
               onFilesAdded={handleFilesAdded}
               onInspectItem={(id) => {
                 setSelectedId(id);
@@ -763,6 +936,7 @@ export default function App() {
               onClearAll={handleClearAll}
               onLoadSamples={handleLoadSamples}
               onExportManifest={handleExportManifest}
+              onExportReleaseZip={handleExportReleaseZip}
             />
           )}
 
@@ -776,6 +950,7 @@ export default function App() {
                 setEmbedOptions((prev) => ({ ...prev, ...patch }))
               }
               onExportBundle={handleExportBundle}
+              onExportReleaseZip={handleExportReleaseZip}
               isExportingBundle={isExportingBundle}
               exportBundleLabel={exportBundleLabel}
             />

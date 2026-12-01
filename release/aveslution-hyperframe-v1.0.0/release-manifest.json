@@ -1,0 +1,66 @@
+{
+  "product": "AvESLuTion Hyperframe",
+  "packageName": "aveslution-hyperframe",
+  "version": "1.0.0",
+  "builtAt": "2026-11-29T09:32:25.751Z",
+  "entryPoint": "web/index.html",
+  "fileCount": 11,
+  "totalBytes": 3994152,
+  "files": [
+    {
+      "path": "CHANGELOG.md",
+      "bytes": 1355,
+      "sha256": "0dc7987066f02885000227fd862efbd56fa43dc6e05a132038d70acfc1e29f7d"
+    },
+    {
+      "path": "LICENSE",
+      "bytes": 1067,
+      "sha256": "dafad50025bc70ba7f81f725030ab464240d25d74453c569985fe9843d1b5f52"
+    },
+    {
+      "path": "README.md",
+      "bytes": 2845,
+      "sha256": "dee4d1d2272c592f318d017917937793d2d364f45cc86f6f7d2bcf6d23484fee"
+    },
+    {
+      "path": "web/assets/aistudio/aveslution-logo-cobalt_dd8bafcc.svg",
+      "bytes": 408,
+      "sha256": "dd8bafccb69ba8b95650d1f2a7dc53edab0a7a652c2cce9124deec2c19b4ffdf"
+    },
+    {
+      "path": "web/assets/index-BXxUCr3Q.css",
+      "bytes": 44930,
+      "sha256": "15a32134031ecc31dcc2d2180c438ec04259e1557fb07a1baa91daba4e24602d"
+    },
+    {
+      "path": "web/assets/index-BZdGgUd_.js",
+      "bytes": 673687,
+      "sha256": "04402ee1557d4dcfc5ef4b4204a21457fc6868563f7883db9b7ecc1303354b60"
+    },
+    {
+      "path": "web/index.html",
+      "bytes": 1773,
+      "sha256": "65aaec5fae9975d3992fd1f43a7ad756bad217a5143b439beb3fcb4a1f391eb6"
+    },
+    {
+      "path": "web/src/assets/images/sample_architecture_pavilion_1795823556780.jpg",
+      "bytes": 720839,
+      "sha256": "e1df1f8deca61f63e7dbb44bd0fc8556dba316d01784236bec1205067454f77f"
+    },
+    {
+      "path": "web/src/assets/images/sample_botanical_macro_1795823557940.jpg",
+      "bytes": 932353,
+      "sha256": "b17efb6ecfc66e69dcb2260184d9a942b8e0d5ee7bd1fcfad0bc616fe9ddc491"
+    },
+    {
+      "path": "web/src/assets/images/sample_coastal_motion_1795823558597.jpg",
+      "bytes": 963721,
+      "sha256": "9920b04ce3fd24b072e3a9faec26f5b2fa1ff3fc9dc95e37e47a35dedc6e7d81"
+    },
+    {
+      "path": "web/src/assets/images/sample_studio_headphones_1795823558492.jpg",
+      "bytes": 651174,
+      "sha256": "72b7ecab4630a3b08e0c628bbfe39789324ab521461da38e97ef1608e65fc1d9"
+    }
+  ]
+}

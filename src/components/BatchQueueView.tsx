@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import {
+  Archive,
   Download,
   Eye,
   Film,
@@ -16,6 +17,8 @@ import { computeSavings, formatBytes } from '../utils/hyperframeMath';
 interface BatchQueueViewProps {
   items: MediaItem[];
   isBatchRunning: boolean;
+  isExportingBundle?: boolean;
+  exportBundleLabel?: string;
   onFilesAdded: (files: FileList | File[]) => void;
   onInspectItem: (id: string) => void;
   onConvertIds: (ids: string[]) => void;
@@ -25,6 +28,7 @@ interface BatchQueueViewProps {
   onClearAll: () => void;
   onLoadSamples: () => void;
   onExportManifest: () => void;
+  onExportReleaseZip: () => void;
 }
 
 const FILTER_TABS: { id: BatchFilter; label: string }[] = [
@@ -38,6 +42,8 @@ const FILTER_TABS: { id: BatchFilter; label: string }[] = [
 export function BatchQueueView({
   items,
   isBatchRunning,
+  isExportingBundle = false,
+  exportBundleLabel = '',
   onFilesAdded,
   onInspectItem,
   onConvertIds,
@@ -47,6 +53,7 @@ export function BatchQueueView({
   onClearAll,
   onLoadSamples,
   onExportManifest,
+  onExportReleaseZip,
 }: BatchQueueViewProps) {
   const [searchQuery, setSearchQuery] = useState('');
   const [activeFilter, setActiveFilter] = useState<BatchFilter>('all');
@@ -289,6 +296,22 @@ export function BatchQueueView({
               {validSelectedIds.length > 0
                 ? `Convert Selected (${validSelectedIds.length})`
                 : `Convert All (${items.length})`}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            disabled={items.length === 0 || isExportingBundle}
+            onClick={onExportReleaseZip}
+            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 disabled:opacity-50 rounded-lg transition-colors whitespace-nowrap shrink-0"
+          >
+            {isExportingBundle ? (
+              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+            ) : (
+              <Archive className="w-3.5 h-3.5" />
+            )}
+            <span className="tabular-nums">
+              {isExportingBundle ? exportBundleLabel || 'Packing...' : 'Release .zip'}
             </span>
           </button>
 

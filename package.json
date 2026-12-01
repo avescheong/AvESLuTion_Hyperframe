@@ -1,14 +1,17 @@
 {
-  "name": "react-example",
+  "name": "aveslution-hyperframe",
   "private": true,
-  "version": "0.0.0",
+  "version": "1.0.0",
+  "description": "AvESLuTion Hyperframe — Convert photos and videos into fast-loading, scroll-linked cinematic website backgrounds and responsive embeds.",
   "type": "module",
   "scripts": {
     "dev": "vite --port=3000 --host=0.0.0.0",
     "build": "vite build",
     "preview": "vite preview",
-    "clean": "rm -rf dist server.js",
-    "lint": "tsc --noEmit"
+    "clean": "rm -rf dist release server.js",
+    "lint": "tsc --noEmit",
+    "test": "tsx --test src/utils/*.test.ts",
+    "release": "npm run lint && npm test && npm run build && node scripts/build-release.mjs"
   },
   "dependencies": {
     "@google/genai": "^2.4.0",
