@@ -452,6 +452,18 @@ export function HyperframeScrollBackdrop({ children }: { children: React.ReactNo
     const r = section.getBoundingClientRect();
     targetP = Math.max(0, Math.min(1, -r.top / Math.max(1, r.height - innerHeight)));
   };
+  const HF_FPS = ${item.settings.videoFps};
+  const HF_DUR = ${(item.durationSec ?? 8).toFixed(2)};
+  window.__hf = {
+    duration: HF_DUR,
+    fps: HF_FPS,
+    seek: (timeSec) => {
+      const q = Math.round(Math.max(0, Math.min(HF_DUR, Number(timeSec) || 0)) * HF_FPS) / HF_FPS;
+      targetP = smoothP = HF_DUR > 0 ? q / HF_DUR : 0;
+      return q;
+    },
+    getVariables: () => ({ slug: '${slug}', frames: TOTAL, fps: HF_FPS }),
+  };
   addEventListener('scroll', onScroll, { passive: true });
   onScroll();
   requestAnimationFrame(render);
@@ -1187,6 +1199,21 @@ export function generateSandboxPreviewHtml(
     window.addEventListener('touchstart', () => { if (autoScrolling) { autoScrolling = false; autoBtn.textContent = 'Auto-Scroll'; } }, { passive: true });
     window.addEventListener('scroll', onScroll, { passive: true });
     window.addEventListener('resize', onScroll, { passive: true });
+    const HF_FPS = ${activeItem.settings.videoFps};
+    window.__hf = {
+      duration: DURATION_SEC,
+      fps: HF_FPS,
+      seek: (timeSec) => {
+        autoScrolling = false;
+        const clamped = Math.max(0, Math.min(DURATION_SEC, Number(timeSec) || 0));
+        const q = Math.round(clamped * HF_FPS) / HF_FPS;
+        const nextP = DURATION_SEC > 0 ? q / DURATION_SEC : 0;
+        targetP = smoothP = nextP;
+        ambientSec = q;
+        return q;
+      },
+      getVariables: () => ({ frames: DISPLAY_TOTAL, fps: HF_FPS, duration: DURATION_SEC }),
+    };
     onScroll();
     requestAnimationFrame(tick);
   })();

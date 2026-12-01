@@ -5,6 +5,7 @@ import { EmbedBuilderView } from './components/EmbedBuilderView';
 import { InspectorPanel } from './components/InspectorPanel';
 import { PreviewStage } from './components/PreviewStage';
 import { Sidebar } from './components/Sidebar';
+import { StoryDirectorView } from './components/StoryDirectorView';
 import { TopBar } from './components/TopBar';
 import type {
   ConversionSettings,
@@ -12,6 +13,14 @@ import type {
   MediaItem,
   WorkspaceTab,
 } from './types/hyperframe';
+import {
+  buildNetlifyConfigFiles,
+  createDefaultComposition,
+  generateMultiSceneStoryHtml,
+  parseComposition,
+  serializeComposition,
+  type HyperframeComposition,
+} from './utils/compositionEngine';
 import {
   generateEmbedCode,
   generateSandboxPreviewHtml,
@@ -28,8 +37,11 @@ import {
   probeSampleAsset,
   triggerFileDownload,
 } from './utils/mediaProcessor';
+import type { QaFixAction } from './utils/qaGate';
 import { createInitialSampleItems } from './utils/sampleMedia';
 import { createZipArchive, dataUrlToBytes, type ZipEntryInput } from './utils/zipBuilder';
+
+const COMPOSITION_STORAGE_KEY = 'aveslution_hyperframe_composition_v1';
 
 export default function App() {
   const [activeTab, setActiveTab] = useState<WorkspaceTab>('studio');
@@ -44,6 +56,26 @@ export default function App() {
   const [exportBundleLabel, setExportBundleLabel] = useState('');
   const [isBatchRunning, setIsBatchRunning] = useState(false);
   const [toastMessage, setToastMessage] = useState<string>('');
+  const [composition, setComposition] = useState<HyperframeComposition>(() => {
+    try {
+      const saved = window.localStorage.getItem(COMPOSITION_STORAGE_KEY);
+      if (saved) {
+        const parsed = parseComposition(saved);
+        if (parsed.ok) return parsed.composition;
+      }
+    } catch {
+      // Ignore storage access errors in restricted sandboxes
+    }
+    return createDefaultComposition(createInitialSampleItems());
+  });
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(COMPOSITION_STORAGE_KEY, serializeComposition(composition));
+    } catch {
+      // Ignore quota / sandbox errors
+    }
+  }, [composition]);
 
   const [embedOptions, setEmbedOptions] = useState<EmbedOptions>({
     framework: 'html5',
@@ -797,6 +829,9 @@ ${frameFileCount > 0 ? `- \`frames/\` — ${frameFileCount} compressed WebP fram
 - \`embed/iframe.html\` — Standalone iframe embed snippet.
 - \`manifest.json\` — Complete camera rig, frame-sequence, and dimension metadata.
 `;
+      const { netlifyToml, redirects } = buildNetlifyConfigFiles();
+      zipEntries.push({ path: 'netlify.toml', data: netlifyToml });
+      zipEntries.push({ path: '_redirects', data: redirects });
       zipEntries.push({ path: 'README.md', data: readmeTxt });
 
       const zipBytes = createZipArchive(zipEntries);
@@ -813,6 +848,88 @@ ${frameFileCount > 0 ? `- \`frames/\` — ${frameFileCount} compressed WebP fram
       setExportBundleLabel('');
     }
   }, [items, activeItem, embedOptions, isExportingBundle, showToast]);
+
+  const handleSaveProjectJson = useCallback(() => {
+    const slug = sanitizeSlug(composition.title);
+    const json = serializeComposition(composition);
+    triggerFileDownload(`${slug}.hfproj.json`, json, 'application/json');
+    showToast(`Saved composition contract ${slug}.hfproj.json.`);
+  }, [composition, showToast]);
+
+  const handleImportProjectJson = useCallback(
+    (rawJson: string) => {
+      const parsed = parseComposition(rawJson);
+      if (!parsed.ok) {
+        showToast(`Import failed: ${parsed.error}`);
+        return;
+      }
+      setComposition(parsed.composition);
+      showToast(
+        `Imported "${parsed.composition.title}" (${parsed.composition.scenes.length} scenes).`
+      );
+    },
+    [showToast]
+  );
+
+  const handleExportStoryHtml = useCallback(() => {
+    const slug = sanitizeSlug(composition.title);
+    const html = generateMultiSceneStoryHtml(composition, items);
+    const blob = new Blob([html], { type: 'text/html;charset=utf-8' });
+    triggerFileDownload(`${slug}-story.html`, blob, 'text/html;charset=utf-8');
+    showToast(`Exported offline multi-scene ${slug}-story.html (${formatBytes(blob.size)}).`);
+  }, [composition, items, showToast]);
+
+  const handleExportStoryZip = useCallback(() => {
+    const slug = sanitizeSlug(composition.title);
+    const html = generateMultiSceneStoryHtml(composition, items);
+    const projectJson = serializeComposition(composition);
+    const { netlifyToml, redirects } = buildNetlifyConfigFiles();
+    const zipEntries: ZipEntryInput[] = [
+      { path: 'index.html', data: html },
+      { path: 'composition.hfproj.json', data: projectJson },
+      { path: 'netlify.toml', data: netlifyToml },
+      { path: '_redirects', data: redirects },
+      {
+        path: 'README.md',
+        data: `# ${composition.title} — AvESLuTion Hyperframe Story Release\n\n100% offline-first multi-scene scroll cinema package with deterministic \`window.__hf.seek(t)\` protocol and zero-bloat Netlify headers.\n\n## Files\n- \`index.html\` — Open directly or deploy to Netlify / Cloudflare Pages.\n- \`composition.hfproj.json\` — Declarative scene timeline and shader transition contract.\n- \`netlify.toml\` & \`_redirects\` — 1-year immutable asset caching and SPA routing.\n`,
+      },
+    ];
+    const zipBytes = createZipArchive(zipEntries);
+    const zipBlob = new Blob([zipBytes.buffer as ArrayBuffer], { type: 'application/zip' });
+    triggerFileDownload(`${slug}-story-release.zip`, zipBlob, 'application/zip');
+    showToast(
+      `Exported ${slug}-story-release.zip (${zipEntries.length} files · ${formatBytes(zipBlob.size)}).`
+    );
+  }, [composition, items, showToast]);
+
+  const handleAutoFixQa = useCallback(
+    (action: QaFixAction) => {
+      if (!activeItem) return;
+      if (action === 'boost-scrim') {
+        handleUpdateActiveSettings({
+          scrimStyle:
+            activeItem.settings.scrimStyle === 'none'
+              ? 'dark-wash'
+              : activeItem.settings.scrimStyle,
+          scrimOpacity: 52,
+        });
+        showToast('Raised contrast scrim to 52% for WCAG AA legibility.');
+      } else if (action === 'enable-fallback') {
+        handleUpdateActiveSettings({ fallbackChain: true });
+        showToast('Enabled universal cross-browser fallback chain.');
+      } else if (action === 'enable-aspect-lock') {
+        setEmbedOptions((prev) => ({ ...prev, aspectRatioLock: true }));
+        showToast('Enabled CSS aspect-ratio lock for 0.00 CLS.');
+      } else if (action === 'switch-inline') {
+        setEmbedOptions((prev) => ({ ...prev, deliveryMode: 'inline' }));
+        showToast('Switched delivery mode to 100% offline Self-Contained Inline.');
+      } else if (action === 'set-alt') {
+        handleUpdateAltText(`Optimized AvESLuTion Hyperframe visual for ${activeItem.name}`);
+        showToast('Populated accessible alt description.');
+      }
+    },
+    [activeItem, handleUpdateActiveSettings, handleUpdateAltText, showToast]
+  );
 
   const handleRemoveItem = useCallback(
     (id: string) => {
@@ -869,6 +986,7 @@ ${frameFileCount > 0 ? `- \`frames/\` — ${frameFileCount} compressed WebP fram
         activeTab={activeTab}
         onTabChange={setActiveTab}
         items={items}
+        sceneCount={composition.scenes.length}
         selectedId={activeItem?.id ?? null}
         onSelectItem={(id) => setSelectedId(id)}
         onTriggerUpload={() => fileInputRef.current?.click()}
@@ -888,6 +1006,7 @@ ${frameFileCount > 0 ? `- \`frames/\` — ${frameFileCount} compressed WebP fram
           onOpenMobileMenu={() => setMobileMenuOpen(true)}
           onConvertAll={() => handleConvertIds(items.map((i) => i.id))}
           onExportBundle={handleExportBundle}
+          onExportStoryZip={handleExportStoryZip}
         />
 
         <main className="flex-1 flex flex-col min-w-0 min-h-0">
@@ -914,6 +1033,20 @@ ${frameFileCount > 0 ? `- \`frames/\` — ${frameFileCount} compressed WebP fram
                 onApplyToAll={handleApplySettingsToAll}
                 onOpenEmbedBuilder={() => setActiveTab('embed')}
                 onDownloadOutput={() => activeItem && handleDownloadItem(activeItem)}
+              />
+            </div>
+          )}
+
+          {activeTab === 'director' && (
+            <div className="flex-1 xl:flex-none flex flex-col min-w-0 min-h-0 xl:h-[calc(100vh-3.5rem)] xl:overflow-hidden">
+              <StoryDirectorView
+                items={items}
+                composition={composition}
+                onUpdateComposition={setComposition}
+                onSaveProjectJson={handleSaveProjectJson}
+                onImportProjectJson={handleImportProjectJson}
+                onExportStoryHtml={handleExportStoryHtml}
+                isExporting={isExportingBundle}
               />
             </div>
           )}
@@ -949,6 +1082,7 @@ ${frameFileCount > 0 ? `- \`frames/\` — ${frameFileCount} compressed WebP fram
               onUpdateOptions={(patch) =>
                 setEmbedOptions((prev) => ({ ...prev, ...patch }))
               }
+              onAutoFixQa={handleAutoFixQa}
               onExportBundle={handleExportBundle}
               onExportReleaseZip={handleExportReleaseZip}
               isExportingBundle={isExportingBundle}

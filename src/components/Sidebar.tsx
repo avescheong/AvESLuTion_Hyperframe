@@ -1,5 +1,6 @@
 import React from 'react';
 import {
+  Clapperboard,
   Code2,
   Film,
   Image as ImageIcon,
@@ -15,6 +16,7 @@ interface SidebarProps {
   activeTab: WorkspaceTab;
   onTabChange: (tab: WorkspaceTab) => void;
   items: MediaItem[];
+  sceneCount?: number;
   selectedId: string | null;
   onSelectItem: (id: string) => void;
   onTriggerUpload: () => void;
@@ -24,6 +26,7 @@ interface SidebarProps {
 
 const NAV_ITEMS: { id: WorkspaceTab; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
   { id: 'studio', label: 'Studio', icon: SlidersHorizontal },
+  { id: 'director', label: 'Story Director', icon: Clapperboard },
   { id: 'batch', label: 'Batch Queue', icon: Layers },
   { id: 'embed', label: 'Embed Builder', icon: Code2 },
 ];
@@ -32,6 +35,7 @@ export function Sidebar({
   activeTab,
   onTabChange,
   items,
+  sceneCount = 0,
   selectedId,
   onSelectItem,
   onTriggerUpload,
@@ -88,6 +92,8 @@ export function Sidebar({
         {NAV_ITEMS.map((nav) => {
           const Icon = nav.icon;
           const isActive = activeTab === nav.id;
+          const badgeCount =
+            nav.id === 'batch' ? items.length : nav.id === 'director' && sceneCount > 0 ? sceneCount : null;
           return (
             <button
               key={nav.id}
@@ -107,13 +113,13 @@ export function Sidebar({
                 <Icon className={`w-4 h-4 shrink-0 ${isActive ? 'text-white' : 'text-slate-400'}`} />
                 <span>{nav.label}</span>
               </span>
-              {nav.id === 'batch' && (
+              {badgeCount !== null && (
                 <span
                   className={`font-mono text-xs tabular-nums ${
                     isActive ? 'text-slate-300' : 'text-slate-400'
                   }`}
                 >
-                  {items.length}
+                  {badgeCount}
                 </span>
               )}
             </button>

@@ -1,5 +1,5 @@
 import React from 'react';
-import { Download, Loader2, Menu, Play } from 'lucide-react';
+import { Archive, Download, Loader2, Menu, Play } from 'lucide-react';
 import type { MediaItem, WorkspaceTab } from '../types/hyperframe';
 
 interface TopBarProps {
@@ -13,10 +13,12 @@ interface TopBarProps {
   onOpenMobileMenu: () => void;
   onConvertAll: () => void;
   onExportBundle: () => void;
+  onExportStoryZip?: () => void;
 }
 
 const TAB_LABELS: Record<WorkspaceTab, string> = {
   studio: 'Studio',
+  director: 'Story Director',
   batch: 'Batch Queue',
   embed: 'Embed Builder',
 };
@@ -32,8 +34,10 @@ export function TopBar({
   onOpenMobileMenu,
   onConvertAll,
   onExportBundle,
+  onExportStoryZip,
 }: TopBarProps) {
-  const showConvertCta = activeTab !== 'embed' && (pendingCount > 0 || isBatchRunning);
+  const showConvertCta = activeTab !== 'embed' && activeTab !== 'director' && (pendingCount > 0 || isBatchRunning);
+  const showStoryZipCta = activeTab === 'director' && Boolean(onExportStoryZip);
 
   return (
     <header className="h-14 bg-white border-b border-slate-200 px-4 lg:px-6 flex items-center justify-between gap-4 sticky top-0 z-30 shrink-0">
@@ -76,7 +80,7 @@ export function TopBar({
           <span className="hidden sm:inline font-medium text-slate-900 whitespace-nowrap shrink-0">
             {TAB_LABELS[activeTab]}
           </span>
-          {activeItem && activeTab !== 'batch' && (
+          {activeItem && activeTab !== 'batch' && activeTab !== 'director' && (
             <>
               <span className="text-slate-300 hidden md:inline" aria-hidden="true">
                 /
@@ -91,7 +95,17 @@ export function TopBar({
 
       {/* Zone 2: Single primary action button */}
       <div className="flex items-center shrink-0">
-        {showConvertCta ? (
+        {showStoryZipCta ? (
+          <button
+            type="button"
+            onClick={onExportStoryZip}
+            disabled={isExportingBundle}
+            className="inline-flex items-center gap-2 px-3.5 sm:px-4 py-2 text-xs font-medium text-white bg-blue-600 hover:bg-blue-700 disabled:bg-blue-500/80 disabled:cursor-wait rounded-lg transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-2"
+          >
+            <Archive className="w-3.5 h-3.5" />
+            <span>Story Release .zip</span>
+          </button>
+        ) : showConvertCta ? (
           <button
             type="button"
             onClick={onConvertAll}

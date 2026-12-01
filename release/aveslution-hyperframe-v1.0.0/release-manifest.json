@@ -2,10 +2,10 @@
   "product": "AvESLuTion Hyperframe",
   "packageName": "aveslution-hyperframe",
   "version": "1.0.0",
-  "builtAt": "2026-11-29T09:32:25.751Z",
+  "builtAt": "2026-12-01T14:44:20.362Z",
   "entryPoint": "web/index.html",
-  "fileCount": 11,
-  "totalBytes": 3994152,
+  "fileCount": 12,
+  "totalBytes": 4098302,
   "files": [
     {
       "path": "CHANGELOG.md",
@@ -19,8 +19,8 @@
     },
     {
       "path": "README.md",
-      "bytes": 2845,
-      "sha256": "dee4d1d2272c592f318d017917937793d2d364f45cc86f6f7d2bcf6d23484fee"
+      "bytes": 578,
+      "sha256": "3a6de03dec30ffe44d1b257bd89676656a73835ea735d684d51f67e6b668b96f"
     },
     {
       "path": "web/assets/aistudio/aveslution-logo-cobalt_dd8bafcc.svg",
@@ -28,19 +28,24 @@
       "sha256": "dd8bafccb69ba8b95650d1f2a7dc53edab0a7a652c2cce9124deec2c19b4ffdf"
     },
     {
-      "path": "web/assets/index-BXxUCr3Q.css",
-      "bytes": 44930,
-      "sha256": "15a32134031ecc31dcc2d2180c438ec04259e1557fb07a1baa91daba4e24602d"
+      "path": "web/assets/aistudio/hyperframes_comparison_research_0144897f.md",
+      "bytes": 27636,
+      "sha256": "0144897f4b668db9938240ad2a42fc60e56ffc0e17f122e379f37f2650b4822a"
     },
     {
-      "path": "web/assets/index-BZdGgUd_.js",
-      "bytes": 673687,
-      "sha256": "04402ee1557d4dcfc5ef4b4204a21457fc6868563f7883db9b7ecc1303354b60"
+      "path": "web/assets/index-C63br9O1.js",
+      "bytes": 747503,
+      "sha256": "4a7c9b5977550b6a44bb9203acbbce2a56c4f1cc08a2ad1b8bba425242fe520d"
+    },
+    {
+      "path": "web/assets/index-D5D5Gpk2.css",
+      "bytes": 49895,
+      "sha256": "cf5997de9ade1252db3d578a3c7514d7e5021f34e1202c636967e292613317c1"
     },
     {
       "path": "web/index.html",
       "bytes": 1773,
-      "sha256": "65aaec5fae9975d3992fd1f43a7ad756bad217a5143b439beb3fcb4a1f391eb6"
+      "sha256": "4ead061fa209fb3f3e532af9539245ceec463e098883e350330349c71608bab2"
     },
     {
       "path": "web/src/assets/images/sample_architecture_pavilion_1795823556780.jpg",

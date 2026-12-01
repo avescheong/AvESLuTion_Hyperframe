@@ -7,7 +7,15 @@ export type OutputFormat = ImageOutputFormat | VideoOutputFormat;
 export type FitMode = 'cover' | 'contain' | 'fill';
 export type OptimizationProfile = 'balanced' | 'high-detail' | 'fast-load';
 export type LoadingStrategy = 'lazy' | 'eager';
-export type WorkspaceTab = 'studio' | 'batch' | 'embed';
+export type WorkspaceTab = 'studio' | 'director' | 'batch' | 'embed';
+export type ShaderTransitionId =
+  | 'cross-dissolve'
+  | 'directional-wipe'
+  | 'radial-reveal'
+  | 'zoom-blur'
+  | 'luma-fade'
+  | 'film-burn';
+export type SafeZoneOverlay = 'none' | 'web-16-9' | 'social-9-16';
 export type PreviewMode = 'backdrop' | 'compare' | 'race' | 'responsive';
 export type ResponsiveContext = 'hero' | 'article' | 'product';
 export type ViewportPreset = 'desktop' | 'tablet' | 'mobile';

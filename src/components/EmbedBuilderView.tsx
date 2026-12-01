@@ -26,10 +26,10 @@ import {
   type StandaloneBundleAssets,
 } from '../utils/embedGenerator';
 import {
-  evaluateEmbedReadiness,
   formatBytes,
 } from '../utils/hyperframeMath';
 import { blobUrlToDataUrl, extractVideoFrameSequence } from '../utils/mediaProcessor';
+import { runPreExportQaGate, type QaFixAction } from '../utils/qaGate';
 
 interface EmbedBuilderViewProps {
   items: MediaItem[];
@@ -37,6 +37,7 @@ interface EmbedBuilderViewProps {
   onSelectItem: (id: string) => void;
   embedOptions: EmbedOptions;
   onUpdateOptions: (patch: Partial<EmbedOptions>) => void;
+  onAutoFixQa?: (action: QaFixAction) => void;
   onExportBundle: () => void;
   onExportReleaseZip: () => void;
   isExportingBundle?: boolean;
@@ -71,6 +72,7 @@ export function EmbedBuilderView({
   onSelectItem,
   embedOptions,
   onUpdateOptions,
+  onAutoFixQa,
   onExportBundle,
   onExportReleaseZip,
   isExportingBundle = false,
@@ -157,8 +159,8 @@ export function EmbedBuilderView({
     [items, activeItem, embedOptions, previewBundleAssets]
   );
 
-  const readinessChecks = useMemo(
-    () => evaluateEmbedReadiness(activeItem, embedOptions),
+  const qaReport = useMemo(
+    () => runPreExportQaGate(activeItem, embedOptions),
     [activeItem, embedOptions]
   );
 
@@ -509,27 +511,61 @@ export function EmbedBuilderView({
             </pre>
           </div>
 
-          {/* Embed Readiness Audit */}
-          {readinessChecks.length > 0 && (
-            <div className="bg-white border border-slate-200 rounded-xl p-4">
-              <div className="flex items-center justify-between mb-3">
-                <h2 className="text-xs font-semibold text-slate-900">Production Readiness Audit</h2>
+          {/* Pre-Export QA Gate with One-Click Auto-Fix */}
+          {qaReport.checks.length > 0 && (
+            <div
+              data-testid="pre-export-qa-gate"
+              className="bg-white border border-slate-200 rounded-xl p-4"
+            >
+              <div className="flex items-center justify-between gap-2 mb-3">
+                <div className="flex items-center gap-2">
+                  <h2 className="text-xs font-semibold text-slate-900">Pre-Export QA Gate</h2>
+                  <span className="text-slate-300" aria-hidden="true">
+                    ·
+                  </span>
+                  <span className="font-mono text-[11px] tabular-nums text-slate-500">
+                    WCAG {qaReport.contrastRatio.toFixed(1)}:1
+                  </span>
+                </div>
                 <span className="font-mono text-xs tabular-nums text-slate-500">
-                  {readinessChecks.filter((c) => c.status === 'pass').length} / {readinessChecks.length} checks passed
+                  {qaReport.passCount} / {qaReport.checks.length} checks passed
                 </span>
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                {readinessChecks.map((check) => (
-                  <div key={check.id} className="flex items-start gap-2 text-xs">
-                    {check.status === 'pass' ? (
-                      <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
-                    ) : (
-                      <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
-                    )}
-                    <div className="min-w-0">
-                      <p className="font-medium text-slate-900">{check.label}</p>
-                      <p className="text-[11px] text-slate-500 leading-snug mt-0.5">{check.detail}</p>
+                {qaReport.checks.map((check) => (
+                  <div
+                    key={check.id}
+                    className="flex items-start justify-between gap-2 text-xs p-2.5 rounded-lg border border-slate-100 bg-slate-50/60"
+                  >
+                    <div className="flex items-start gap-2 min-w-0">
+                      {check.status === 'pass' ? (
+                        <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+                      ) : (
+                        <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                      )}
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <p className="font-medium text-slate-900">{check.label}</p>
+                          {check.metric && (
+                            <span className="font-mono text-[10px] tabular-nums text-slate-500">
+                              {check.metric}
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-[11px] text-slate-500 leading-snug mt-0.5">
+                          {check.detail}
+                        </p>
+                      </div>
                     </div>
+                    {check.status === 'warn' && check.fixAction && onAutoFixQa && (
+                      <button
+                        type="button"
+                        onClick={() => onAutoFixQa(check.fixAction!)}
+                        className="px-2 py-1 text-[11px] font-medium text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded-md transition-colors whitespace-nowrap shrink-0"
+                      >
+                        {check.fixLabel || 'Auto-Fix'}
+                      </button>
+                    )}
                   </div>
                 ))}
               </div>
