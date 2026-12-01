@@ -16,6 +16,21 @@ export type ShaderTransitionId =
   | 'luma-fade'
   | 'film-burn';
 export type SafeZoneOverlay = 'none' | 'web-16-9' | 'social-9-16';
+export type ColorGradePresetId =
+  | 'neutral'
+  | 'cobalt-cinema'
+  | 'warm-kodak'
+  | 'noir-matte'
+  | 'emerald-editorial';
+
+export interface ColorGradeSettings {
+  preset: ColorGradePresetId;
+  exposure: number; // -0.5 to +0.5 EV
+  contrast: number; // 0.7 to 1.4
+  saturation: number; // 0.0 to 1.6
+  warmth: number; // -0.4 (cool) to +0.4 (warm)
+  grain: number; // 0.0 to 0.35
+}
 export type PreviewMode = 'backdrop' | 'compare' | 'race' | 'responsive';
 export type ResponsiveContext = 'hero' | 'article' | 'product';
 export type ViewportPreset = 'desktop' | 'tablet' | 'mobile';

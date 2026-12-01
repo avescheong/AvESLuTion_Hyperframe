@@ -39,6 +39,7 @@ import {
 } from './utils/mediaProcessor';
 import type { QaFixAction } from './utils/qaGate';
 import { createInitialSampleItems } from './utils/sampleMedia';
+import { exportStoryCompositionVideo } from './utils/storyVideoExporter';
 import { createZipArchive, dataUrlToBytes, type ZipEntryInput } from './utils/zipBuilder';
 
 const COMPOSITION_STORAGE_KEY = 'aveslution_hyperframe_composition_v1';
@@ -53,9 +54,15 @@ export default function App() {
   const [isOptimizingBudget, setIsOptimizingBudget] = useState(false);
   const [isExportingVideo, setIsExportingVideo] = useState(false);
   const [isExportingBundle, setIsExportingBundle] = useState(false);
+  const [isRenderingStoryVideo, setIsRenderingStoryVideo] = useState(false);
+  const [storyRenderProgress, setStoryRenderProgress] = useState<{
+    rendered: number;
+    total: number;
+  } | null>(null);
   const [exportBundleLabel, setExportBundleLabel] = useState('');
   const [isBatchRunning, setIsBatchRunning] = useState(false);
   const [toastMessage, setToastMessage] = useState<string>('');
+  const storyRenderAbortRef = useRef<AbortController | null>(null);
   const [composition, setComposition] = useState<HyperframeComposition>(() => {
     try {
       const saved = window.localStorage.getItem(COMPOSITION_STORAGE_KEY);
@@ -902,6 +909,43 @@ ${frameFileCount > 0 ? `- \`frames/\` — ${frameFileCount} compressed WebP fram
     );
   }, [composition, items, showToast]);
 
+  const handleRenderStoryVideo = useCallback(
+    async (aspect: '16:9' | '9:16') => {
+      if (isRenderingStoryVideo) return;
+      const controller = new AbortController();
+      storyRenderAbortRef.current = controller;
+      setIsRenderingStoryVideo(true);
+      setStoryRenderProgress({ rendered: 0, total: 1 });
+
+      try {
+        const result = await exportStoryCompositionVideo(composition, items, {
+          aspect,
+          fps: Math.min(30, composition.fps),
+          signal: controller.signal,
+          onProgress: (rendered, total) => setStoryRenderProgress({ rendered, total }),
+        });
+        const slug = sanitizeSlug(composition.title);
+        const tag = aspect === '9:16' ? '9x16' : '16x9';
+        triggerFileDownload(`${slug}-${tag}.webm`, result.blob, result.mimeType);
+        showToast(
+          `Rendered ${slug}-${tag}.webm (${result.width}×${result.height} · ${formatBytes(result.blob.size)}).`
+        );
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Unable to render story video.';
+        showToast(msg === 'Render cancelled.' ? 'Cancelled offline video render.' : `Video render error: ${msg}`);
+      } finally {
+        storyRenderAbortRef.current = null;
+        setIsRenderingStoryVideo(false);
+        setStoryRenderProgress(null);
+      }
+    },
+    [composition, items, isRenderingStoryVideo, showToast]
+  );
+
+  const handleCancelStoryVideo = useCallback(() => {
+    storyRenderAbortRef.current?.abort();
+  }, []);
+
   const handleAutoFixQa = useCallback(
     (action: QaFixAction) => {
       if (!activeItem) return;
@@ -1046,7 +1090,11 @@ ${frameFileCount > 0 ? `- \`frames/\` — ${frameFileCount} compressed WebP fram
                 onSaveProjectJson={handleSaveProjectJson}
                 onImportProjectJson={handleImportProjectJson}
                 onExportStoryHtml={handleExportStoryHtml}
+                onRenderStoryVideo={handleRenderStoryVideo}
+                onCancelVideoRender={handleCancelStoryVideo}
                 isExporting={isExportingBundle}
+                isRenderingVideo={isRenderingStoryVideo}
+                videoRenderProgress={storyRenderProgress}
               />
             </div>
           )}
