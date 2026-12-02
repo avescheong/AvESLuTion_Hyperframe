@@ -2,45 +2,45 @@
   "product": "AvESLuTion Hyperframe",
   "packageName": "aveslution-hyperframe",
   "version": "1.0.0",
-  "builtAt": "2026-12-01T22:55:38.423Z",
+  "builtAt": "2026-12-02T11:32:47.336Z",
   "entryPoint": "web/index.html",
   "fileCount": 11,
-  "totalBytes": 4120702,
+  "totalBytes": 3887012,
   "files": [
     {
       "path": "CHANGELOG.md",
-      "bytes": 1355,
-      "sha256": "0dc7987066f02885000227fd862efbd56fa43dc6e05a132038d70acfc1e29f7d"
+      "bytes": 1368,
+      "sha256": "11bb218eb2a2d038cc620abbfdc08e9339508886955f036c4534eb1186f8d3ba"
     },
     {
       "path": "LICENSE",
-      "bytes": 1067,
-      "sha256": "dafad50025bc70ba7f81f725030ab464240d25d74453c569985fe9843d1b5f52"
+      "bytes": 1088,
+      "sha256": "8924ca075cadfdbebb8947698e4c01b76a625a90218536b9bbe21288d09dd245"
     },
     {
       "path": "README.md",
-      "bytes": 578,
-      "sha256": "3a6de03dec30ffe44d1b257bd89676656a73835ea735d684d51f67e6b668b96f"
+      "bytes": 6515,
+      "sha256": "5f3352d0821ec3864c8eaa8ff0d9a6190bc5b10c9a95ab1fd3c52d8da2a38dc3"
     },
     {
       "path": "web/assets/aistudio/aveslution-logo-cobalt_dd8bafcc.svg",
-      "bytes": 408,
-      "sha256": "dd8bafccb69ba8b95650d1f2a7dc53edab0a7a652c2cce9124deec2c19b4ffdf"
+      "bytes": 412,
+      "sha256": "041da5d9c416ddb344a03270e5f849c3f19e5ad5549adfb760210a4d37c84c66"
     },
     {
-      "path": "web/assets/index-C1haLNUU.js",
-      "bytes": 792946,
-      "sha256": "1868e801c8dcec56ce8c73dcaaee128be870f3a13d3ce362021510183901393e"
+      "path": "web/assets/index-BFeRLJ2w.css",
+      "bytes": 59123,
+      "sha256": "04ad1bb4300793ed9a1c066d015defd07f7707ffbbde35a800cb33592cfd4367"
     },
     {
-      "path": "web/assets/index-Cp8olR0F.css",
-      "bytes": 54488,
-      "sha256": "befe9f4d8fc8174da048a88a4c4d8027bc8a3726bb2e78417009142cd268987c"
+      "path": "web/assets/index-CTvgLerG.js",
+      "bytes": 548613,
+      "sha256": "8d9f8549cc05a4347d9826bfd211082b9943bef5a4cb0226760a014ebb206ba8"
     },
     {
       "path": "web/index.html",
-      "bytes": 1773,
-      "sha256": "c5c17ef03d972a4bf53883ffeca69ed4ea354eae166af1d6d50141da87758993"
+      "bytes": 1806,
+      "sha256": "e8ff4830bca8116c3e33804f826a57ad23f890087d659bc9e67bfc6ebea75742"
     },
     {
       "path": "web/src/assets/images/sample_architecture_pavilion_1795823556780.jpg",

@@ -4,6 +4,7 @@ import { BatchQueueView } from './components/BatchQueueView';
 import { EmbedBuilderView } from './components/EmbedBuilderView';
 import { InspectorPanel } from './components/InspectorPanel';
 import { PreviewStage } from './components/PreviewStage';
+import { ProductWebsite } from './components/ProductWebsite';
 import { Sidebar } from './components/Sidebar';
 import { StoryDirectorView } from './components/StoryDirectorView';
 import { TopBar } from './components/TopBar';
@@ -44,8 +45,21 @@ import { createZipArchive, dataUrlToBytes, type ZipEntryInput } from './utils/zi
 
 const COMPOSITION_STORAGE_KEY = 'aveslution_hyperframe_composition_v1';
 
+function parseLocationHash(): { view: 'website' | 'app'; tab: WorkspaceTab } {
+  if (typeof window === 'undefined') {
+    return { view: 'website', tab: 'studio' };
+  }
+  const raw = window.location.hash.replace(/^#/, '').toLowerCase();
+  if (raw === 'studio' || raw === 'director' || raw === 'batch' || raw === 'embed') {
+    return { view: 'app', tab: raw };
+  }
+  return { view: 'website', tab: 'studio' };
+}
+
 export default function App() {
-  const [activeTab, setActiveTab] = useState<WorkspaceTab>('studio');
+  const initialRoute = useMemo(() => parseLocationHash(), []);
+  const [viewMode, setViewMode] = useState<'website' | 'app'>(initialRoute.view);
+  const [activeTab, setActiveTab] = useState<WorkspaceTab>(initialRoute.tab);
   const [items, setItems] = useState<MediaItem[]>(() => createInitialSampleItems());
   // Default to the coastal video reel so users immediately experience scroll-linked movie backgrounds
   const [selectedId, setSelectedId] = useState<string | null>('sample-coastal-reel');
@@ -130,6 +144,12 @@ export default function App() {
 
     async function hydrateSamples() {
       const initial = itemsRef.current;
+      const initialSnapshots = new Map(
+        initial.map((item) => [
+          item.id,
+          { settingsKey: JSON.stringify(item.settings), altText: item.altText },
+        ])
+      );
       const updates = await Promise.all(
         initial.map(async (item) => {
           if (!item.isDemo) return item;
@@ -151,7 +171,23 @@ export default function App() {
 
       if (!cancelled) {
         setItems((current) =>
-          current.map((cur) => updates.find((u) => u.id === cur.id) ?? cur)
+          current.map((cur) => {
+            const updated = updates.find((u) => u.id === cur.id);
+            if (!updated) return cur;
+            const snap = initialSnapshots.get(cur.id);
+            const userEdited =
+              snap &&
+              (JSON.stringify(cur.settings) !== snap.settingsKey || cur.altText !== snap.altText);
+            if (userEdited) {
+              return {
+                ...cur,
+                originalBytes: updated.originalBytes,
+                originalWidth: updated.originalWidth,
+                originalHeight: updated.originalHeight,
+              };
+            }
+            return updated;
+          })
         );
       }
     }
@@ -178,15 +214,18 @@ export default function App() {
       try {
         const latest = itemsRef.current.find((i) => i.id === activeId);
         if (!latest) return;
+        const previousPosterUrl = latest.result?.posterUrl;
         const result = await encodeMediaItem(latest, latest.settings);
-        if (cancelled) return;
+        if (cancelled) {
+          if (result.posterUrl && result.posterUrl !== latest.posterUrl) {
+            URL.revokeObjectURL(result.posterUrl);
+          }
+          return;
+        }
 
         setItems((prev) =>
           prev.map((item) => {
             if (item.id !== activeId) return item;
-            if (item.result?.posterUrl && item.result.posterUrl !== item.posterUrl) {
-              URL.revokeObjectURL(item.result.posterUrl);
-            }
             return {
               ...item,
               result,
@@ -196,6 +235,13 @@ export default function App() {
             };
           })
         );
+        if (
+          previousPosterUrl &&
+          previousPosterUrl !== latest.posterUrl &&
+          previousPosterUrl !== result.posterUrl
+        ) {
+          URL.revokeObjectURL(previousPosterUrl);
+        }
       } catch (err) {
         if (cancelled) return;
         const message = err instanceof Error ? err.message : 'Encoding failed';
@@ -486,14 +532,20 @@ export default function App() {
       if (!item.result) return;
       const slug = sanitizeSlug(item.name);
 
-      // Export real playable WebM clip for video items when video output is selected
+      // Export real playable WebM/video clip for video items when video output is selected
       if (item.kind === 'video' && item.settings.format !== 'hyperframe-poster') {
         if (!item.isSyntheticVideo && item.sourceUrl) {
           fetch(item.sourceUrl)
             .then((res) => res.blob())
             .then((blob) => {
-              triggerFileDownload(`${slug}-hyperframe.webm`, blob, blob.type || 'video/webm');
-              showToast(`Downloaded ${slug}-hyperframe.webm.`);
+              const actualExt = blob.type.includes('mp4')
+                ? 'mp4'
+                : blob.type.includes('quicktime')
+                ? 'mov'
+                : 'webm';
+              const filename = `${slug}-hyperframe.${actualExt}`;
+              triggerFileDownload(filename, blob, blob.type || `video/${actualExt}`);
+              showToast(`Downloaded ${filename}.`);
             })
             .catch(() => {});
           return;
@@ -734,11 +786,15 @@ export default function App() {
       }
 
       // Include optimized poster / image output inside media/
-      const posterDataUrl = activeItem.result?.inlineDataUrl;
+      let resolvedResult = activeItem.result;
+      if (!resolvedResult) {
+        resolvedResult = await encodeMediaItem(activeItem);
+      }
+      const posterDataUrl = resolvedResult.inlineDataUrl;
       if (posterDataUrl) {
         const decodedPoster = dataUrlToBytes(posterDataUrl);
         if (decodedPoster) {
-          const w = activeItem.result?.outputWidth ?? activeItem.settings.width;
+          const w = resolvedResult.outputWidth ?? activeItem.settings.width;
           zipEntries.push({
             path: `media/${slug}-${w}w.${decodedPoster.ext}`,
             data: decodedPoster.bytes,
@@ -1008,6 +1064,52 @@ ${frameFileCount > 0 ? `- \`frames/\` — ${frameFileCount} compressed WebP fram
     [items]
   );
 
+  useEffect(() => {
+    const onHashChange = () => {
+      const next = parseLocationHash();
+      setViewMode(next.view);
+      if (next.view === 'app') {
+        setActiveTab(next.tab);
+      }
+    };
+    window.addEventListener('hashchange', onHashChange);
+    return () => window.removeEventListener('hashchange', onHashChange);
+  }, []);
+
+  const handleTabChange = useCallback((nextTab: WorkspaceTab) => {
+    setActiveTab(nextTab);
+    try {
+      window.history.replaceState(null, '', `#${nextTab}`);
+    } catch {
+      // Ignore history restriction in sandboxed environments
+    }
+  }, []);
+
+  const handleLaunchStudio = useCallback((tab: WorkspaceTab = 'studio') => {
+    setActiveTab(tab);
+    setViewMode('app');
+    try {
+      window.location.hash = `#${tab}`;
+    } catch {
+      // Ignore hash assignment errors
+    }
+    window.scrollTo(0, 0);
+  }, []);
+
+  const handleOpenProductSite = useCallback(() => {
+    setViewMode('website');
+    try {
+      window.location.hash = '#home';
+    } catch {
+      // Ignore hash assignment errors
+    }
+    window.scrollTo(0, 0);
+  }, []);
+
+  if (viewMode === 'website') {
+    return <ProductWebsite onLaunchStudio={handleLaunchStudio} />;
+  }
+
   return (
     <div className="min-h-screen flex bg-[#F8FAFC] text-[#0F172A]">
       {/* Hidden global file input triggered from Sidebar or empty states */}
@@ -1028,12 +1130,13 @@ ${frameFileCount > 0 ? `- \`frames/\` — ${frameFileCount} compressed WebP fram
 
       <Sidebar
         activeTab={activeTab}
-        onTabChange={setActiveTab}
+        onTabChange={handleTabChange}
         items={items}
         sceneCount={composition.scenes.length}
         selectedId={activeItem?.id ?? null}
         onSelectItem={(id) => setSelectedId(id)}
         onTriggerUpload={() => fileInputRef.current?.click()}
+        onOpenProductSite={handleOpenProductSite}
         mobileOpen={mobileMenuOpen}
         onCloseMobile={() => setMobileMenuOpen(false)}
       />
@@ -1075,7 +1178,7 @@ ${frameFileCount > 0 ? `- \`frames/\` — ${frameFileCount} compressed WebP fram
                 onOptimizeBudgetKb={handleOptimizeBudgetKb}
                 onResetItem={handleResetActiveItem}
                 onApplyToAll={handleApplySettingsToAll}
-                onOpenEmbedBuilder={() => setActiveTab('embed')}
+                onOpenEmbedBuilder={() => handleTabChange('embed')}
                 onDownloadOutput={() => activeItem && handleDownloadItem(activeItem)}
               />
             </div>
@@ -1108,7 +1211,7 @@ ${frameFileCount > 0 ? `- \`frames/\` — ${frameFileCount} compressed WebP fram
               onFilesAdded={handleFilesAdded}
               onInspectItem={(id) => {
                 setSelectedId(id);
-                setActiveTab('studio');
+                handleTabChange('studio');
               }}
               onConvertIds={handleConvertIds}
               onApplyBatchPreset={handleApplyBatchPreset}

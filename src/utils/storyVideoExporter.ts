@@ -141,7 +141,7 @@ export async function exportStoryCompositionVideo(
   const imageMap = new Map<string, HTMLImageElement>();
   await Promise.all(
     items.map(async (item) => {
-      const src = item.result?.posterUrl || item.result?.inlineDataUrl || item.posterUrl;
+      const src = item.result?.inlineDataUrl || item.result?.posterUrl || item.posterUrl;
       const img = await loadImageSafe(src);
       if (img && img.naturalWidth > 0) {
         imageMap.set(item.id, img);
@@ -164,7 +164,7 @@ export async function exportStoryCompositionVideo(
   compCanvas.height = height;
   const ctx = compCanvas.getContext('2d');
   if (!ctx) {
-    glRenderer.dispose();
+    glRenderer.dispose(true);
     throw new Error('Unable to initialize 2D compositing context.');
   }
 
@@ -375,6 +375,6 @@ export async function exportStoryCompositionVideo(
       }
     }
     stream.getTracks().forEach((tr) => tr.stop());
-    glRenderer.dispose();
+    glRenderer.dispose(true);
   }
 }

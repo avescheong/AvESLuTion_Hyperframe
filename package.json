@@ -8,9 +8,9 @@
     "dev": "vite --port=3000 --host=0.0.0.0",
     "build": "vite build",
     "preview": "vite preview",
-    "clean": "rm -rf dist release server.js",
+    "clean": "node -e \"const fs=require('node:fs');for(const p of ['dist','release','server.js'])fs.rmSync(p,{recursive:true,force:true})\"",
     "lint": "tsc --noEmit",
-    "test": "tsx --test src/utils/*.test.ts",
+    "test": "tsx --test \"src/utils/*.test.ts\"",
     "release": "npm run lint && npm test && npm run build && node scripts/build-release.mjs"
   },
   "dependencies": {
@@ -30,7 +30,7 @@
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
     "autoprefixer": "^10.4.21",
-    "esbuild": "^0.25.0",
+    "esbuild": "^0.28.0",
     "tailwindcss": "^4.3.3",
     "tsx": "^4.21.0",
     "typescript": "^7.0.2",

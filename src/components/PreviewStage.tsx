@@ -65,12 +65,17 @@ export function PreviewStage({
 
   const compareContainerRef = useRef<HTMLDivElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const secondaryVideoRef = useRef<HTMLVideoElement | null>(null);
 
   useEffect(() => {
     setCurrentTimeSec(item?.settings.posterTimeSec ?? 0);
     setIsPlayingVideo(false);
     setZoomLevel(1);
   }, [item?.id]);
+
+  useEffect(() => {
+    setIsPlayingVideo(false);
+  }, [previewMode, responsiveContext]);
 
   // Animate synthetic demo video timeline when playing
   useEffect(() => {
@@ -118,12 +123,18 @@ export function PreviewStage({
       return;
     }
     const vid = videoRef.current;
+    const secVid = secondaryVideoRef.current;
     if (!vid) return;
     if (vid.paused) {
       vid.play().catch(() => {});
+      if (secVid) {
+        secVid.currentTime = vid.currentTime;
+        secVid.play().catch(() => {});
+      }
       setIsPlayingVideo(true);
     } else {
       vid.pause();
+      secVid?.pause();
       setIsPlayingVideo(false);
     }
   };
@@ -132,6 +143,9 @@ export function PreviewStage({
     setCurrentTimeSec(nextSec);
     if (videoRef.current && !item?.isSyntheticVideo) {
       videoRef.current.currentTime = nextSec;
+    }
+    if (secondaryVideoRef.current && !item?.isSyntheticVideo) {
+      secondaryVideoRef.current.currentTime = nextSec;
     }
   };
 
@@ -183,6 +197,7 @@ export function PreviewStage({
 
   const originalPreviewSrc = item.posterUrl || item.sourceUrl;
   const compressedPreviewSrc = item.result?.posterUrl || item.result?.blobUrl || originalPreviewSrc;
+  const isRealVideo = item.kind === 'video' && !item.isSyntheticVideo && Boolean(item.sourceUrl);
   const duration = item.durationSec || 12.4;
   const objectPos = formatObjectPosition(item.settings.focalX, item.settings.focalY);
 
@@ -363,28 +378,27 @@ export function PreviewStage({
               className="relative w-full aspect-[16/10] bg-[#0B0F19] rounded-xl overflow-hidden border border-slate-200 select-none cursor-ew-resize"
             >
               {/* Right / Base Layer: Compressed Hyperframe output */}
-              <img
-                src={compressedPreviewSrc}
-                alt={`Compressed Hyperframe output of ${item.name}`}
-                referrerPolicy="no-referrer"
-                draggable={false}
-                style={{
-                  objectFit: item.settings.fit,
-                  objectPosition: objectPos,
-                  transformOrigin: objectPos,
-                  transform: combinedTransform,
-                }}
-                className="absolute inset-0 w-full h-full transition-transform duration-150"
-              />
-
-              {/* Left / Clipped Layer: Original source */}
-              <div
-                className="absolute inset-0 overflow-hidden"
-                style={{ clipPath: `inset(0 ${100 - splitPercent}% 0 0)` }}
-              >
+              {isRealVideo && item.settings.format !== 'hyperframe-poster' ? (
+                <video
+                  ref={secondaryVideoRef}
+                  src={item.sourceUrl}
+                  poster={compressedPreviewSrc}
+                  muted
+                  loop
+                  playsInline
+                  draggable={false}
+                  style={{
+                    objectFit: item.settings.fit,
+                    objectPosition: objectPos,
+                    transformOrigin: objectPos,
+                    transform: combinedTransform,
+                  }}
+                  className="absolute inset-0 w-full h-full transition-transform duration-150"
+                />
+              ) : (
                 <img
-                  src={originalPreviewSrc}
-                  alt={`Original source of ${item.name}`}
+                  src={compressedPreviewSrc}
+                  alt={`Compressed Hyperframe output of ${item.name}`}
                   referrerPolicy="no-referrer"
                   draggable={false}
                   style={{
@@ -393,8 +407,49 @@ export function PreviewStage({
                     transformOrigin: objectPos,
                     transform: combinedTransform,
                   }}
-                  className="w-full h-full transition-transform duration-150"
+                  className="absolute inset-0 w-full h-full transition-transform duration-150"
                 />
+              )}
+
+              {/* Left / Clipped Layer: Original source */}
+              <div
+                className="absolute inset-0 overflow-hidden"
+                style={{ clipPath: `inset(0 ${100 - splitPercent}% 0 0)` }}
+              >
+                {isRealVideo ? (
+                  <video
+                    ref={videoRef}
+                    src={item.sourceUrl}
+                    poster={originalPreviewSrc}
+                    muted
+                    loop
+                    playsInline
+                    onTimeUpdate={(e) => setCurrentTimeSec(e.currentTarget.currentTime)}
+                    onPlay={() => setIsPlayingVideo(true)}
+                    onPause={() => setIsPlayingVideo(false)}
+                    style={{
+                      objectFit: item.settings.fit,
+                      objectPosition: objectPos,
+                      transformOrigin: objectPos,
+                      transform: combinedTransform,
+                    }}
+                    className="w-full h-full transition-transform duration-150"
+                  />
+                ) : (
+                  <img
+                    src={originalPreviewSrc}
+                    alt={`Original source of ${item.name}`}
+                    referrerPolicy="no-referrer"
+                    draggable={false}
+                    style={{
+                      objectFit: item.settings.fit,
+                      objectPosition: objectPos,
+                      transformOrigin: objectPos,
+                      transform: combinedTransform,
+                    }}
+                    className="w-full h-full transition-transform duration-150"
+                  />
+                )}
               </div>
 
               {/* Split divider line & handle */}
@@ -509,13 +564,29 @@ export function PreviewStage({
 
               {responsiveContext === 'hero' && (
                 <div className="relative w-full h-[320px] bg-[#0B0F19] overflow-hidden">
-                  <img
-                    src={compressedPreviewSrc}
-                    alt={item.altText}
-                    referrerPolicy="no-referrer"
-                    style={{ objectFit: 'cover', objectPosition: objectPos }}
-                    className="w-full h-full block"
-                  />
+                  {isRealVideo ? (
+                    <video
+                      ref={videoRef}
+                      src={item.sourceUrl}
+                      poster={compressedPreviewSrc}
+                      muted
+                      loop
+                      playsInline
+                      onTimeUpdate={(e) => setCurrentTimeSec(e.currentTarget.currentTime)}
+                      onPlay={() => setIsPlayingVideo(true)}
+                      onPause={() => setIsPlayingVideo(false)}
+                      style={{ objectFit: 'cover', objectPosition: objectPos }}
+                      className="w-full h-full block"
+                    />
+                  ) : (
+                    <img
+                      src={compressedPreviewSrc}
+                      alt={item.altText}
+                      referrerPolicy="no-referrer"
+                      style={{ objectFit: 'cover', objectPosition: objectPos }}
+                      className="w-full h-full block"
+                    />
+                  )}
                   <div className="absolute inset-0 bg-gradient-to-t from-slate-950/80 via-slate-950/35 to-transparent flex flex-col justify-end p-6 text-white">
                     <p className="text-xs font-mono text-white/75 mb-1">
                       Full-Bleed Hero · Focal {item.settings.focalX}% / {item.settings.focalY}%
@@ -539,13 +610,29 @@ export function PreviewStage({
                     className="w-full overflow-hidden rounded-lg bg-[#0B0F19]"
                     style={{ aspectRatio: `${outputWidth} / ${outputHeight}` }}
                   >
-                    <img
-                      src={compressedPreviewSrc}
-                      alt={item.altText}
-                      referrerPolicy="no-referrer"
-                      style={{ objectFit: item.settings.fit, objectPosition: objectPos }}
-                      className="w-full h-full block"
-                    />
+                    {isRealVideo ? (
+                      <video
+                        ref={videoRef}
+                        src={item.sourceUrl}
+                        poster={compressedPreviewSrc}
+                        muted
+                        loop
+                        playsInline
+                        onTimeUpdate={(e) => setCurrentTimeSec(e.currentTarget.currentTime)}
+                        onPlay={() => setIsPlayingVideo(true)}
+                        onPause={() => setIsPlayingVideo(false)}
+                        style={{ objectFit: item.settings.fit, objectPosition: objectPos }}
+                        className="w-full h-full block"
+                      />
+                    ) : (
+                      <img
+                        src={compressedPreviewSrc}
+                        alt={item.altText}
+                        referrerPolicy="no-referrer"
+                        style={{ objectFit: item.settings.fit, objectPosition: objectPos }}
+                        className="w-full h-full block"
+                      />
+                    )}
                   </div>
                   <p className="mt-4 text-xs sm:text-sm text-slate-600 leading-relaxed">
                     Responsive breakpoints ({item.settings.breakpoints.join('w, ')}w) serve the exact
@@ -560,13 +647,29 @@ export function PreviewStage({
                     className="w-full overflow-hidden rounded-lg bg-[#0B0F19]"
                     style={{ aspectRatio: `${outputWidth} / ${outputHeight}`, maxHeight: '260px' }}
                   >
-                    <img
-                      src={compressedPreviewSrc}
-                      alt={item.altText}
-                      referrerPolicy="no-referrer"
-                      style={{ objectFit: item.settings.fit, objectPosition: objectPos }}
-                      className="w-full h-full block"
-                    />
+                    {isRealVideo ? (
+                      <video
+                        ref={videoRef}
+                        src={item.sourceUrl}
+                        poster={compressedPreviewSrc}
+                        muted
+                        loop
+                        playsInline
+                        onTimeUpdate={(e) => setCurrentTimeSec(e.currentTarget.currentTime)}
+                        onPlay={() => setIsPlayingVideo(true)}
+                        onPause={() => setIsPlayingVideo(false)}
+                        style={{ objectFit: item.settings.fit, objectPosition: objectPos }}
+                        className="w-full h-full block"
+                      />
+                    ) : (
+                      <img
+                        src={compressedPreviewSrc}
+                        alt={item.altText}
+                        referrerPolicy="no-referrer"
+                        style={{ objectFit: item.settings.fit, objectPosition: objectPos }}
+                        className="w-full h-full block"
+                      />
+                    )}
                   </div>
                   <div className="space-y-2">
                     <p className="text-xs text-slate-500 font-mono">

@@ -171,7 +171,7 @@ export function StoryDirectorView({
   useEffect(() => {
     let cancelled = false;
     for (const item of items) {
-      const src = item.result?.posterUrl || item.result?.inlineDataUrl || item.posterUrl;
+      const src = item.result?.inlineDataUrl || item.result?.posterUrl || item.posterUrl;
       if (!src) continue;
       const existing = imageMapRef.current.get(item.id);
       if (existing && existing.src === src && existing.complete && existing.naturalWidth > 0) {
@@ -1158,7 +1158,7 @@ export function StoryDirectorView({
                         <div className="relative h-20 w-full bg-slate-900 overflow-hidden">
                           {asset?.posterUrl && (
                             <img
-                              src={asset.result?.posterUrl || asset.posterUrl}
+                              src={asset.result?.inlineDataUrl || asset.result?.posterUrl || asset.posterUrl}
                               alt={asset.altText}
                               referrerPolicy="no-referrer"
                               className="w-full h-full object-cover"
@@ -1331,6 +1331,23 @@ export function StoryDirectorView({
             <div className="p-4 space-y-4 overflow-y-auto flex-1">
               {inspectorFocus.tab === 'shader' && (
                 <>
+                  {composition.scenes.length > 1 &&
+                    focusedScene.id === composition.scenes[composition.scenes.length - 1]?.id && (
+                      <div className="p-2.5 rounded-lg border border-amber-200 bg-amber-50/70 text-[11px] text-amber-900 space-y-1.5">
+                        <p className="leading-snug">
+                          This is the final scene — its outgoing shader plays when another scene follows it.
+                        </p>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            jumpToTransition(composition.scenes[composition.scenes.length - 2].id)
+                          }
+                          className="font-medium text-blue-700 hover:text-blue-800 underline"
+                        >
+                          Edit Scene {composition.scenes.length - 1} → Scene {composition.scenes.length} transition
+                        </button>
+                      </div>
+                    )}
                   <div className="space-y-2">
                     <span className="text-xs font-semibold text-slate-700">
                       GLSL Fragment Shader

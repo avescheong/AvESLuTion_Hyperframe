@@ -471,6 +471,7 @@ export class WebGLTransitionRenderer {
     gl.bindTexture(gl.TEXTURE_2D, tex);
     const prev = isSlotA ? this.lastSourceA : this.lastSourceB;
     if (prev !== source) {
+      gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, source);
       if (isSlotA) this.lastSourceA = source;
       else this.lastSourceB = source;
@@ -554,7 +555,7 @@ export class WebGLTransitionRenderer {
     return true;
   }
 
-  public dispose(): void {
+  public dispose(loseContext = false): void {
     const gl = this.gl;
     if (!gl) return;
     if (this.texA) gl.deleteTexture(this.texA);
@@ -562,10 +563,12 @@ export class WebGLTransitionRenderer {
     if (this.vbo) gl.deleteBuffer(this.vbo);
     if (this.vao) gl.deleteVertexArray(this.vao);
     if (this.program) gl.deleteProgram(this.program);
-    try {
-      gl.getExtension('WEBGL_lose_context')?.loseContext();
-    } catch {
-      // Ignore if context is already lost
+    if (loseContext) {
+      try {
+        gl.getExtension('WEBGL_lose_context')?.loseContext();
+      } catch {
+        // Ignore if context is already lost
+      }
     }
     this.texA = null;
     this.texB = null;

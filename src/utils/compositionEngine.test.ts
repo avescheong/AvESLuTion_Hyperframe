@@ -200,6 +200,8 @@ test('generateMultiSceneStoryHtml emits zero-CDN offline HTML with window.__hf, 
   assert.ok(html.includes('projectPin'));
   assert.ok(html.includes('Basalt Sea Cliffs'));
   assert.ok(html.includes('colorFilter'));
+  assert.ok(html.includes('luma-fade'));
+  assert.ok(html.includes('applyEase'));
   // Hotspot card sits cleanly above the HUD (bottom: 64px) and closes on scene change
   assert.ok(html.includes('bottom: 64px; right: 16px;'));
   assert.ok(html.includes("hotspotCard.classList.remove('open')"));

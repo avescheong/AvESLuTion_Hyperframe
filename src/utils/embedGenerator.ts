@@ -125,6 +125,7 @@ function generateScrollBackdropSnippet(
   const scrimBg = buildScrimCss(item.settings.scrimStyle, item.settings.scrimOpacity);
   const isInline = options.deliveryMode === 'inline';
   const inlineSrc = item.result?.inlineDataUrl || item.result?.posterUrl || item.posterUrl;
+  const inlineVideoSrc = bundleAssets?.inlineVideoDataUrl || '';
   const primaryUrl = isInline ? inlineSrc : buildAssetUrl(baseUrl, slug, width, ext);
   const posterUrl = isInline ? inlineSrc : buildAssetUrl(baseUrl, slug, width, 'webp');
   const isScrollScrub = item.settings.backdropMotion === 'scroll-scrub';
@@ -147,10 +148,14 @@ function generateScrollBackdropSnippet(
 
   if (options.framework === 'react') {
     if (isFrameSequence) {
-      const hasInlineSeq = isInline && (bundleAssets?.sequenceFrames?.length ?? 0) >= 2;
-      const effectiveTotal = hasInlineSeq ? bundleAssets!.sequenceFrames!.length : totalFrames;
-      const frameSourceDecl = hasInlineSeq
-        ? `const INLINE_FRAMES: string[] = ${JSON.stringify(bundleAssets!.sequenceFrames!)};\nconst FRAME_URL = (i: number) => INLINE_FRAMES[i] || INLINE_FRAMES[0];`
+      const inlineFrames = isInline
+        ? (bundleAssets?.sequenceFrames?.length ?? 0) >= 2
+          ? bundleAssets!.sequenceFrames!
+          : [inlineSrc]
+        : null;
+      const effectiveTotal = inlineFrames ? inlineFrames.length : totalFrames;
+      const frameSourceDecl = inlineFrames
+        ? `const INLINE_FRAMES: string[] = ${JSON.stringify(inlineFrames)};\nconst FRAME_URL = (i: number) => INLINE_FRAMES[i] || INLINE_FRAMES[0];`
         : `const FRAME_URL = (i: number) =>\n  \`${escapeHtmlAttr(baseUrl.replace(/\/+$/, ''))}/${slug}/frame-\${String(i + 1).padStart(4, '0')}.${frameExt}\`;`;
 
       return `import React, { useEffect, useRef } from 'react';
@@ -215,7 +220,7 @@ export function HyperframeSequenceBackdrop({ children }: { children: React.React
         canvas.height = ch;
       }
       smoothP = reduced || LERP >= 1 ? targetP : smoothP + (targetP - smoothP) * LERP;
-      const exact = smoothP * (TOTAL_FRAMES - 1);
+      const exact = smoothP * Math.max(1, TOTAL_FRAMES - 1);
       const i0 = Math.min(TOTAL_FRAMES - 1, Math.floor(exact));
       const i1 = Math.min(TOTAL_FRAMES - 1, i0 + 1);
       const blend = ${frameBlend ? 'exact - i0' : '0'};
@@ -252,11 +257,15 @@ export function HyperframeSequenceBackdrop({ children }: { children: React.React
 }`;
     }
 
+    const renderAsInlineVideo = isInline && item.kind === 'video' && Boolean(inlineVideoSrc);
+    const renderAsCdnVideo = !isInline && item.kind === 'video';
+    const useVideoTag = renderAsInlineVideo || renderAsCdnVideo;
+
     return `import React, { useEffect, useRef } from 'react';
 
 export function HyperframeScrollBackdrop({ children }: { children: React.ReactNode }) {
   const sectionRef = useRef<HTMLElement>(null);
-  const mediaRef = useRef<${item.kind === 'video' ? 'HTMLVideoElement' : 'HTMLImageElement'}>(null);
+  const mediaRef = useRef<${useVideoTag ? 'HTMLVideoElement' : 'HTMLImageElement'}>(null);
 
   useEffect(() => {
     const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -270,7 +279,7 @@ export function HyperframeScrollBackdrop({ children }: { children: React.ReactNo
         const rect = el.getBoundingClientRect();
         const maxScroll = Math.max(1, rect.height - window.innerHeight);
         const p = Math.max(0, Math.min(1, -rect.top / maxScroll));
-        ${item.kind === 'video' && isScrollScrub ? 'if (media.duration) media.currentTime = p * media.duration;\n        ' : ''}if (reduced) return;
+        ${useVideoTag && isScrollScrub ? 'if (media.duration) media.currentTime = p * media.duration;\n        ' : ''}if (reduced) return;
         ${transformCodeLines}
       });
     };
@@ -286,7 +295,17 @@ export function HyperframeScrollBackdrop({ children }: { children: React.ReactNo
     <section ref={sectionRef} style={{ position: 'relative', minHeight: '${runwayVh}vh' }}>
       <div style={{ position: 'sticky', top: 0, height: '100vh', overflow: 'hidden', zIndex: 0 }}>
         ${
-          item.kind === 'video'
+          renderAsInlineVideo
+            ? `<video
+          ref={mediaRef}
+          src="${escapeHtmlAttr(inlineVideoSrc)}"
+          poster="${escapeHtmlAttr(posterUrl)}"
+          ${!isScrollScrub ? 'autoPlay loop ' : ''}muted
+          playsInline
+          preload="auto"
+          style={{ width: '100%', height: '100%', objectFit: 'cover', objectPosition: '${objectPos}', willChange: 'transform' }}
+        />`
+            : renderAsCdnVideo
             ? `<video
           ref={mediaRef}
           poster="${escapeHtmlAttr(posterUrl)}"
@@ -318,8 +337,10 @@ export function HyperframeScrollBackdrop({ children }: { children: React.ReactNo
   }
 
   if (options.framework === 'webcomponent') {
-    return `<!-- Include once per site -->
-<script type="module" src="${escapeHtmlAttr(baseUrl.replace(/\/+$/, ''))}/hyperframe-backdrop.min.js"></script>
+    const wcScript = isInline
+      ? `<!-- Self-contained inline attributes (register your local <hyper-frame-backdrop> element once) -->`
+      : `<!-- Include once per site -->\n<script type="module" src="${escapeHtmlAttr(baseUrl.replace(/\/+$/, ''))}/hyperframe-backdrop.min.js"></script>`;
+    return `${wcScript}
 
 <!-- AvESLuTion Hyperframe cinematic scrolling background section -->
 <hyper-frame-backdrop
@@ -366,10 +387,14 @@ export function HyperframeScrollBackdrop({ children }: { children: React.ReactNo
   }
 
   if (isFrameSequence) {
-    const hasInlineSeq = isInline && (bundleAssets?.sequenceFrames?.length ?? 0) >= 2;
-    const effectiveTotal = hasInlineSeq ? bundleAssets!.sequenceFrames!.length : totalFrames;
-    const frameInitJs = hasInlineSeq
-      ? `const INLINE_FRAMES = ${JSON.stringify(bundleAssets!.sequenceFrames!)};\n  const frames = INLINE_FRAMES.map((src) => { const img = new Image(); img.decoding = 'async'; img.src = src; return img; });`
+    const inlineFrames = isInline
+      ? (bundleAssets?.sequenceFrames?.length ?? 0) >= 2
+        ? bundleAssets!.sequenceFrames!
+        : [inlineSrc]
+      : null;
+    const effectiveTotal = inlineFrames ? inlineFrames.length : totalFrames;
+    const frameInitJs = inlineFrames
+      ? `const INLINE_FRAMES = ${JSON.stringify(inlineFrames)};\n  const frames = INLINE_FRAMES.map((src) => { const img = new Image(); img.decoding = 'async'; img.src = src; return img; });`
       : `const frames = Array.from({ length: TOTAL }, (_, i) => {\n    const img = new Image();\n    img.decoding = 'async';\n    img.src = '${escapeHtmlAttr(baseUrl.replace(/\/+$/, ''))}/${slug}/frame-' + String(i + 1).padStart(4, '0') + '.${frameExt}';\n    return img;\n  });`;
 
     // HTML5 Canvas High-Density Frame Sequence (Apple/Porsche-style buttery smooth cinema scrub)
@@ -438,7 +463,7 @@ export function HyperframeScrollBackdrop({ children }: { children: React.ReactNo
     if (cw > 0 && ch > 0 && (canvas.width !== cw || canvas.height !== ch)) { canvas.width = cw; canvas.height = ch; }
     const step = reduced || LERP >= 1 ? 1 : 1 - Math.pow(1 - LERP, dt / 16.67);
     smoothP += (targetP - smoothP) * step;
-    const exact = smoothP * (TOTAL - 1);
+    const exact = smoothP * Math.max(1, TOTAL - 1);
     const i0 = Math.min(TOTAL - 1, Math.floor(exact));
     const i1 = Math.min(TOTAL - 1, i0 + 1);
     const blend = ${frameBlend ? 'exact - i0' : '0'};
@@ -471,12 +496,24 @@ export function HyperframeScrollBackdrop({ children }: { children: React.ReactNo
 </script>`;
   }
 
+  const renderAsInlineVideo = isInline && item.kind === 'video' && Boolean(inlineVideoSrc);
+  const renderAsCdnVideo = !isInline && item.kind === 'video';
+  const useVideoTag = renderAsInlineVideo || renderAsCdnVideo;
+
   // HTML5 Native Video / CSS Scroll-Linked Sticky Background
   return `<!-- AvESLuTion Hyperframe Scroll-Linked Background (${isScrollScrub ? 'Scroll-Scrubbed' : 'Ambient Loop'} · Parallax ${parallax}%) -->
 <section class="hf-backdrop-section" style="position:relative;min-height:${runwayVh}vh;">
   <div style="position:sticky;top:0;height:100vh;overflow:hidden;z-index:0;">
     ${
-      item.kind === 'video'
+      renderAsInlineVideo
+        ? `<video
+      id="hf-bg-${slug}"
+      src="${escapeHtmlAttr(inlineVideoSrc)}"
+      poster="${escapeHtmlAttr(posterUrl)}"
+      ${!isScrollScrub ? 'autoplay loop ' : ''}muted playsinline preload="auto"
+      style="display:block;width:100%;height:100%;object-fit:cover;object-position:${objectPos};will-change:transform;"
+    ></video>`
+        : renderAsCdnVideo
         ? `<video
       id="hf-bg-${slug}"
       poster="${escapeHtmlAttr(posterUrl)}"
@@ -514,7 +551,7 @@ export function HyperframeScrollBackdrop({ children }: { children: React.ReactNo
   const update = () => {
     const r = section.getBoundingClientRect();
     const p = Math.max(0, Math.min(1, -r.top / Math.max(1, r.height - innerHeight)));
-    ${item.kind === 'video' && isScrollScrub ? 'if (media.duration) media.currentTime = p * media.duration;\n    ' : ''}if (reduced) return;
+    ${useVideoTag && isScrollScrub ? 'if (media.duration) media.currentTime = p * media.duration;\n    ' : ''}if (reduced) return;
     const ep = ${rig.easingExpr};
     const ty = ((0.5 - ep) * ${(rig.maxTravelY * 2 * rig.dirSign).toFixed(2)}).toFixed(2);
     const tx = ((ep - 0.5) * ${rig.panX}).toFixed(2);
@@ -558,6 +595,7 @@ export function generateSingleEmbedCode(
 
   const isInline = options.deliveryMode === 'inline';
   const inlineSrc = item.result?.inlineDataUrl || item.result?.posterUrl || item.posterUrl;
+  const inlineVideoSrc = bundleAssets?.inlineVideoDataUrl || '';
   const primaryUrl = isInline ? inlineSrc : buildAssetUrl(baseUrl, slug, width, ext);
   const fallbackUrl = isInline ? inlineSrc : buildAssetUrl(baseUrl, slug, width, 'jpg');
   const posterUrl = isInline ? inlineSrc : buildAssetUrl(baseUrl, slug, width, 'webp');
@@ -568,6 +606,23 @@ export function generateSingleEmbedCode(
 
   if (options.framework === 'html5') {
     if (item.kind === 'video') {
+      if (isInline && !inlineVideoSrc) {
+        return `<!-- Self-contained zero-host AvESLuTion Hyperframe Poster -->
+<figure class="hyperframe-embed" style="${widthRule}margin:0;">
+  <div style="overflow:hidden;border-radius:${radius}px;${aspectRule}${borderRule}${lqipStyle}">
+    <img
+      src="${escapeHtmlAttr(inlineSrc)}"
+      alt="${alt}"
+      width="${width}"
+      height="${height}"
+      loading="${item.settings.loadingStrategy}"
+      decoding="async"
+      style="display:block;width:100%;height:100%;object-fit:${item.settings.fit};object-position:${objectPos};"
+    />
+  </div>${caption ? `\n  <figcaption style="margin-top:8px;font-size:13px;color:#475569;">${caption}</figcaption>` : ''}
+</figure>`;
+      }
+
       const attrs = [
         item.settings.videoAutoplay ? 'autoplay' : '',
         item.settings.videoLoop ? 'loop' : '',
@@ -584,13 +639,14 @@ export function generateSingleEmbedCode(
     <video
       width="${width}"
       height="${height}"
-      poster="${escapeHtmlAttr(posterUrl)}"
+      ${isInline ? `src="${escapeHtmlAttr(inlineVideoSrc)}"\n      ` : ''}poster="${escapeHtmlAttr(posterUrl)}"
       ${attrs}
       style="display:block;width:100%;height:100%;object-fit:${item.settings.fit};object-position:${objectPos};"
-    >
-      <source src="${escapeHtmlAttr(buildAssetUrl(baseUrl, slug, width, 'webm'))}" type="video/webm" />
-      <source src="${escapeHtmlAttr(buildAssetUrl(baseUrl, slug, width, 'mp4'))}" type="video/mp4" />
-      ${alt}
+    >${
+      isInline
+        ? `\n      ${alt}`
+        : `\n      <source src="${escapeHtmlAttr(buildAssetUrl(baseUrl, slug, width, 'webm'))}" type="video/webm" />\n      <source src="${escapeHtmlAttr(buildAssetUrl(baseUrl, slug, width, 'mp4'))}" type="video/mp4" />\n      ${alt}`
+    }
     </video>
   </div>${caption ? `\n  <figcaption style="margin-top:8px;font-size:13px;color:#475569;">${caption}</figcaption>` : ''}
 </figure>`;
@@ -681,6 +737,36 @@ export function generateSingleEmbedCode(
     const widths = calculateResponsiveWidths(width, item.settings.breakpoints);
     const srcSetJs = widths.map((w) => `${buildAssetUrl(baseUrl, slug, w, ext)} ${w}w`).join(', ');
     if (item.kind === 'video') {
+      if (isInline && !inlineVideoSrc) {
+        return `import React from 'react';
+
+export function HyperframeMedia() {
+  return (
+    <figure style={{ ${options.layoutMode === 'fluid' ? "width: '100%'" : `width: ${width}, maxWidth: '100%'`}, margin: 0 }}>
+      <div
+        style={{
+          position: 'relative',
+          overflow: 'hidden',
+          borderRadius: ${radius},
+          ${options.aspectRatioLock ? `aspectRatio: '${width} / ${height}',` : ''}
+          ${options.includeFrameBorder ? "border: '1px solid rgba(15, 23, 42, 0.12)'," : ''}
+        }}
+      >
+        <img
+          src="${escapeHtmlAttr(inlineSrc)}"
+          alt="${alt}"
+          width={${width}}
+          height={${height}}
+          loading="${item.settings.loadingStrategy}"
+          decoding="async"
+          style={{ display: 'block', width: '100%', height: '100%', objectFit: '${item.settings.fit}', objectPosition: '${objectPos}' }}
+        />
+      </div>${caption ? `\n      <figcaption style={{ marginTop: 8, fontSize: 13, color: '#475569' }}>${caption}</figcaption>` : ''}
+    </figure>
+  );
+}`;
+      }
+
       return `import React from 'react';
 
 export function HyperframeMedia() {
@@ -698,7 +784,7 @@ export function HyperframeMedia() {
         <video
           width={${width}}
           height={${height}}
-          poster="${escapeHtmlAttr(posterUrl)}"
+          ${isInline ? `src="${escapeHtmlAttr(inlineVideoSrc)}"\n          ` : ''}poster="${escapeHtmlAttr(posterUrl)}"
           autoPlay={${item.settings.videoAutoplay}}
           loop={${item.settings.videoLoop}}
           muted={${item.settings.videoMuted}}
@@ -706,10 +792,11 @@ export function HyperframeMedia() {
           controls
           preload="${item.settings.loadingStrategy === 'eager' ? 'auto' : 'metadata'}"
           style={{ display: 'block', width: '100%', height: '100%', objectFit: '${item.settings.fit}', objectPosition: '${objectPos}' }}
-        >
-          <source src="${escapeHtmlAttr(buildAssetUrl(baseUrl, slug, width, 'webm'))}" type="video/webm" />
-          <source src="${escapeHtmlAttr(buildAssetUrl(baseUrl, slug, width, 'mp4'))}" type="video/mp4" />
-        </video>
+        >${
+          isInline
+            ? ''
+            : `\n          <source src="${escapeHtmlAttr(buildAssetUrl(baseUrl, slug, width, 'webm'))}" type="video/webm" />\n          <source src="${escapeHtmlAttr(buildAssetUrl(baseUrl, slug, width, 'mp4'))}" type="video/mp4" />\n        `
+        }</video>
       </div>${caption ? `\n      <figcaption style={{ marginTop: 8, fontSize: 13, color: '#475569' }}>${caption}</figcaption>` : ''}
     </figure>
   );
@@ -750,8 +837,10 @@ export function HyperframeMedia() {
   }
 
   const widthsCsv = calculateResponsiveWidths(width, item.settings.breakpoints).join(',');
-  return `<!-- Include once per site -->
-<script type="module" src="${escapeHtmlAttr(baseUrl.replace(/\/+$/, ''))}/hyperframe-element.min.js"></script>
+  const wcHeader = isInline
+    ? `<!-- Self-contained inline attributes (register your local <hyper-frame> element once) -->`
+    : `<!-- Include once per site -->\n<script type="module" src="${escapeHtmlAttr(baseUrl.replace(/\/+$/, ''))}/hyperframe-element.min.js"></script>`;
+  return `${wcHeader}
 
 <!-- Drop anywhere in HTML, Vue, Svelte, Astro, or CMS -->
 <hyper-frame

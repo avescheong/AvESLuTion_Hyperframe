@@ -555,6 +555,7 @@ export function generateMultiSceneStoryHtml(
       warmth: grade.warmth,
       focalX: media?.settings.focalX ?? 50,
       focalY: media?.settings.focalY ?? 50,
+      cameraEasing: cam.cameraEasing,
       src,
       hotspots: (scene.hotspots || []).map((h) => ({
         id: h.id,
@@ -673,6 +674,7 @@ ${chapterHtml}
     });
 
     const lerp = (a, b, t) => a + (b - a) * t;
+    const applyEase = (t, mode) => mode === 'ease-out' ? 1 - Math.pow(1 - t, 2.2) : mode === 'ease-in-out' ? (t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2) : mode === 'dramatic' ? (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2) : t;
     const projectPin = (pt, cam, aspect) => {
       const sc = Math.max(0.01, cam.scale * 1.015);
       const rad = (cam.rot * Math.PI) / 180;
@@ -690,10 +692,11 @@ ${chapterHtml}
     const drawCover = (img, scene, lp, alpha, extraScale) => {
       if (!img || !img.complete || !img.naturalWidth) return;
       const w = canvas.width, h = canvas.height;
-      const sc = lerp(scene.camStart.scale, scene.camEnd.scale, lp) * (extraScale || 1) * 1.015;
-      const tx = lerp(scene.camStart.tx, scene.camEnd.tx, lp);
-      const ty = lerp(scene.camStart.ty, scene.camEnd.ty, lp);
-      const rot = (lerp(scene.camStart.rot, scene.camEnd.rot, lp) * Math.PI) / 180;
+      const ep = applyEase(lp, scene.cameraEasing);
+      const sc = lerp(scene.camStart.scale, scene.camEnd.scale, ep) * (extraScale || 1) * 1.015;
+      const tx = lerp(scene.camStart.tx, scene.camEnd.tx, ep);
+      const ty = lerp(scene.camStart.ty, scene.camEnd.ty, ep);
+      const rot = (lerp(scene.camStart.rot, scene.camEnd.rot, ep) * Math.PI) / 180;
       ctx.save();
       ctx.globalAlpha = alpha;
       if (scene.colorFilter && 'filter' in ctx) ctx.filter = scene.colorFilter;
@@ -756,11 +759,12 @@ ${chapterHtml}
         lastPinSceneIdx = idx;
       }
       const aspect = (canvas.clientWidth || window.innerWidth) / Math.max(1, canvas.clientHeight || window.innerHeight);
+      const ep = applyEase(lp, scene.cameraEasing);
       const cam = {
-        scale: lerp(scene.camStart.scale, scene.camEnd.scale, lp),
-        tx: lerp(scene.camStart.tx, scene.camEnd.tx, lp),
-        ty: lerp(scene.camStart.ty, scene.camEnd.ty, lp),
-        rot: lerp(scene.camStart.rot, scene.camEnd.rot, lp),
+        scale: lerp(scene.camStart.scale, scene.camEnd.scale, ep),
+        tx: lerp(scene.camStart.tx, scene.camEnd.tx, ep),
+        ty: lerp(scene.camStart.ty, scene.camEnd.ty, ep),
+        rot: lerp(scene.camStart.rot, scene.camEnd.rot, ep),
       };
       activePinEls.forEach(({ hs, el }) => {
         const pos = projectPin(hs, cam, aspect);
@@ -816,7 +820,15 @@ ${chapterHtml}
           ctx.arc(canvas.width / 2, canvas.height / 2, Math.hypot(canvas.width / 2, canvas.height / 2) * 1.08 * smooth, 0, Math.PI * 2);
           ctx.clip(); drawCover(images[idx + 1], sceneB, smooth * 0.15, 1, 1); ctx.restore();
         } else if (type === 'zoom-blur') {
+          const push = Math.sin(tProg * Math.PI) * 0.14;
+          ctx.clearRect(0, 0, canvas.width, canvas.height);
+          drawCover(images[idx], sceneA, lpA, 1 - smooth, 1 + push);
           drawCover(images[idx + 1], sceneB, smooth * 0.15, smooth, 1 + (1 - smooth) * 0.15);
+        } else if (type === 'luma-fade') {
+          ctx.save(); ctx.globalCompositeOperation = 'lighter';
+          drawCover(images[idx + 1], sceneB, smooth * 0.15, Math.min(1, smooth * 1.15) * 0.55, 1);
+          ctx.restore();
+          drawCover(images[idx + 1], sceneB, smooth * 0.15, smooth, 1);
         } else if (type === 'film-burn') {
           drawCover(images[idx + 1], sceneB, smooth * 0.15, smooth, 1);
           const glow = Math.pow(Math.sin(tProg * Math.PI), 1.5);

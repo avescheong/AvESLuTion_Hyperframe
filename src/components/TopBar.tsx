@@ -55,7 +55,7 @@ export function TopBar({
         <nav aria-label="Breadcrumb" className="flex items-center gap-2 text-sm min-w-0">
           <span className="inline-flex items-center gap-2 lg:hidden shrink-0">
             <img
-              src="/assets/aistudio/aveslution-logo-cobalt_dd8bafcc.svg"
+              src="./assets/aistudio/aveslution-logo-cobalt_dd8bafcc.svg"
               alt="AvESLuTion logo"
               className="w-6 h-6 rounded-md shrink-0"
             />

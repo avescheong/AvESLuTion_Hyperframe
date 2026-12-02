@@ -285,3 +285,45 @@ test('generateSandboxPreviewHtml returns valid self-contained preview document w
   assert.ok(inlineSeqCode.includes('INLINE_FRAMES'));
   assert.ok(inlineSeqCode.includes('data:image/webp;base64,FRAME02'));
 });
+
+test('deliveryMode inline eliminates all external CDN URLs across backdrop and inline-frame modes and generates valid scripts', () => {
+  const modes: Array<{
+    item: MediaItem;
+    placement: EmbedOptions['embedPlacement'];
+    framework: EmbedOptions['framework'];
+    engine: MediaItem['settings']['scrollEngine'];
+  }> = [
+    { item: sampleImageItem, placement: 'scroll-backdrop', framework: 'html5', engine: 'frame-sequence' },
+    { item: sampleImageItem, placement: 'scroll-backdrop', framework: 'react', engine: 'frame-sequence' },
+    { item: sampleImageItem, placement: 'scroll-backdrop', framework: 'webcomponent', engine: 'frame-sequence' },
+    { item: sampleVideoItem, placement: 'scroll-backdrop', framework: 'html5', engine: 'frame-sequence' },
+    { item: sampleVideoItem, placement: 'scroll-backdrop', framework: 'html5', engine: 'video-scrub' },
+    { item: sampleVideoItem, placement: 'scroll-backdrop', framework: 'react', engine: 'video-scrub' },
+    { item: sampleVideoItem, placement: 'inline-frame', framework: 'html5', engine: 'frame-sequence' },
+    { item: sampleVideoItem, placement: 'inline-frame', framework: 'react', engine: 'frame-sequence' },
+    { item: sampleVideoItem, placement: 'inline-frame', framework: 'webcomponent', engine: 'frame-sequence' },
+  ];
+
+  for (const m of modes) {
+    const targetItem: MediaItem = {
+      ...m.item,
+      settings: { ...m.item.settings, scrollEngine: m.engine },
+    };
+    const code = generateEmbedCode([targetItem], targetItem, {
+      ...baseOptions,
+      embedPlacement: m.placement,
+      framework: m.framework,
+      deliveryMode: 'inline',
+    });
+    assert.equal(
+      code.includes('cdn.site.dev'),
+      false,
+      `Expected no external CDN URL in ${m.framework}/${m.placement}/${m.engine}`
+    );
+
+    const scriptMatch = code.match(/<script>([\s\S]*?)<\/script>/);
+    if (scriptMatch) {
+      assert.doesNotThrow(() => new Function(scriptMatch[1]));
+    }
+  }
+});

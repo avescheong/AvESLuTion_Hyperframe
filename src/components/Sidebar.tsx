@@ -1,7 +1,9 @@
 import React from 'react';
 import {
+  ArrowLeft,
   Clapperboard,
   Code2,
+  ExternalLink,
   Film,
   Image as ImageIcon,
   Layers,
@@ -20,6 +22,7 @@ interface SidebarProps {
   selectedId: string | null;
   onSelectItem: (id: string) => void;
   onTriggerUpload: () => void;
+  onOpenProductSite?: () => void;
   mobileOpen: boolean;
   onCloseMobile: () => void;
 }
@@ -39,6 +42,7 @@ export function Sidebar({
   selectedId,
   onSelectItem,
   onTriggerUpload,
+  onOpenProductSite,
   mobileOpen,
   onCloseMobile,
 }: SidebarProps) {
@@ -64,7 +68,7 @@ export function Sidebar({
           className="inline-flex items-center gap-2.5 min-w-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 rounded-md"
         >
           <img
-            src="/assets/aistudio/aveslution-logo-cobalt_dd8bafcc.svg"
+            src="./assets/aistudio/aveslution-logo-cobalt_dd8bafcc.svg"
             alt="AvESLuTion logo"
             className="w-8 h-8 rounded-lg shrink-0"
           />
@@ -233,6 +237,30 @@ export function Sidebar({
           >
             {totalSavings.isSmaller ? `-${totalSavings.savedPercent}%` : '0%'}
           </span>
+        </div>
+        <div className="mt-3 pt-2.5 border-t border-slate-200/80 flex items-center justify-between gap-2 text-[11px]">
+          {onOpenProductSite && (
+            <button
+              type="button"
+              onClick={() => {
+                onOpenProductSite();
+                onCloseMobile();
+              }}
+              className="inline-flex items-center gap-1 font-medium text-slate-600 hover:text-slate-900 transition-colors"
+            >
+              <ArrowLeft className="w-3 h-3" />
+              <span>Product Site</span>
+            </button>
+          )}
+          <a
+            href="https://avescheong.github.io/GitHub_Aves_Cheong/"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex items-center gap-1 font-medium text-blue-600 hover:text-blue-700 transition-colors ml-auto"
+          >
+            <span>Ecosystem Hub</span>
+            <ExternalLink className="w-3 h-3" />
+          </a>
         </div>
       </div>
     </div>

@@ -1094,7 +1094,9 @@ export function InspectorPanel({
               {isExportingVideo
                 ? 'Recording...'
                 : item.kind === 'video' && settings.format !== 'hyperframe-poster'
-                ? 'Save WebM'
+                ? settings.format === 'mp4'
+                  ? 'Save Video'
+                  : 'Save WebM'
                 : 'Save File'}
             </span>
           </button>
