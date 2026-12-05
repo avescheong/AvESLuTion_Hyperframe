@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Tropical Rainforest Scroll Hyperframe v3.0 (Dawn → Noon → Ray → Gold)</title>
+  <link rel="stylesheet" href="./hyperframe.css" />
+</head>
+<body>
+  <!-- Drop this section at the top of your website.
+       data-show-indicator="false" keeps it 100% wordless for production. -->
+  <section id="rf-hyperframe-runway" class="rf-hyperframe-runway" data-show-indicator="false" aria-label="Tropical Rainforest Daylight Hyperframe">
+    <div class="rf-hyperframe-stage">
+      <canvas id="rf-gl-canvas"></canvas>
+      <canvas id="rf-fx-canvas"></canvas>
+
+      <!-- Empty overlay slot: paste your website navbar, headline, and CTA buttons inside here -->
+      <div id="hero-slot" class="rf-hero-slot"></div>
+
+      <!-- Optional preview stage bar (top-center, hidden automatically when data-show-indicator="false") -->
+      <nav class="rf-stage-hud" aria-label="Daylight stage">
+        <button class="rf-stage-dot active" type="button">Dawn</button>
+        <button class="rf-stage-dot" type="button">Noon</button>
+        <button class="rf-stage-dot" type="button">Ray</button>
+        <button class="rf-stage-dot" type="button">Gold</button>
+      </nav>
+      <div id="rf-scroll-cue" class="rf-scroll-cue">Scroll down ↓</div>
+    </div>
+  </section>
+
+  <script src="./hyperframe.js" defer></script>
+</body>
+</html>

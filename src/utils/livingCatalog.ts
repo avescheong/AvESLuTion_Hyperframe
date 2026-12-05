@@ -1,0 +1,419 @@
+import type {
+  AmbientFxSettings,
+  AspectRatioMode,
+  FallingElementKind,
+  KeyframeStage,
+  KeyframeTier,
+  LivingProject,
+  PlacementMode,
+} from '../types/livingHyperframe';
+import { sanitizeSlug } from './hyperframeMath';
+
+export const REFERENCE_ASSETS = {
+  kf1: '/assets/aistudio/kf1_dawn_7dbb6904.webp',
+  kf2: '/assets/aistudio/kf2_noon_b198c28b.webp',
+  kf3: '/assets/aistudio/kf3_ray_d796b64e.webp',
+  kf4: '/assets/aistudio/kf4_gold_286c5499.webp',
+  mask: '/assets/aistudio/motion_mask_90e54b42.png',
+} as const;
+
+export const REFERENCE_STAGE_PROMPTS: Record<string, string> = {
+  dawn: 'Wide-angle 16:9 painterly Studio Ghibli and Makoto Shinkai inspired tropical rainforest landscape with a calm reflective lake right in the center. Upper 55 percent is a crystal-clear vibrant cerulean blue tropical sky with towering luminous white cumulus clouds framing a clean, open bright sky space in the upper-center. Dense, lush emerald tropical rainforest trees, giant ferns, and overhanging canopy branches frame the left and right edges symmetrically, sloping down to a serene mirror-like central lake reflecting the blue sky, white clouds, and green forest canopy. The bottom 25 percent foreground is filled with lush long tropical green grasses and wild fern fronds gently framing the bottom edge. Warm crisp morning tropical daylight, rich painterly brushwork, clean atmospheric depth, zero text, zero watermarks, zero people, zero boats, zero birds in the sky, zero floating loose leaves in mid-air.',
+  noon: 'Keep the exact camera angle, framing, rainforest tree silhouettes, overhanging branches, shoreline, cumulus cloud structure, and foreground grasses 100 percent locked and unchanged from the reference image. Change ONLY the lighting and atmosphere: add soft, warm diagonal morning sunbeams slanting gently from the upper right across the clear blue sky and side rainforest canopy, brighten the sunlit golden-green highlights on the palm fronds and foreground grass tips, and add crisp shimmering sunlight glints on the calm central lake surface. Keep it strictly text-free with zero birds and zero floating loose leaves.',
+  ray: 'Keep the exact camera angle, framing, rainforest tree silhouettes, overhanging branches, shoreline, cumulus cloud structure, and foreground grasses 100 percent locked and unchanged from the reference image. Change ONLY the lighting and atmosphere: enrich the scene into a radiant sunlit tropical afternoon with luminous volumetric light shafts filtering through both the left and right rainforest canopies, warm creamy-gold rim light along the towering white cumulus clouds, a delicate sunlit mist hovering lightly along the far lake treeline, and vibrant turquoise-gold mirror reflections on the central lake. Keep it strictly text-free with zero birds and zero floating loose leaves.',
+  gold: 'Keep the exact camera angle, framing, rainforest tree silhouettes, overhanging branches, shoreline, cumulus cloud structure, and foreground grasses 100 percent locked and unchanged from the reference image. Change ONLY the lighting and atmosphere: shift the daylight into a breathtaking warm tropical golden hour where the clear cerulean blue upper sky blends gently into warm golden-apricot sunlight illuminating the towering cumulus cloud rims, warm amber-emerald rim lighting bathes the side rainforest trees and foreground long grass tips, and the calm central lake reflects warm gold and serene blue sky. Keep it strictly text-free with zero birds and zero floating loose leaves.',
+};
+
+export interface CuratedPreset {
+  id: string;
+  isCanonical?: boolean;
+  title: string;
+  subtitle: string;
+  niche: string;
+  placement: PlacementMode;
+  aspectRatio: AspectRatioMode;
+  keyframeTier: KeyframeTier;
+  scrollRunwayVh: number;
+  thumbnailSrc: string;
+  fallingKind: FallingElementKind;
+  safeZoneRule: string;
+  compositionLockNotes: string;
+  conceptSummary: string;
+  stages: Omit<KeyframeStage, 'driftOverride'>[];
+  hasReferenceMedia?: boolean;
+}
+
+export function createDefaultFx(fallingKind: FallingElementKind = 'leaves'): AmbientFxSettings {
+  return {
+    windBase: 0.65,
+    windGustStrength: 1.0,
+    clouds: { enabled: true, density: 64, speed: 1.0, stagePeak: 0.35 },
+    birds: { enabled: true, density: 56, speed: 1.0, stagePeak: 0.45 },
+    falling: { enabled: true, density: 62, speed: 1.0, stagePeak: 0.65, kind: fallingKind },
+    glints: { enabled: true, density: 68, speed: 1.0, stagePeak: 0.55 },
+    godRays: { enabled: true, density: 72, speed: 1.0, stagePeak: 0.72 },
+    cursorParallax: { enabled: true, strength: 1.0 },
+  };
+}
+
+export const CURATED_CATALOG: CuratedPreset[] = [
+  {
+    id: 'tropical-rainforest-lake',
+    isCanonical: true,
+    title: 'Tropical Rainforest Lake Sanctuary',
+    subtitle: 'Dawn → Noon → Ray → Gold · Verified Reference v3.0',
+    niche: 'Eco-retreat, wellness, editorial travel & studio flagship hero',
+    placement: 'top-hero',
+    aspectRatio: '16:9',
+    keyframeTier: 4,
+    scrollRunwayVh: 400,
+    thumbnailSrc: REFERENCE_ASSETS.kf1,
+    fallingKind: 'leaves',
+    hasReferenceMedia: true,
+    safeZoneRule:
+      'Upper-center 55% crystal-clear sky pocket framed symmetrically by left/right cumulus towers for high-contrast website headline & CTA placement.',
+    compositionLockNotes:
+      'Locked tripod horizon at 62.5% Y, symmetrical rainforest canopy pillars on left/right edges, mirror lake center, lush grass & fern foreground band in bottom 25%.',
+    conceptSummary:
+      'Painterly Ghibli/Shinkai tropical rainforest lake transitioning across four locked-camera daylight chapters with WebGL pixel-mask water shimmer, root-locked grass bend, canopy breeze, and 60 FPS aerial wildlife & god-rays.',
+    stages: [
+      {
+        stageId: 'dawn',
+        label: 'Dawn',
+        scrollPercent: 0,
+        lightingMood: 'Warm crisp morning tropical daylight, serene cerulean sky',
+        skyPalette: '#1687D9 → #8CD6FF · Luminous white cumulus',
+        focalAnchor: 'Mirror lake horizon & open upper-center sky pocket',
+        fxIntensityCurve: 0.35,
+        customPrompt: REFERENCE_STAGE_PROMPTS.dawn,
+        imageSrc: REFERENCE_ASSETS.kf1,
+        imageBytes: 171200,
+        imageWidth: 1280,
+        imageHeight: 720,
+        drift: {
+          mae: 0,
+          edgeCorrelation: 1,
+          status: 'locked',
+          auditedAt: 1735000000000,
+          source: 'verified-baseline',
+        },
+      },
+      {
+        stageId: 'noon',
+        label: 'Noon',
+        scrollPercent: 33,
+        lightingMood: 'High crisp daylight with diagonal morning sunbeams & bright lake sparkle',
+        skyPalette: '#1D94E8 → #BEE8FF · Sunlit white clouds',
+        focalAnchor: 'Shimmering open-water center & sunlit palm fronds',
+        fxIntensityCurve: 0.62,
+        customPrompt: REFERENCE_STAGE_PROMPTS.noon,
+        imageSrc: REFERENCE_ASSETS.kf2,
+        imageBytes: 168400,
+        imageWidth: 1280,
+        imageHeight: 720,
+        drift: {
+          mae: 5.31,
+          edgeCorrelation: 0.9088,
+          status: 'locked',
+          auditedAt: 1735000000000,
+          source: 'verified-baseline',
+        },
+      },
+      {
+        stageId: 'ray',
+        label: 'Ray',
+        scrollPercent: 67,
+        lightingMood: 'Radiant sunlit afternoon with dual-canopy volumetric god-rays & mist',
+        skyPalette: '#2B9AD8 → #FFE8B5 · Creamy-gold cloud rims',
+        focalAnchor: 'Turquoise-gold lake reflections & far treeline mist',
+        fxIntensityCurve: 0.92,
+        customPrompt: REFERENCE_STAGE_PROMPTS.ray,
+        imageSrc: REFERENCE_ASSETS.kf3,
+        imageBytes: 164900,
+        imageWidth: 1280,
+        imageHeight: 720,
+        drift: {
+          mae: 6.11,
+          edgeCorrelation: 0.905,
+          status: 'locked',
+          auditedAt: 1735000000000,
+          source: 'verified-baseline',
+        },
+      },
+      {
+        stageId: 'gold',
+        label: 'Gold',
+        scrollPercent: 100,
+        lightingMood: 'Warm tropical golden hour, amber-emerald rim light & apricot clouds',
+        skyPalette: '#2D7FB8 → #FFC77D · Golden-apricot cloud rim',
+        focalAnchor: 'Amber-rimmed foreground grasses & golden mirror lake',
+        fxIntensityCurve: 1.0,
+        customPrompt: REFERENCE_STAGE_PROMPTS.gold,
+        imageSrc: REFERENCE_ASSETS.kf4,
+        imageBytes: 163500,
+        imageWidth: 1280,
+        imageHeight: 720,
+        drift: {
+          mae: 8.42,
+          edgeCorrelation: 0.9152,
+          status: 'locked',
+          auditedAt: 1735000000000,
+          source: 'verified-baseline',
+        },
+      },
+    ],
+  },
+  {
+    id: 'sakura-lake-starlight',
+    title: 'Sakura Lake to Starlight',
+    subtitle: 'Blush Dawn → Sunlit Pink → Indigo Dusk → Milky Way',
+    niche: 'Boutique hospitality, creative agency & Japanese craft brand',
+    placement: 'top-hero',
+    aspectRatio: '16:9',
+    keyframeTier: 4,
+    scrollRunwayVh: 400,
+    thumbnailSrc: REFERENCE_ASSETS.kf4,
+    fallingKind: 'petals',
+    safeZoneRule:
+      'Open upper-center pastel sky window framed by left/right overhanging weeping cherry boughs.',
+    compositionLockNotes:
+      'Locked low shoreline perspective with stone lantern silhouette on right bank, calm mirror bay in center, mossy reeds along bottom edge.',
+    conceptSummary:
+      'Tranquil sakura-framed lakeside sanctuary shifting from crisp spring dawn through rose sunset into a glowing starlit mirror sky with drifting cherry petals.',
+    stages: [
+      {
+        stageId: 'blush-dawn',
+        label: 'Blush Dawn',
+        scrollPercent: 0,
+        lightingMood: 'Soft morning mist with crisp pale rose sky and silver reflections',
+        skyPalette: '#8AB8E6 → #FFDCE6',
+        focalAnchor: 'Calm bay reflection & open sky pocket',
+        fxIntensityCurve: 0.4,
+      },
+      {
+        stageId: 'sunlit-pink',
+        label: 'Sunlit Bloom',
+        scrollPercent: 33,
+        lightingMood: 'Bright spring sun illuminating pink sakura canopies & turquoise water',
+        skyPalette: '#4BA4EB → #FFF0F5',
+        focalAnchor: 'Luminous overhanging blossoms & sparkling water',
+        fxIntensityCurve: 0.65,
+      },
+      {
+        stageId: 'indigo-dusk',
+        label: 'Indigo Dusk',
+        scrollPercent: 67,
+        lightingMood: 'Twilight violet-amber horizon glow with warm stone lantern reflection',
+        skyPalette: '#2C3E7A → #F4A27E',
+        focalAnchor: 'Warm lantern reflection across dusk lake',
+        fxIntensityCurve: 0.85,
+      },
+      {
+        stageId: 'starlight',
+        label: 'Starlight',
+        scrollPercent: 100,
+        lightingMood: 'Deep midnight indigo sky dotted with crisp stars mirrored in still water',
+        skyPalette: '#0B1633 → #2D4A7C',
+        focalAnchor: 'Starlit water mirror & glowing blossom edges',
+        fxIntensityCurve: 0.95,
+      },
+    ],
+  },
+  {
+    id: 'mountain-peak-four-seasons',
+    title: 'Mountain Peak Four Seasons',
+    subtitle: '8-Beat Full-Year Alpine Scroll Journey',
+    niche: 'Outdoor gear, alpine resorts & climate storytelling',
+    placement: 'full-page-story',
+    aspectRatio: '16:9',
+    keyframeTier: 8,
+    scrollRunwayVh: 520,
+    thumbnailSrc: REFERENCE_ASSETS.kf2,
+    fallingKind: 'snow',
+    safeZoneRule:
+      'Clear upper-center alpine sky pocket above twin granite ridgelines with uncluttered readability.',
+    compositionLockNotes:
+      'Exact tripod lock across all 8 seasonal beats: identical granite summit ridge, alpine tarn lake, and foreground meadow boulders.',
+    conceptSummary:
+      'An eight-stage scroll chronology sweeping one locked alpine peak through spring thaw, high summer, golden larch autumn, and winter twilight snowfall.',
+    stages: [
+      { stageId: 'thaw', label: 'Spring Thaw', scrollPercent: 0, lightingMood: 'Crisp melting snow patches & bright cool sky', skyPalette: '#4EA5E8 → #DFF3FF', focalAnchor: 'Alpine ridge & glacial tarn', fxIntensityCurve: 0.35 },
+      { stageId: 'meadow', label: 'Wildflower Bloom', scrollPercent: 14, lightingMood: 'Lush emerald alpine grass & radiant morning clarity', skyPalette: '#298CE0 → #BCE5FF', focalAnchor: 'Sunlit foreground meadow', fxIntensityCurve: 0.5 },
+      { stageId: 'high-summer', label: 'High Summer', scrollPercent: 29, lightingMood: 'Deep cobalt sky, towering white clouds & mirror blue tarn', skyPalette: '#166FD1 → #A6DAFF', focalAnchor: 'Sparkling glacier lake', fxIntensityCurve: 0.6 },
+      { stageId: 'alpenglow', label: 'Late Summer Glow', scrollPercent: 43, lightingMood: 'Warm coral alpenglow kissing the granite summit', skyPalette: '#3D6CB5 → #F7B78A', focalAnchor: 'Warm sunlit peak face', fxIntensityCurve: 0.78 },
+      { stageId: 'amber-larch', label: 'Autumn Larch', scrollPercent: 57, lightingMood: 'Golden-amber conifers & crisp misty valley air', skyPalette: '#4E82B8 → #F2D29B', focalAnchor: 'Golden shoreline treeline', fxIntensityCurve: 0.85 },
+      { stageId: 'first-frost', label: 'First Frost', scrollPercent: 71, lightingMood: 'Silver frosted grass blades under slate-gold sky', skyPalette: '#556B82 → #D8C7B2', focalAnchor: 'Frosted tarn shoreline', fxIntensityCurve: 0.72 },
+      { stageId: 'winter-noon', label: 'Winter Crisp', scrollPercent: 86, lightingMood: 'Fresh snowpack over locked boulders & icy cyan sky', skyPalette: '#4B82B8 → #E8F4FF', focalAnchor: 'Snow-covered ridge', fxIntensityCurve: 0.9 },
+      { stageId: 'blue-hour-snow', label: 'Twilight Snow', scrollPercent: 100, lightingMood: 'Deep alpine blue hour with warm horizon band', skyPalette: '#152A4A → #6C8EB5', focalAnchor: 'Luminous snowfield mirror', fxIntensityCurve: 1.0 },
+    ],
+  },
+  {
+    id: 'luxury-product-reveal',
+    title: 'Luxury Product Studio Reveal',
+    subtitle: '6-Beat Architectural Light Sweep',
+    niche: 'Hardware launches, audio flagships & industrial design',
+    placement: 'product-reveal',
+    aspectRatio: '16:9',
+    keyframeTier: 6,
+    scrollRunwayVh: 450,
+    thumbnailSrc: REFERENCE_ASSETS.kf3,
+    fallingKind: 'embers',
+    safeZoneRule:
+      'Upper 40% clean obsidian/slate studio cyclorama reserved for bold product headline and pre-order CTA.',
+    compositionLockNotes:
+      'Locked orthographic studio pedestal on brushed slate table; only rim lighting, caustics, and specular reflections travel across the housing.',
+    conceptSummary:
+      'Precision industrial-design product hero framed on a reflective stone plinth as controlled key lights, brushed-metal glints, and warm tungsten accents sweep across six locked beats.',
+    stages: [
+      { stageId: 'silhouette', label: 'Silhouette', scrollPercent: 0, lightingMood: 'Minimal rim outline emerging from deep matte slate', skyPalette: '#0B101B → #1B2436', focalAnchor: 'Top chamfer rim highlight', fxIntensityCurve: 0.25 },
+      { stageId: 'cool-key', label: 'Cool Key', scrollPercent: 20, lightingMood: 'Crisp overhead softbox revealing brushed titanium grain', skyPalette: '#162033 → #2D3E59', focalAnchor: 'Brushed metallic bevels', fxIntensityCurve: 0.45 },
+      { stageId: 'caustic-sweep', label: 'Caustic Sweep', scrollPercent: 40, lightingMood: 'Refracted glass prism light grazing the pedestal', skyPalette: '#1E2D45 → #48688C', focalAnchor: 'Optical lens reflection', fxIntensityCurve: 0.72 },
+      { stageId: 'studio-hero', label: 'Studio Hero', scrollPercent: 60, lightingMood: 'Balanced editorial three-point studio illumination', skyPalette: '#233146 → #587291', focalAnchor: 'Center hardware badge', fxIntensityCurve: 0.8 },
+      { stageId: 'warm-rim', label: 'Tungsten Rim', scrollPercent: 80, lightingMood: 'Warm copper-amber edge lighting contrasting cool slate', skyPalette: '#1D2230 → #7A5438', focalAnchor: 'Warm copper contour', fxIntensityCurve: 0.9 },
+      { stageId: 'flagship-finale', label: 'Finale Glow', scrollPercent: 100, lightingMood: 'Dramatic architectural spotlight with subtle drifting motes', skyPalette: '#0E1522 → #453A2E', focalAnchor: 'Full silhouette & plinth reflection', fxIntensityCurve: 1.0 },
+    ],
+  },
+  {
+    id: 'cyberpunk-rainy-neon-alley',
+    title: 'Cyberpunk Rainy Neon Alley',
+    subtitle: '5-Beat Dusk to Neon Storm Reflection',
+    niche: 'Gaming studios, developer tools & futuristic audio brands',
+    placement: 'top-hero',
+    aspectRatio: '16:9',
+    keyframeTier: 6,
+    scrollRunwayVh: 420,
+    thumbnailSrc: REFERENCE_ASSETS.kf3,
+    fallingKind: 'embers',
+    safeZoneRule:
+      'Open upper-center smoky twilight corridor between symmetrical architectural overhangs for crisp white display typography.',
+    compositionLockNotes:
+      'Locked one-point street perspective with rain-slicked foreground puddles (Red shimmer channel), hanging cables/banners (Blue canopy channel), and foreground wet foliage/railings (Green channel).',
+    conceptSummary:
+      'Moody rain-soaked neo-Tokyo alleyway transitioning from blue-hour overcast into electric cyan-amber neon reflections rippling across mirror puddles.',
+    stages: [
+      { stageId: 'overcast', label: 'Blue Hour', scrollPercent: 0, lightingMood: 'Cool overcast twilight before street lamps ignite', skyPalette: '#1A2940 → #4A6582', focalAnchor: 'Wet asphalt center reflections', fxIntensityCurve: 0.35 },
+      { stageId: 'first-neon', label: 'First Glow', scrollPercent: 20, lightingMood: 'Warm amber lanterns and storefront signs flicker on', skyPalette: '#182438 → #4D455C', focalAnchor: 'Amber puddle highlights', fxIntensityCurve: 0.55 },
+      { stageId: 'cyan-pulse', label: 'Cyan Surge', scrollPercent: 40, lightingMood: 'Electric teal signage washes across damp concrete facades', skyPalette: '#101D33 → #1C5B73', focalAnchor: 'Teal reflection corridor', fxIntensityCurve: 0.72 },
+      { stageId: 'neon-peak', label: 'Neon Peak', scrollPercent: 60, lightingMood: 'Full magenta-cyan contrast with glowing steam vents', skyPalette: '#12152E → #48285C', focalAnchor: 'Mirror street puddle', fxIntensityCurve: 0.92 },
+      { stageId: 'golden-fog', label: 'Amber Mist', scrollPercent: 80, lightingMood: 'Volumetric sodium-vapor beams cutting through alley mist', skyPalette: '#15192B → #6B4A32', focalAnchor: 'Diagonal alley light shafts', fxIntensityCurve: 0.96 },
+      { stageId: 'midnight-calm', label: 'After Rain', scrollPercent: 100, lightingMood: 'Crystal-clear post-storm midnight shimmer', skyPalette: '#0A1021 → #233C59', focalAnchor: 'Deep mirror reflections', fxIntensityCurve: 0.85 },
+    ],
+  },
+];
+
+export function redistributeScrollPercents(stages: KeyframeStage[]): KeyframeStage[] {
+  const count = stages.length;
+  if (count <= 1) {
+    return stages.map((s) => ({ ...s, scrollPercent: 0 }));
+  }
+  return stages.map((stage, index) => ({
+    ...stage,
+    scrollPercent: Math.round((index / (count - 1)) * 100),
+  }));
+}
+
+export function createLivingProjectFromPreset(presetId = 'tropical-rainforest-lake'): LivingProject {
+  const preset =
+    CURATED_CATALOG.find((item) => item.id === presetId) ?? CURATED_CATALOG[0];
+  const now = Date.now();
+  const isCanonical = Boolean(preset.hasReferenceMedia);
+
+  return {
+    id: `hf-v2-${preset.id}-${now}`,
+    title: preset.title,
+    slug: sanitizeSlug(preset.title),
+    presetId: preset.id,
+    conceptSummary: preset.conceptSummary,
+    niche: preset.niche,
+    placement: preset.placement,
+    aspectRatio: preset.aspectRatio,
+    keyframeTier: preset.keyframeTier,
+    scrollRunwayVh: preset.scrollRunwayVh,
+    lerpFactor: 0.13,
+    safeZoneRule: preset.safeZoneRule,
+    compositionLockNotes: preset.compositionLockNotes,
+    stages: preset.stages.map((st) => ({ ...st })),
+    kf1Gate: isCanonical
+      ? { zeroStrayText: true, cleanCopyPocket: true, zeroFrozenParticles: true }
+      : { zeroStrayText: false, cleanCopyPocket: false, zeroFrozenParticles: false },
+    mask: {
+      maskDataUrl: isCanonical ? REFERENCE_ASSETS.mask : null,
+      waterMoatPx: 6,
+      featherPx: 3,
+      waterIntensity: 1.0,
+      grassIntensity: 1.0,
+      canopyIntensity: 1.0,
+      grassRootTaper: 0.24,
+      moatVerified: isCanonical,
+    },
+    fx: createDefaultFx(preset.fallingKind),
+    showIndicatorDefault: false,
+    createdAt: now,
+    updatedAt: now,
+  };
+}
+
+export function createCustomLivingProject(params: {
+  title: string;
+  conceptSummary: string;
+  niche: string;
+  placement: PlacementMode;
+  aspectRatio: AspectRatioMode;
+  keyframeTier: KeyframeTier;
+}): LivingProject {
+  const now = Date.now();
+  const count = params.keyframeTier;
+  const defaultLabels: Record<KeyframeTier, string[]> = {
+    4: ['Dawn', 'Noon', 'Ray', 'Gold'],
+    6: ['Dawn', 'Morning', 'Noon', 'Sunbeam', 'Golden Hour', 'Twilight'],
+    8: ['Pre-Dawn', 'Dawn', 'Morning', 'Midday', 'Sunbeam', 'Afternoon', 'Golden Hour', 'Dusk'],
+    10: ['First Light', 'Dawn', 'Early Morning', 'Mid-Morning', 'High Noon', 'Warm Afternoon', 'God-Rays', 'Golden Hour', 'Amber Dusk', 'Blue Hour'],
+  };
+  const labels = defaultLabels[count];
+  const stages: KeyframeStage[] = labels.map((label, idx) => ({
+    stageId: sanitizeSlug(label) || `stage-${idx + 1}`,
+    label,
+    scrollPercent: Math.round((idx / (count - 1)) * 100),
+    lightingMood: `${label} atmosphere for ${params.title}`,
+    skyPalette: idx < count / 2 ? '#2B9AD8 → #D6F0FF' : '#2D7FB8 → #FFC77D',
+    focalAnchor: 'Locked horizon & open upper-center sky copy pocket',
+    fxIntensityCurve: Number((0.35 + (idx / (count - 1)) * 0.65).toFixed(2)),
+  }));
+
+  return {
+    id: `hf-v2-custom-${now}`,
+    title: params.title.trim() || 'Untitled Living Hyperframe',
+    slug: sanitizeSlug(params.title || 'untitled-hyperframe'),
+    conceptSummary: params.conceptSummary.trim() || 'Locked-camera scroll-reactive website backdrop.',
+    niche: params.niche.trim() || 'Editorial website hero',
+    placement: params.placement,
+    aspectRatio: params.aspectRatio,
+    keyframeTier: params.keyframeTier,
+    scrollRunwayVh: 400,
+    lerpFactor: 0.13,
+    safeZoneRule:
+      'Upper-center 50% open sky / clean negative space for crisp website headline contrast.',
+    compositionLockNotes:
+      '100% locked tripod framing, identical horizon line, symmetrical edge framing, and static architectural/terrain silhouettes across all stages.',
+    stages,
+    kf1Gate: {
+      zeroStrayText: false,
+      cleanCopyPocket: false,
+      zeroFrozenParticles: false,
+    },
+    mask: {
+      maskDataUrl: null,
+      waterMoatPx: 6,
+      featherPx: 3,
+      waterIntensity: 1.0,
+      grassIntensity: 1.0,
+      canopyIntensity: 1.0,
+      grassRootTaper: 0.24,
+      moatVerified: false,
+    },
+    fx: createDefaultFx('leaves'),
+    showIndicatorDefault: false,
+    createdAt: now,
+    updatedAt: now,
+  };
+}

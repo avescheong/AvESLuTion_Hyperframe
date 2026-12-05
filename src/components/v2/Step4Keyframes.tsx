@@ -1,0 +1,585 @@
+import React, { useCallback, useEffect, useState } from 'react';
+import {
+  AlertTriangle,
+  ArrowLeft,
+  ArrowRight,
+  Check,
+  Copy,
+  Grid2x2,
+  Grid3x3,
+  Loader2,
+  Lock,
+  RefreshCw,
+  ShieldCheck,
+  Upload,
+} from 'lucide-react';
+import type { Kf1VisualGate, LivingProject } from '../../types/livingHyperframe';
+import {
+  auditKeyframePairInBrowser,
+  normalizeImageToWebp,
+  sliceContactSheetGrid,
+} from '../../utils/driftAuditor';
+import { buildRerollPrompt } from '../../utils/livingPromptCompiler';
+import { formatBytes } from '../../utils/hyperframeMath';
+
+interface Step4KeyframesProps {
+  project: LivingProject;
+  onUpdateProject: (patch: Partial<LivingProject>) => void;
+  onPrevStep: () => void;
+  onNextStep: () => void;
+  onNotify: (msg: string) => void;
+}
+
+export function Step4Keyframes({
+  project,
+  onUpdateProject,
+  onPrevStep,
+  onNextStep,
+  onNotify,
+}: Step4KeyframesProps) {
+  const [focusedSlot, setFocusedSlot] = useState<number>(0);
+  const [isAuditing, setIsAuditing] = useState(false);
+  const [isSlicing, setIsSlicing] = useState(false);
+  const [copiedRerollIdx, setCopiedRerollIdx] = useState<number | null>(null);
+
+  const kf1 = project.stages[0];
+  const kf1GatePassed =
+    Boolean(kf1?.imageSrc) &&
+    project.kf1Gate.zeroStrayText &&
+    project.kf1Gate.cleanCopyPocket &&
+    project.kf1Gate.zeroFrozenParticles;
+
+  const targetDims =
+    project.aspectRatio === '9:16'
+      ? { w: 720, h: 1280 }
+      : { w: 1280, h: 720 };
+
+  const runFullDriftAudit = useCallback(
+    async (stagesOverride = project.stages) => {
+      const anchor = stagesOverride[0]?.imageSrc;
+      if (!anchor) return;
+      setIsAuditing(true);
+      try {
+        const updated = await Promise.all(
+          stagesOverride.map(async (st, idx) => {
+            if (idx === 0) {
+              return {
+                ...st,
+                drift: {
+                  mae: 0,
+                  edgeCorrelation: 1,
+                  status: 'locked' as const,
+                  auditedAt: Date.now(),
+                  source: 'computed' as const,
+                },
+              };
+            }
+            if (!st.imageSrc) return st;
+            try {
+              const metrics = await auditKeyframePairInBrowser(
+                anchor,
+                st.imageSrc,
+                project.mask.maskDataUrl
+              );
+              return { ...st, drift: metrics };
+            } catch {
+              return st;
+            }
+          })
+        );
+        onUpdateProject({ stages: updated });
+      } finally {
+        setIsAuditing(false);
+      }
+    },
+    [onUpdateProject, project.mask.maskDataUrl, project.stages]
+  );
+
+  const handleIngestSlotFile = useCallback(
+    async (slotIdx: number, file: File | Blob) => {
+      try {
+        const encoded = await normalizeImageToWebp(file, targetDims.w, targetDims.h, 0.86);
+        const nextStages = project.stages.map((st, i) =>
+          i === slotIdx
+            ? {
+                ...st,
+                imageSrc: encoded.dataUrl,
+                imageBytes: encoded.bytes,
+                imageWidth: encoded.width,
+                imageHeight: encoded.height,
+                driftOverride: false,
+              }
+            : st
+        );
+
+        const anchorSrc = nextStages[0]?.imageSrc;
+        if (anchorSrc && slotIdx > 0) {
+          const metrics = await auditKeyframePairInBrowser(
+            anchorSrc,
+            encoded.dataUrl,
+            project.mask.maskDataUrl
+          );
+          nextStages[slotIdx] = { ...nextStages[slotIdx], drift: metrics };
+        } else if (slotIdx === 0) {
+          nextStages[0] = {
+            ...nextStages[0],
+            drift: {
+              mae: 0,
+              edgeCorrelation: 1,
+              status: 'locked',
+              auditedAt: Date.now(),
+              source: 'computed',
+            },
+          };
+        }
+
+        onUpdateProject({ stages: nextStages });
+        onNotify(
+          `Encoded KF${slotIdx + 1} (${encoded.width}×${encoded.height} WebP · ${formatBytes(encoded.bytes)}).`
+        );
+      } catch (err) {
+        onNotify(err instanceof Error ? err.message : 'Unable to decode uploaded image.');
+      }
+    },
+    [onNotify, onUpdateProject, project.mask.maskDataUrl, project.stages, targetDims.h, targetDims.w]
+  );
+
+  // Global Ctrl+V clipboard paste listener for active slot
+  useEffect(() => {
+    const onPaste = (e: ClipboardEvent) => {
+      const items = e.clipboardData?.items;
+      if (!items) return;
+      for (const item of Array.from(items)) {
+        if (item.type.startsWith('image/')) {
+          const blob = item.getAsFile();
+          if (blob) {
+            e.preventDefault();
+            const targetIdx = !kf1GatePassed ? 0 : focusedSlot;
+            handleIngestSlotFile(targetIdx, blob);
+          }
+          break;
+        }
+      }
+    };
+    window.addEventListener('paste', onPaste);
+    return () => window.removeEventListener('paste', onPaste);
+  }, [focusedSlot, handleIngestSlotFile, kf1GatePassed]);
+
+  const handleGridSlice = async (file: File, gridSize: 2 | 3) => {
+    setIsSlicing(true);
+    try {
+      const slices = await sliceContactSheetGrid(
+        file,
+        gridSize,
+        gridSize,
+        targetDims.w,
+        targetDims.h
+      );
+      const nextStages = project.stages.map((st, idx) => {
+        const slice = slices[idx];
+        if (!slice) return st;
+        return {
+          ...st,
+          imageSrc: slice.dataUrl,
+          imageBytes: slice.bytes,
+          imageWidth: slice.width,
+          imageHeight: slice.height,
+          driftOverride: false,
+        };
+      });
+      onUpdateProject({
+        stages: nextStages,
+        kf1Gate: { zeroStrayText: true, cleanCopyPocket: true, zeroFrozenParticles: true },
+      });
+      onNotify(`Sliced ${gridSize}×${gridSize} contact sheet into ${Math.min(slices.length, nextStages.length)} WebP keyframes.`);
+      await runFullDriftAudit(nextStages);
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Contact-sheet slicing failed.');
+    } finally {
+      setIsSlicing(false);
+    }
+  };
+
+  const toggleGate = (key: keyof Kf1VisualGate) => {
+    onUpdateProject({
+      kf1Gate: {
+        ...project.kf1Gate,
+        [key]: !project.kf1Gate[key],
+      },
+    });
+  };
+
+  const handleCopyReroll = async (idx: number) => {
+    const prompt = buildRerollPrompt(project, idx, project.stages[idx]?.drift);
+    try {
+      await navigator.clipboard.writeText(prompt);
+      setCopiedRerollIdx(idx);
+      onNotify(`Copied Re-Roll Correction Prompt for KF${idx + 1}.`);
+      window.setTimeout(() => setCopiedRerollIdx(null), 2200);
+    } catch {
+      onNotify('Clipboard blocked.');
+    }
+  };
+
+  return (
+    <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6">
+      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+        <div>
+          <p className="text-xs font-mono uppercase tracking-wider text-blue-600 dark:text-blue-400">
+            Step 4 of 8 · Keyframes, Mandatory KF1 Gate &amp; Drift Auditor
+          </p>
+          <h1 className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-slate-900 dark:text-white mt-1">
+            Ingest &amp; Camera-Lock Audit Keyframes
+          </h1>
+          <p className="text-sm text-slate-600 dark:text-slate-400 mt-1">
+            Drop images, press <kbd className="px-1.5 py-0.5 rounded border border-slate-300 dark:border-slate-700 font-mono text-[11px]">Ctrl+V</kbd> to paste into the focused slot, or auto-slice a 2×2 / 3×3 contact sheet.
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={() => runFullDriftAudit()}
+            disabled={isAuditing || !kf1?.imageSrc}
+            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-40 whitespace-nowrap"
+          >
+            {isAuditing ? (
+              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+            ) : (
+              <RefreshCw className="w-3.5 h-3.5" />
+            )}
+            <span>{isAuditing ? 'Auditing Pixels...' : 'Run Live Drift Audit'}</span>
+          </button>
+          <button
+            type="button"
+            onClick={onPrevStep}
+            className="inline-flex items-center gap-1 px-3 py-2 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 whitespace-nowrap"
+          >
+            <ArrowLeft className="w-3.5 h-3.5" />
+            <span>Back</span>
+          </button>
+          <button
+            type="button"
+            onClick={onNextStep}
+            className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold rounded-lg bg-blue-600 hover:bg-blue-700 text-white whitespace-nowrap"
+          >
+            <span>Paint 5. Masks</span>
+            <ArrowRight className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      </div>
+
+      {/* Mandatory KF1 Visual Gate + Grid Auto-Slicer */}
+      <section className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+        <div className="lg:col-span-8 bg-white dark:bg-[#0E1525] border border-slate-200 dark:border-slate-800 rounded-xl p-5 space-y-4">
+          <div className="flex items-center justify-between gap-2">
+            <div>
+              <h2 className="font-display text-base font-bold text-slate-900 dark:text-white">
+                Mandatory KF1 Master Anchor Visual Gate
+              </h2>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                Verify KF1 before generating or uploading KF2–KF{project.stages.length} so geometry errors never cascade.
+              </p>
+            </div>
+            <span
+              className={`text-xs font-mono font-semibold ${
+                kf1GatePassed
+                  ? 'text-emerald-600 dark:text-emerald-400'
+                  : 'text-amber-600 dark:text-amber-400'
+              }`}
+            >
+              {kf1GatePassed ? 'GATE UNLOCKED' : 'CHECK 3 GATES'}
+            </span>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-12 gap-4 items-center">
+            <div className="sm:col-span-6">
+              <div
+                onClick={() => setFocusedSlot(0)}
+                className={`relative aspect-video rounded-lg overflow-hidden border-2 transition-colors bg-slate-100 dark:bg-slate-950 ${
+                  focusedSlot === 0
+                    ? 'border-blue-600'
+                    : 'border-slate-200 dark:border-slate-800'
+                }`}
+              >
+                {kf1?.imageSrc ? (
+                  <img
+                    src={kf1.imageSrc}
+                    alt="KF1 Master Anchor"
+                    className="w-full h-full object-cover"
+                  />
+                ) : (
+                  <div className="w-full h-full flex flex-col items-center justify-center text-xs text-slate-500 gap-2 p-4 text-center">
+                    <Upload className="w-5 h-5 text-slate-400" />
+                    <span>Upload or Ctrl+V paste KF1 Master Anchor</span>
+                  </div>
+                )}
+                <label className="absolute bottom-2 right-2 cursor-pointer inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-slate-900/85 hover:bg-slate-900 text-white text-[11px] font-medium">
+                  <Upload className="w-3 h-3" />
+                  <span>{kf1?.imageSrc ? 'Replace KF1' : 'Upload KF1'}</span>
+                  <input
+                    type="file"
+                    accept="image/*"
+                    className="sr-only"
+                    onChange={(e) => {
+                      const f = e.target.files?.[0];
+                      if (f) handleIngestSlotFile(0, f);
+                      e.target.value = '';
+                    }}
+                  />
+                </label>
+              </div>
+            </div>
+
+            <div className="sm:col-span-6 space-y-2.5">
+              {(
+                [
+                  ['zeroStrayText', 'Zero stray text, logos, or watermarks in art'],
+                  ['cleanCopyPocket', 'Clean open upper-center sky / copy pocket'],
+                  ['zeroFrozenParticles', 'Zero frozen birds or loose floating leaves'],
+                ] as const
+              ).map(([key, label]) => (
+                <label
+                  key={key}
+                  className="flex items-start gap-2.5 p-2.5 rounded-lg border border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-900/60 cursor-pointer"
+                >
+                  <input
+                    type="checkbox"
+                    checked={project.kf1Gate[key]}
+                    onChange={() => toggleGate(key)}
+                    className="mt-0.5 h-4 w-4 rounded border-slate-300 text-blue-600 focus:ring-blue-600"
+                  />
+                  <span className="text-xs text-slate-700 dark:text-slate-200">{label}</span>
+                </label>
+              ))}
+            </div>
+          </div>
+        </div>
+
+        {/* Contact-Sheet Grid Auto-Slicer */}
+        <div className="lg:col-span-4 bg-white dark:bg-[#0E1525] border border-slate-200 dark:border-slate-800 rounded-xl p-5 flex flex-col justify-between gap-4">
+          <div>
+            <h2 className="font-display text-base font-bold text-slate-900 dark:text-white">
+              Contact-Sheet Grid Auto-Slicer
+            </h2>
+            <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 leading-relaxed">
+              Generated a 2×2 or 3×3 multi-frame grid in Gemini or Midjourney? Upload the sheet to slice, trim 1% gutters, encode to {targetDims.w}×{targetDims.h} WebP, and run Drift Audit automatically.
+            </p>
+          </div>
+          <div className="grid grid-cols-2 gap-2.5">
+            <label className="cursor-pointer flex flex-col items-center justify-center gap-1.5 py-3 px-3 rounded-lg border border-dashed border-slate-300 dark:border-slate-700 hover:border-blue-600 hover:bg-blue-50/40 dark:hover:bg-blue-950/30 text-xs font-medium text-slate-700 dark:text-slate-200 transition-colors">
+              <Grid2x2 className="w-5 h-5 text-blue-600 dark:text-blue-400" />
+              <span>{isSlicing ? 'Slicing...' : 'Slice 2×2 Sheet'}</span>
+              <input
+                type="file"
+                accept="image/*"
+                className="sr-only"
+                disabled={isSlicing}
+                onChange={(e) => {
+                  const f = e.target.files?.[0];
+                  if (f) handleGridSlice(f, 2);
+                  e.target.value = '';
+                }}
+              />
+            </label>
+            <label className="cursor-pointer flex flex-col items-center justify-center gap-1.5 py-3 px-3 rounded-lg border border-dashed border-slate-300 dark:border-slate-700 hover:border-blue-600 hover:bg-blue-50/40 dark:hover:bg-blue-950/30 text-xs font-medium text-slate-700 dark:text-slate-200 transition-colors">
+              <Grid3x3 className="w-5 h-5 text-blue-600 dark:text-blue-400" />
+              <span>{isSlicing ? 'Slicing...' : 'Slice 3×3 Sheet'}</span>
+              <input
+                type="file"
+                accept="image/*"
+                className="sr-only"
+                disabled={isSlicing}
+                onChange={(e) => {
+                  const f = e.target.files?.[0];
+                  if (f) handleGridSlice(f, 3);
+                  e.target.value = '';
+                }}
+              />
+            </label>
+          </div>
+          <p className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
+            Target Drift Gate: Static MAE &lt; 10/255 · Edge Corr &gt; 0.88
+          </p>
+        </div>
+      </section>
+
+      {/* Multi-Frame Slots Grid */}
+      <section className="space-y-3">
+        <div className="flex items-center justify-between">
+          <h2 className="font-display text-base font-bold text-slate-900 dark:text-white">
+            Keyframe Sequence &amp; Camera-Lock Telemetry ({project.stages.filter((s) => s.imageSrc).length}/{project.stages.length} Loaded)
+          </h2>
+          <span className="text-xs font-mono text-slate-500 dark:text-slate-400">
+            Click any slot to target Ctrl+V paste
+          </span>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4">
+          {project.stages.map((stage, idx) => {
+            const isLockedOut = idx > 0 && !kf1GatePassed;
+            const isFocused = focusedSlot === idx;
+            const drift = stage.drift;
+            const isWarning = idx > 0 && drift?.status === 'warning' && !stage.driftOverride;
+
+            return (
+              <article
+                key={`${stage.stageId}-${idx}`}
+                onClick={() => !isLockedOut && setFocusedSlot(idx)}
+                className={`rounded-xl border bg-white dark:bg-[#0E1525] overflow-hidden flex flex-col justify-between transition-colors ${
+                  isFocused
+                    ? 'border-blue-600 ring-1 ring-blue-600/30'
+                    : 'border-slate-200 dark:border-slate-800'
+                }`}
+              >
+                <div className="relative aspect-video bg-slate-100 dark:bg-slate-950">
+                  {stage.imageSrc ? (
+                    <img
+                      src={stage.imageSrc}
+                      alt={`KF${idx + 1} ${stage.label}`}
+                      className={`w-full h-full object-cover ${isLockedOut ? 'opacity-40' : ''}`}
+                    />
+                  ) : (
+                    <div className="w-full h-full flex flex-col items-center justify-center text-xs text-slate-500 gap-1.5 p-3 text-center">
+                      {isLockedOut ? (
+                        <>
+                          <Lock className="w-4 h-4 text-slate-400" />
+                          <span>Complete KF1 Gate to unlock</span>
+                        </>
+                      ) : (
+                        <>
+                          <Upload className="w-4 h-4 text-slate-400" />
+                          <span>Drop or Ctrl+V KF{idx + 1}</span>
+                        </>
+                      )}
+                    </div>
+                  )}
+
+                  <div className="absolute top-2 left-2 px-2 py-0.5 rounded bg-slate-950/75 text-[10px] font-mono text-white tabular-nums">
+                    KF{idx + 1} · {stage.label} ({stage.scrollPercent}%)
+                  </div>
+
+                  {!isLockedOut && (
+                    <label className="absolute bottom-2 right-2 cursor-pointer inline-flex items-center gap-1 px-2 py-1 rounded bg-slate-900/85 hover:bg-slate-900 text-white text-[10px] font-medium">
+                      <Upload className="w-3 h-3" />
+                      <span>{stage.imageSrc ? 'Replace' : 'Upload'}</span>
+                      <input
+                        type="file"
+                        accept="image/*"
+                        className="sr-only"
+                        onChange={(e) => {
+                          const f = e.target.files?.[0];
+                          if (f) handleIngestSlotFile(idx, f);
+                          e.target.value = '';
+                        }}
+                      />
+                    </label>
+                  )}
+                </div>
+
+                <div className="p-3.5 space-y-2.5 text-xs">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-mono text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+                      {stage.imageWidth && stage.imageHeight
+                        ? `${stage.imageWidth}×${stage.imageHeight}`
+                        : `${targetDims.w}×${targetDims.h}`}
+                      {stage.imageBytes ? ` · ${formatBytes(stage.imageBytes)}` : ''}
+                    </span>
+
+                    {idx === 0 ? (
+                      <span className="inline-flex items-center gap-1 text-[11px] font-mono font-semibold text-blue-600 dark:text-blue-400">
+                        <ShieldCheck className="w-3.5 h-3.5" />
+                        ANCHOR
+                      </span>
+                    ) : drift ? (
+                      <span
+                        className={`inline-flex items-center gap-1 text-[11px] font-mono font-semibold ${
+                          isWarning
+                            ? 'text-amber-600 dark:text-amber-400'
+                            : 'text-emerald-600 dark:text-emerald-400'
+                        }`}
+                      >
+                        {isWarning ? (
+                          <AlertTriangle className="w-3.5 h-3.5" />
+                        ) : (
+                          <ShieldCheck className="w-3.5 h-3.5" />
+                        )}
+                        {isWarning ? 'DRIFT WARNING' : 'LOCKED'}
+                      </span>
+                    ) : (
+                      <span className="text-[11px] font-mono text-slate-400">PENDING</span>
+                    )}
+                  </div>
+
+                  {idx === 0 ? (
+                    <div className="grid grid-cols-2 gap-2 pt-1 border-t border-slate-100 dark:border-slate-800/80 font-mono text-[11px] tabular-nums">
+                      <div>
+                        <span className="text-slate-400 block text-[10px]">STATIC MAE</span>
+                        <span className="text-slate-900 dark:text-slate-100 font-semibold">
+                          0.00 / 255
+                        </span>
+                      </div>
+                      <div>
+                        <span className="text-slate-400 block text-[10px]">EDGE LOCK</span>
+                        <span className="text-slate-900 dark:text-slate-100 font-semibold">
+                          1.0000
+                        </span>
+                      </div>
+                    </div>
+                  ) : drift ? (
+                    <div className="grid grid-cols-2 gap-2 pt-1 border-t border-slate-100 dark:border-slate-800/80 font-mono text-[11px] tabular-nums">
+                      <div>
+                        <span className="text-slate-400 block text-[10px]">STATIC MAE</span>
+                        <span
+                          className={
+                            drift.mae < 10
+                              ? 'text-slate-900 dark:text-slate-100 font-semibold'
+                              : 'text-amber-600 dark:text-amber-400 font-semibold'
+                          }
+                        >
+                          {drift.mae.toFixed(2)} / 255
+                        </span>
+                      </div>
+                      <div>
+                        <span className="text-slate-400 block text-[10px]">EDGE LOCK</span>
+                        <span
+                          className={
+                            drift.edgeCorrelation >= 0.88
+                              ? 'text-slate-900 dark:text-slate-100 font-semibold'
+                              : 'text-amber-600 dark:text-amber-400 font-semibold'
+                          }
+                        >
+                          {drift.edgeCorrelation.toFixed(4)}
+                        </span>
+                      </div>
+                    </div>
+                  ) : null}
+
+                  {isWarning && (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        handleCopyReroll(idx);
+                      }}
+                      className="w-full inline-flex items-center justify-center gap-1.5 py-1.5 px-2.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-[11px] font-semibold"
+                    >
+                      {copiedRerollIdx === idx ? (
+                        <Check className="w-3 h-3" />
+                      ) : (
+                        <Copy className="w-3 h-3" />
+                      )}
+                      <span>
+                        {copiedRerollIdx === idx ? 'Copied Re-Roll Prompt' : 'Copy Re-Roll Prompt'}
+                      </span>
+                    </button>
+                  )}
+                </div>
+              </article>
+            );
+          })}
+        </div>
+      </section>
+    </div>
+  );
+}

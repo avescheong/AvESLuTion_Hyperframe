@@ -1,0 +1,516 @@
+import React, { useState } from 'react';
+import {
+  ArrowLeft,
+  ArrowRight,
+  Check,
+  ChevronLeft,
+  ChevronRight,
+  Copy,
+  Loader2,
+  Plus,
+  Sparkles,
+  Trash2,
+} from 'lucide-react';
+import type { AiMode, KeyframeStage, LivingProject } from '../../types/livingHyperframe';
+import { redistributeScrollPercents } from '../../utils/livingCatalog';
+import {
+  buildBlueprintBridgePrompt,
+  parseBlueprintJson,
+} from '../../utils/livingPromptCompiler';
+import { sanitizeSlug } from '../../utils/hyperframeMath';
+
+interface Step2KfPlanProps {
+  project: LivingProject;
+  aiMode: AiMode;
+  onUpdateProject: (patch: Partial<LivingProject>) => void;
+  onPrevStep: () => void;
+  onNextStep: () => void;
+  onNotify: (msg: string) => void;
+}
+
+export function Step2KfPlan({
+  project,
+  aiMode,
+  onUpdateProject,
+  onPrevStep,
+  onNextStep,
+  onNotify,
+}: Step2KfPlanProps) {
+  const [bridgeJson, setBridgeJson] = useState('');
+  const [bridgeError, setBridgeError] = useState('');
+  const [copiedPrompt, setCopiedPrompt] = useState(false);
+  const [isGenerating, setIsGenerating] = useState(false);
+
+  const blueprintPrompt = buildBlueprintBridgePrompt(project);
+
+  const updateStage = (idx: number, patch: Partial<KeyframeStage>) => {
+    const next = project.stages.map((st, i) => (i === idx ? { ...st, ...patch } : st));
+    onUpdateProject({ stages: next });
+  };
+
+  const handleAddStage = () => {
+    if (project.stages.length >= 10) return;
+    const nextIndex = project.stages.length + 1;
+    const newStage: KeyframeStage = {
+      stageId: `stage-${nextIndex}`,
+      label: `Beat ${nextIndex}`,
+      scrollPercent: 100,
+      lightingMood: 'Luminous atmospheric lighting shift with locked horizon',
+      skyPalette: '#2D7FB8 → #FFC77D',
+      focalAnchor: 'Locked horizon & open sky copy pocket',
+      fxIntensityCurve: 0.75,
+    };
+    const next = redistributeScrollPercents([...project.stages, newStage]);
+    onUpdateProject({ stages: next });
+    onNotify(`Added stage ${nextIndex}. Scroll percentages redistributed.`);
+  };
+
+  const handleRemoveStage = (idx: number) => {
+    if (project.stages.length <= 2) return;
+    const next = redistributeScrollPercents(project.stages.filter((_, i) => i !== idx));
+    onUpdateProject({ stages: next });
+  };
+
+  const handleMoveStage = (idx: number, delta: -1 | 1) => {
+    const target = idx + delta;
+    if (target < 0 || target >= project.stages.length) return;
+    const copy = [...project.stages];
+    const [moved] = copy.splice(idx, 1);
+    copy.splice(target, 0, moved);
+    onUpdateProject({ stages: redistributeScrollPercents(copy) });
+  };
+
+  const handleApplyBridgeJson = () => {
+    setBridgeError('');
+    const parsed = parseBlueprintJson(bridgeJson);
+    if (!parsed.ok) {
+      setBridgeError(parsed.error);
+      return;
+    }
+    const patch: Partial<LivingProject> = {
+      stages: parsed.blueprint.stages,
+    };
+    if (parsed.blueprint.title) patch.title = parsed.blueprint.title;
+    if (parsed.blueprint.safeZoneRule) patch.safeZoneRule = parsed.blueprint.safeZoneRule;
+    if (parsed.blueprint.compositionLockNotes) {
+      patch.compositionLockNotes = parsed.blueprint.compositionLockNotes;
+    }
+    onUpdateProject(patch);
+    onNotify(`Applied ${parsed.blueprint.stages.length}-stage Hyperframe Blueprint.`);
+  };
+
+  const handleDirectBlueprint = async () => {
+    setBridgeError('');
+    setIsGenerating(true);
+    try {
+      const resp = await fetch('/api/gemini/blueprint', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          concept: `${project.title}: ${project.conceptSummary}`,
+          niche: project.niche,
+          placement: project.placement,
+          aspectRatio: project.aspectRatio,
+          keyframeCount: project.keyframeTier,
+        }),
+      });
+      const payload = await resp.json();
+      if (!resp.ok) {
+        setBridgeError(payload?.error || 'Direct API blueprint generation failed.');
+        return;
+      }
+      const parsed = parseBlueprintJson(JSON.stringify(payload));
+      if (!parsed.ok) {
+        setBridgeError(parsed.error);
+        return;
+      }
+      onUpdateProject({
+        safeZoneRule: parsed.blueprint.safeZoneRule || project.safeZoneRule,
+        compositionLockNotes:
+          parsed.blueprint.compositionLockNotes || project.compositionLockNotes,
+        stages: parsed.blueprint.stages,
+      });
+      onNotify(`Generated ${parsed.blueprint.stages.length}-stage blueprint via Direct API.`);
+    } catch (err) {
+      setBridgeError(err instanceof Error ? err.message : 'Network error.');
+    } finally {
+      setIsGenerating(false);
+    }
+  };
+
+  return (
+    <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6">
+      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+        <div>
+          <p className="text-xs font-mono uppercase tracking-wider text-blue-600 dark:text-blue-400">
+            Step 2 of 8 · Scroll Arc &amp; Keyframe Blueprint
+          </p>
+          <h1 className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-slate-900 dark:text-white mt-1">
+            Choreograph Locked-Camera Scroll Beats
+          </h1>
+          <p className="text-sm text-slate-600 dark:text-slate-400 mt-1">
+            Plan 4–10 scroll keyframes, lock your Safe-Zone Copy Pocket, and dial in your sticky scroll runway height.
+          </p>
+        </div>
+        <div className="flex items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={onPrevStep}
+            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 whitespace-nowrap"
+          >
+            <ArrowLeft className="w-3.5 h-3.5" />
+            <span>Back</span>
+          </button>
+          <button
+            type="button"
+            onClick={onNextStep}
+            className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold rounded-lg bg-blue-600 hover:bg-blue-700 text-white whitespace-nowrap"
+          >
+            <span>Compile 3. Prompts</span>
+            <ArrowRight className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      </div>
+
+      {/* Scroll Runway & Composition Lock Rules */}
+      <section className="bg-white dark:bg-[#0E1525] border border-slate-200 dark:border-slate-800 rounded-xl p-5 grid grid-cols-1 lg:grid-cols-12 gap-5">
+        <div className="lg:col-span-4 space-y-4">
+          <div>
+            <div className="flex items-center justify-between text-xs mb-1.5">
+              <label htmlFor="scroll-runway-slider" className="font-semibold text-slate-900 dark:text-white">
+                Sticky Scroll Runway
+              </label>
+              <span className="font-mono tabular-nums text-blue-600 dark:text-blue-400 font-semibold">
+                {project.scrollRunwayVh}vh
+              </span>
+            </div>
+            <input
+              id="scroll-runway-slider"
+              type="range"
+              min={250}
+              max={600}
+              step={10}
+              value={project.scrollRunwayVh}
+              onChange={(e) => onUpdateProject({ scrollRunwayVh: Number(e.target.value) })}
+              className="w-full hf-slider"
+            />
+            <div className="flex justify-between text-[11px] font-mono text-slate-400 mt-1 tabular-nums">
+              <span>250vh (Snappy)</span>
+              <span>400vh (Recommended)</span>
+              <span>600vh (Epic)</span>
+            </div>
+          </div>
+
+          <div>
+            <div className="flex items-center justify-between text-xs mb-1.5">
+              <label htmlFor="lerp-inertia-slider" className="font-semibold text-slate-900 dark:text-white">
+                Scroll Smoothing (Lerp)
+              </label>
+              <span className="font-mono tabular-nums text-blue-600 dark:text-blue-400 font-semibold">
+                {project.lerpFactor.toFixed(2)}
+              </span>
+            </div>
+            <input
+              id="lerp-inertia-slider"
+              type="range"
+              min={0.06}
+              max={0.22}
+              step={0.01}
+              value={project.lerpFactor}
+              onChange={(e) => onUpdateProject({ lerpFactor: Number(e.target.value) })}
+              className="w-full hf-slider"
+            />
+          </div>
+        </div>
+
+        <div className="lg:col-span-4">
+          <label
+            htmlFor="safe-zone-rule"
+            className="block text-xs font-semibold text-slate-900 dark:text-white mb-1.5"
+          >
+            Safe-Zone Sky / Copy Pocket Rule
+          </label>
+          <textarea
+            id="safe-zone-rule"
+            rows={4}
+            value={project.safeZoneRule}
+            onChange={(e) => onUpdateProject({ safeZoneRule: e.target.value })}
+            className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-600"
+          />
+        </div>
+
+        <div className="lg:col-span-4">
+          <label
+            htmlFor="composition-lock-notes"
+            className="block text-xs font-semibold text-slate-900 dark:text-white mb-1.5"
+          >
+            Composition Lock Rules (Static Horizon &amp; Framing)
+          </label>
+          <textarea
+            id="composition-lock-notes"
+            rows={4}
+            value={project.compositionLockNotes}
+            onChange={(e) => onUpdateProject({ compositionLockNotes: e.target.value })}
+            className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-600"
+          />
+        </div>
+      </section>
+
+      {/* Interactive Scroll Arc Editor */}
+      <section className="bg-white dark:bg-[#0E1525] border border-slate-200 dark:border-slate-800 rounded-xl p-5 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="font-display text-base font-bold text-slate-900 dark:text-white">
+              Interactive Scroll Keyframe Arc ({project.stages.length} Stages)
+            </h2>
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              {project.stages.map((s) => `${s.label} ${s.scrollPercent}%`).join(' → ')}
+            </p>
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() =>
+                onUpdateProject({ stages: redistributeScrollPercents(project.stages) })
+              }
+              className="px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 whitespace-nowrap"
+            >
+              Evenly Space %
+            </button>
+            <button
+              type="button"
+              onClick={handleAddStage}
+              disabled={project.stages.length >= 10}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-slate-900 dark:bg-blue-600 text-white hover:bg-slate-800 dark:hover:bg-blue-500 disabled:opacity-40 whitespace-nowrap"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span>Add Stage</span>
+            </button>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-3.5">
+          {project.stages.map((stage, idx) => (
+            <div
+              key={`${stage.stageId}-${idx}`}
+              className="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-900/50 p-3.5 space-y-2.5 flex flex-col justify-between"
+            >
+              <div className="space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] font-mono font-semibold text-blue-600 dark:text-blue-400 tabular-nums">
+                    KF{idx + 1} · {stage.scrollPercent}%
+                  </span>
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() => handleMoveStage(idx, -1)}
+                      disabled={idx === 0}
+                      aria-label={`Move ${stage.label} earlier`}
+                      className="p-1 rounded hover:bg-slate-200 dark:hover:bg-slate-800 disabled:opacity-30 text-slate-600 dark:text-slate-300"
+                    >
+                      <ChevronLeft className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleMoveStage(idx, 1)}
+                      disabled={idx === project.stages.length - 1}
+                      aria-label={`Move ${stage.label} later`}
+                      className="p-1 rounded hover:bg-slate-200 dark:hover:bg-slate-800 disabled:opacity-30 text-slate-600 dark:text-slate-300"
+                    >
+                      <ChevronRight className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleRemoveStage(idx)}
+                      disabled={project.stages.length <= 2}
+                      aria-label={`Remove ${stage.label}`}
+                      className="p-1 rounded hover:bg-red-100 dark:hover:bg-red-950 disabled:opacity-30 text-slate-500 hover:text-red-600"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-3 gap-2">
+                  <div className="col-span-2">
+                    <label
+                      htmlFor={`stage-label-${idx}`}
+                      className="block text-[10px] font-mono uppercase text-slate-500 mb-0.5"
+                    >
+                      Stage Label
+                    </label>
+                    <input
+                      id={`stage-label-${idx}`}
+                      type="text"
+                      value={stage.label}
+                      onChange={(e) =>
+                        updateStage(idx, {
+                          label: e.target.value,
+                          stageId: sanitizeSlug(e.target.value) || `stage-${idx + 1}`,
+                        })
+                      }
+                      className="w-full px-2 py-1 text-xs font-semibold rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white"
+                    />
+                  </div>
+                  <div>
+                    <label
+                      htmlFor={`stage-pct-${idx}`}
+                      className="block text-[10px] font-mono uppercase text-slate-500 mb-0.5"
+                    >
+                      Scroll %
+                    </label>
+                    <input
+                      id={`stage-pct-${idx}`}
+                      type="number"
+                      min={0}
+                      max={100}
+                      value={stage.scrollPercent}
+                      onChange={(e) =>
+                        updateStage(idx, {
+                          scrollPercent: Math.max(0, Math.min(100, Number(e.target.value) || 0)),
+                        })
+                      }
+                      className="w-full px-2 py-1 text-xs font-mono tabular-nums rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label
+                    htmlFor={`stage-mood-${idx}`}
+                    className="block text-[10px] font-mono uppercase text-slate-500 mb-0.5"
+                  >
+                    Lighting Mood
+                  </label>
+                  <textarea
+                    id={`stage-mood-${idx}`}
+                    rows={2}
+                    value={stage.lightingMood}
+                    onChange={(e) => updateStage(idx, { lightingMood: e.target.value })}
+                    className="w-full px-2 py-1 text-xs rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white"
+                  />
+                </div>
+
+                <div>
+                  <label
+                    htmlFor={`stage-palette-${idx}`}
+                    className="block text-[10px] font-mono uppercase text-slate-500 mb-0.5"
+                  >
+                    Sky Palette
+                  </label>
+                  <input
+                    id={`stage-palette-${idx}`}
+                    type="text"
+                    value={stage.skyPalette}
+                    onChange={(e) => updateStage(idx, { skyPalette: e.target.value })}
+                    className="w-full px-2 py-1 text-xs font-mono rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white"
+                  />
+                </div>
+
+                <div>
+                  <div className="flex items-center justify-between text-[10px] font-mono text-slate-500 mb-0.5">
+                    <span>FX INTENSITY CURVE</span>
+                    <span className="tabular-nums">{Math.round(stage.fxIntensityCurve * 100)}%</span>
+                  </div>
+                  <input
+                    type="range"
+                    aria-label={`${stage.label} FX intensity`}
+                    min={0}
+                    max={1}
+                    step={0.05}
+                    value={stage.fxIntensityCurve}
+                    onChange={(e) =>
+                      updateStage(idx, { fxIntensityCurve: Number(e.target.value) })
+                    }
+                    className="w-full hf-slider"
+                  />
+                </div>
+              </div>
+            </div>
+          ))}
+        </div>
+      </section>
+
+      {/* AI Blueprint Generator (Gemini Bridge / Direct API) */}
+      <section className="bg-white dark:bg-[#0E1525] border border-slate-200 dark:border-slate-800 rounded-xl p-5 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 className="font-display text-base font-bold text-slate-900 dark:text-white">
+              Generate All-in-One Blueprint ({aiMode === 'bridge' ? 'Gemini Bridge' : 'Direct API'})
+            </h2>
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              Automatically populate stages, lighting moods, sky palettes, and composition lock rules.
+            </p>
+          </div>
+          {aiMode === 'bridge' ? (
+            <button
+              type="button"
+              onClick={async () => {
+                try {
+                  await navigator.clipboard.writeText(blueprintPrompt);
+                  setCopiedPrompt(true);
+                  onNotify('Copied Blueprint Bridge prompt.');
+                  window.setTimeout(() => setCopiedPrompt(false), 2000);
+                } catch {
+                  onNotify('Copy directly from the box below.');
+                }
+              }}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-slate-900 dark:bg-blue-600 text-white whitespace-nowrap"
+            >
+              {copiedPrompt ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+              <span>{copiedPrompt ? 'Copied' : 'Copy Blueprint Prompt'}</span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={handleDirectBlueprint}
+              disabled={isGenerating}
+              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold rounded-lg bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white whitespace-nowrap"
+            >
+              {isGenerating ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <Sparkles className="w-3.5 h-3.5" />
+              )}
+              <span>{isGenerating ? 'Generating...' : 'Generate Blueprint via Direct API'}</span>
+            </button>
+          )}
+        </div>
+
+        {bridgeError && (
+          <p className="text-xs text-red-600 dark:text-red-400">{bridgeError}</p>
+        )}
+
+        {aiMode === 'bridge' && (
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+            <textarea
+              readOnly
+              rows={5}
+              aria-label="Blueprint Bridge prompt"
+              value={blueprintPrompt}
+              className="w-full px-3 py-2 text-[11px] font-mono rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 text-slate-700 dark:text-slate-300"
+            />
+            <div className="space-y-2">
+              <textarea
+                rows={5}
+                aria-label="Paste Blueprint JSON response"
+                value={bridgeJson}
+                onChange={(e) => setBridgeJson(e.target.value)}
+                placeholder='Paste Gemini Blueprint JSON: { "safeZoneRule": "...", "stages": [ ... ] }'
+                className="w-full px-3 py-2 text-[11px] font-mono rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white"
+              />
+              <button
+                type="button"
+                onClick={handleApplyBridgeJson}
+                disabled={!bridgeJson.trim()}
+                className="px-3.5 py-1.5 rounded-lg bg-slate-900 dark:bg-blue-600 text-white text-xs font-semibold disabled:opacity-40"
+              >
+                Apply Pasted Blueprint JSON
+              </button>
+            </div>
+          </div>
+        )}
+      </section>
+    </div>
+  );
+}

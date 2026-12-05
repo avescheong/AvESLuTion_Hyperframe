@@ -1,0 +1,269 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  CURATED_CATALOG,
+  createCustomLivingProject,
+  createLivingProjectFromPreset,
+  redistributeScrollPercents,
+} from './livingCatalog';
+import {
+  auditPromptHygiene,
+  buildRerollPrompt,
+  compileAllPromptsMarkdown,
+  compileLockedCameraPrompt,
+  compileMasterAnchorPrompt,
+  parseBlueprintJson,
+  parseIdeaScoutJson,
+  stripUnsafePromptPhrases,
+} from './livingPromptCompiler';
+import { computeDriftMetricsFromRgba, evaluateDriftStatus } from './driftAuditor';
+import {
+  autoSegmentMaskRgba,
+  computeRootAnchorFactor,
+  measureMaskMoatOverlap,
+} from './livingMaskEngine';
+import { getUnifiedWindGust } from './livingRenderer';
+import {
+  computeStepCompletion,
+  generateLivingCss,
+  generateLivingEmbedSnippet,
+  generateLivingHtml,
+  generateLivingJs,
+  runLivingQaGate,
+} from './livingExporter';
+import { parseProjectBackup, serializeProjectBackup } from './projectStorage';
+
+test('Canonical Tropical Rainforest Lake preset loads with 4 verified stages and reference assets', () => {
+  assert.equal(CURATED_CATALOG[0].id, 'tropical-rainforest-lake');
+  const project = createLivingProjectFromPreset('tropical-rainforest-lake');
+  assert.equal(project.stages.length, 4);
+  assert.deepEqual(
+    project.stages.map((s) => s.label),
+    ['Dawn', 'Noon', 'Ray', 'Gold']
+  );
+  assert.deepEqual(
+    project.stages.map((s) => s.scrollPercent),
+    [0, 33, 67, 100]
+  );
+  assert.ok(project.stages.every((s) => Boolean(s.imageSrc)));
+  assert.ok(project.mask.maskDataUrl?.includes('motion_mask'));
+  const completion = computeStepCompletion(project);
+  assert.equal(completion[1], true);
+  assert.equal(completion[4], true);
+  assert.equal(completion[5], true);
+  assert.equal(completion[8], true);
+});
+
+test('Custom Living Project supports 6, 8, and 10 keyframe tiers with redistributed scroll percentages', () => {
+  const proj = createCustomLivingProject({
+    title: 'Alpine Glacier Story',
+    conceptSummary: 'Locked-camera glacial valley from dawn mist to twilight.',
+    niche: 'Outdoor gear',
+    placement: 'full-page-story',
+    aspectRatio: '16:9',
+    keyframeTier: 8,
+  });
+  assert.equal(proj.stages.length, 8);
+  assert.equal(proj.stages[0].scrollPercent, 0);
+  assert.equal(proj.stages[7].scrollPercent, 100);
+  const trimmed = redistributeScrollPercents(proj.stages.slice(0, 5));
+  assert.deepEqual(
+    trimmed.map((s) => s.scrollPercent),
+    [0, 25, 50, 75, 100]
+  );
+});
+
+test('Prompt Hygiene Guard detects drift & frozen-particle phrases, ignores negated phrases, and strips unsafe terms', () => {
+  const safePrompt =
+    'Wide 16:9 tropical lake, zero birds in the sky, zero floating loose leaves, no text.';
+  assert.equal(auditPromptHygiene(safePrompt).length, 0);
+
+  const unsafePrompt =
+    'Zoom in slightly from a different angle with birds flying in the sky, falling leaves, and add text on top.';
+  const findings = auditPromptHygiene(unsafePrompt);
+  assert.ok(findings.some((f) => f.category === 'camera-drift'));
+  assert.ok(findings.some((f) => f.category === 'frozen-particles'));
+  assert.ok(findings.some((f) => f.category === 'text-overlay'));
+
+  const cleaned = stripUnsafePromptPhrases(unsafePrompt);
+  assert.equal(auditPromptHygiene(cleaned).length, 0);
+});
+
+test('2-Stage Prompt Pack compiler generates KF1 anchor, KF2..KFn locked directives, and Re-Roll prompt', () => {
+  const proj = createLivingProjectFromPreset('sakura-lake-starlight');
+  const kf1 = compileMasterAnchorPrompt(proj);
+  const kf2 = compileLockedCameraPrompt(proj, 1);
+  assert.ok(kf1.includes('zero birds in the sky'));
+  assert.ok(kf2.includes('Attach KF1'));
+  assert.ok(kf2.includes('100% locked'));
+  const md = compileAllPromptsMarkdown(proj);
+  assert.ok(md.includes('Stage A — KF1 Master Anchor'));
+  assert.ok(md.includes('Stage B — KF2 Locked-Camera Chain'));
+  const reroll = buildRerollPrompt(proj, 2, {
+    mae: 14.2,
+    edgeCorrelation: 0.79,
+    status: 'warning',
+    auditedAt: Date.now(),
+    source: 'computed',
+  });
+  assert.ok(reroll.includes('RE-ROLL CORRECTION'));
+  assert.ok(reroll.includes('14.20'));
+});
+
+test('Gemini Bridge JSON parsers extract fenced and raw payloads cleanly', () => {
+  const ideasResult = parseIdeaScoutJson(
+    '```json\n{"ideas":[{"title":"Cedar Cove","tagline":"Mist to dusk","arcSummary":"Calm bay","lightingProgression":["Dawn","Noon","Dusk"],"recommendedMotionZones":"Water R","ambientFxPreset":"leaves"}]}\n```'
+  );
+  assert.equal(ideasResult.ok, true);
+  if (ideasResult.ok) {
+    assert.equal(ideasResult.ideas.length, 1);
+    assert.equal(ideasResult.ideas[0].title, 'Cedar Cove');
+  }
+
+  const bpResult = parseBlueprintJson(
+    '{"title":"Fjord Dawn","safeZoneRule":"Upper 50% open sky","compositionLockNotes":"Locked horizon","stages":[{"stageId":"dawn","label":"Dawn","scrollPercent":0,"lightingMood":"Cool mist","skyPalette":"#112233","focalAnchor":"Fjord","fxIntensityCurve":0.3},{"stageId":"gold","label":"Gold","scrollPercent":100,"lightingMood":"Warm gold","skyPalette":"#ffaa55","focalAnchor":"Fjord","fxIntensityCurve":1}]}'
+  );
+  assert.equal(bpResult.ok, true);
+  if (bpResult.ok) {
+    assert.equal(bpResult.blueprint.stages.length, 2);
+    assert.equal(bpResult.blueprint.stages[1].scrollPercent, 100);
+  }
+});
+
+test('Drift Auditor confirms identical/relit frames pass LOCKED and shifted frames trigger DRIFT WARNING', () => {
+  const w = 32;
+  const h = 18;
+  const base = new Uint8ClampedArray(w * h * 4);
+  const relit = new Uint8ClampedArray(w * h * 4);
+  const shifted = new Uint8ClampedArray(w * h * 4);
+
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const i = (y * w + x) * 4;
+      const v = (x > 6 && x < 24 && y > 4 && y < 14) ? 200 : 40;
+      base[i] = v;
+      base[i + 1] = v;
+      base[i + 2] = v;
+      base[i + 3] = 255;
+
+      // Relit frame: +15% exposure shift, identical geometry
+      const vr = Math.min(255, Math.round(v * 1.15));
+      relit[i] = vr;
+      relit[i + 1] = vr;
+      relit[i + 2] = vr;
+      relit[i + 3] = 255;
+
+      // Shifted frame: moved 6px right & 4px down
+      const sx = x - 6;
+      const sy = y - 4;
+      const vs = (sx > 6 && sx < 24 && sy > 4 && sy < 14) ? 200 : 40;
+      shifted[i] = vs;
+      shifted[i + 1] = vs;
+      shifted[i + 2] = vs;
+      shifted[i + 3] = 255;
+    }
+  }
+
+  const sameMetrics = computeDriftMetricsFromRgba(base, relit, w, h);
+  assert.equal(sameMetrics.status, 'locked');
+  assert.ok(sameMetrics.mae < 10);
+  assert.ok(sameMetrics.edgeCorrelation > 0.98);
+
+  const shiftedMetrics = computeDriftMetricsFromRgba(base, shifted, w, h);
+  assert.equal(shiftedMetrics.status, 'warning');
+  assert.ok(shiftedMetrics.edgeCorrelation < 0.88);
+  assert.equal(evaluateDriftStatus(5.31, 0.9088), 'locked');
+});
+
+test('3-Channel RGB Mask engine enforces root-anchor bottom taper and zero R/G overlap moat', () => {
+  assert.equal(computeRootAnchorFactor(1.0, 0.24), 0);
+  assert.ok(computeRootAnchorFactor(0.88, 0.24) > 0.3 && computeRootAnchorFactor(0.88, 0.24) < 0.5);
+  assert.equal(computeRootAnchorFactor(0.5, 0.24), 1);
+
+  const w = 64;
+  const h = 36;
+  const kf1 = new Uint8ClampedArray(w * h * 4);
+  for (let y = 0; y < h; y++) {
+    const ny = y / (h - 1);
+    for (let x = 0; x < w; x++) {
+      const nx = x / (w - 1);
+      const o = (y * w + x) * 4;
+      if (ny >= 0.78) {
+        // Bottom foreground grass
+        kf1[o] = 35; kf1[o + 1] = 140; kf1[o + 2] = 40; kf1[o + 3] = 255;
+      } else if (ny >= 0.58 && nx >= 0.2 && nx <= 0.8) {
+        // Central blue reflective lake
+        kf1[o] = 70; kf1[o + 1] = 165; kf1[o + 2] = 235; kf1[o + 3] = 255;
+      } else if (ny <= 0.45 && (nx <= 0.25 || nx >= 0.75)) {
+        // Dark overhanging canopy
+        kf1[o] = 25; kf1[o + 1] = 75; kf1[o + 2] = 30; kf1[o + 3] = 255;
+      } else {
+        // Open sky
+        kf1[o] = 180; kf1[o + 1] = 220; kf1[o + 2] = 250; kf1[o + 3] = 255;
+      }
+    }
+  }
+
+  const mask = autoSegmentMaskRgba(kf1, w, h, {
+    waterMoatPx: 6,
+    featherPx: 2,
+    grassRootTaper: 0.24,
+  });
+  const stats = measureMaskMoatOverlap(mask, w, h);
+  assert.equal(stats.overlapPixels, 0, 'Eroded R water channel must never overlap G grass channel');
+  assert.ok(stats.waterPixels > 0);
+  assert.ok(stats.grassPixels > 0);
+  assert.ok(stats.canopyPixels > 0);
+
+  // Bottom row (y = h - 1) must have strictly 0 green shift (root-anchored)
+  for (let x = 0; x < w; x++) {
+    const o = ((h - 1) * w + x) * 4;
+    assert.equal(mask[o + 1], 0);
+  }
+});
+
+test('Unified Wind Gust formula stays smooth and bounded', () => {
+  for (let t = 0; t <= 10; t += 0.5) {
+    const w = getUnifiedWindGust(t);
+    assert.ok(w >= 0.05 && w <= 1.25);
+  }
+});
+
+test('Production Split Export, 5 Pre-Flight QA Gates, and generated JS syntax pass verification', () => {
+  const project = createLivingProjectFromPreset('tropical-rainforest-lake');
+  const qa = runLivingQaGate(project);
+  assert.equal(qa.readyToShip, true);
+  assert.equal(qa.passCount, 5);
+  assert.equal(qa.totalCount, 5);
+  assert.ok(qa.splitHtmlBytes < 5000);
+
+  const css = generateLivingCss(project);
+  assert.equal(/overflow-x\s*:\s*hidden/i.test(css), false, 'Must never set overflow-x: hidden on html/body');
+  assert.ok(css.includes('height: 100svh;'));
+
+  const html = generateLivingHtml(project, 'split');
+  assert.ok(html.includes('data-show-indicator="false"'));
+  assert.ok(html.includes('id="hero-slot"'));
+
+  const js = generateLivingJs(project);
+  assert.ok(js.includes('window.HyperframeEngine'));
+  assert.ok(js.includes('hf:stagechange'));
+  assert.ok(js.includes('getBoundingClientRect()'));
+  assert.ok(js.includes('requestAnimationFrame'));
+  // Validate exported JS compiles cleanly without syntax errors
+  assert.doesNotThrow(() => new Function(js));
+
+  const reactSnippet = generateLivingEmbedSnippet(project, 'react');
+  assert.ok(reactSnippet.includes('hf:stagechange'));
+  const wcSnippet = generateLivingEmbedSnippet(project, 'web-component');
+  assert.ok(wcSnippet.includes('customElements.define'));
+
+  // Round-trip .hfproj.json backup serialization
+  const rawBackup = serializeProjectBackup(project);
+  const restored = parseProjectBackup(rawBackup);
+  assert.equal(restored.ok, true);
+  if (restored.ok) {
+    assert.equal(restored.project.title, project.title);
+    assert.equal(restored.project.stages.length, 4);
+  }
+});

@@ -1,0 +1,606 @@
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  ArrowLeft,
+  ArrowRight,
+  Eraser,
+  Eye,
+  Loader2,
+  Paintbrush,
+  RotateCcw,
+  ShieldCheck,
+  Sparkles,
+} from 'lucide-react';
+import type { LivingProject, MotionMaskSettings } from '../../types/livingHyperframe';
+import { REFERENCE_ASSETS } from '../../utils/livingCatalog';
+import {
+  MASK_HEIGHT,
+  MASK_WIDTH,
+  autoSegmentMaskFromImage,
+  computeRootAnchorFactor,
+  measureMaskMoatOverlap,
+  refineExistingMaskRgba,
+} from '../../utils/livingMaskEngine';
+
+type BrushChannel = 'water' | 'grass' | 'canopy' | 'erase';
+
+interface Step5MasksProps {
+  project: LivingProject;
+  onUpdateMask: (patch: Partial<MotionMaskSettings>) => void;
+  onPrevStep: () => void;
+  onNextStep: () => void;
+  onNotify: (msg: string) => void;
+}
+
+export function Step5Masks({
+  project,
+  onUpdateMask,
+  onPrevStep,
+  onNextStep,
+  onNotify,
+}: Step5MasksProps) {
+  const [brush, setBrush] = useState<BrushChannel>('water');
+  const [brushSize, setBrushSize] = useState(14);
+  const [overlayOpacity, setOverlayOpacity] = useState(0.62);
+  const [isAutoSegmenting, setIsAutoSegmenting] = useState(false);
+  const [loupeCoords, setLoupeCoords] = useState<{ nx: number; ny: number }>({
+    nx: 0.5,
+    ny: 0.77,
+  });
+  const [overlapCount, setOverlapCount] = useState(0);
+
+  const maskCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const displayCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const loupeCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const kf1ImgRef = useRef<HTMLImageElement | null>(null);
+  const isDrawingRef = useRef(false);
+
+  const kf1Src = project.stages[0]?.imageSrc || '';
+
+  const redrawComposite = useCallback(() => {
+    const maskCanvas = maskCanvasRef.current;
+    const dispCanvas = displayCanvasRef.current;
+    const loupeCanvas = loupeCanvasRef.current;
+    if (!maskCanvas || !dispCanvas) return;
+
+    const dCtx = dispCanvas.getContext('2d');
+    if (!dCtx) return;
+
+    dCtx.clearRect(0, 0, dispCanvas.width, dispCanvas.height);
+    if (kf1ImgRef.current) {
+      dCtx.drawImage(kf1ImgRef.current, 0, 0, dispCanvas.width, dispCanvas.height);
+    } else {
+      dCtx.fillStyle = '#0f172a';
+      dCtx.fillRect(0, 0, dispCanvas.width, dispCanvas.height);
+    }
+
+    dCtx.save();
+    dCtx.globalAlpha = overlayOpacity;
+    dCtx.globalCompositeOperation = 'screen';
+    dCtx.drawImage(maskCanvas, 0, 0, dispCanvas.width, dispCanvas.height);
+    dCtx.restore();
+
+    // Draw crosshair target on main canvas for Loupe
+    const cx = loupeCoords.nx * dispCanvas.width;
+    const cy = loupeCoords.ny * dispCanvas.height;
+    dCtx.save();
+    dCtx.strokeStyle = 'rgba(255,255,255,0.85)';
+    dCtx.lineWidth = 1.5;
+    dCtx.strokeRect(cx - 28, cy - 16, 56, 32);
+    dCtx.restore();
+
+    // Draw Live 2x Loupe Inspector
+    if (loupeCanvas) {
+      const lCtx = loupeCanvas.getContext('2d');
+      if (lCtx) {
+        const lw = loupeCanvas.width;
+        const lh = loupeCanvas.height;
+        lCtx.clearRect(0, 0, lw, lh);
+        const zoom = 2.6;
+        const sw = dispCanvas.width / zoom;
+        const sh = dispCanvas.height / zoom;
+        const sx = Math.max(0, Math.min(dispCanvas.width - sw, cx - sw / 2));
+        const sy = Math.max(0, Math.min(dispCanvas.height - sh, cy - sh / 2));
+
+        if (kf1ImgRef.current) {
+          lCtx.drawImage(
+            kf1ImgRef.current,
+            (sx / dispCanvas.width) * kf1ImgRef.current.naturalWidth,
+            (sy / dispCanvas.height) * kf1ImgRef.current.naturalHeight,
+            (sw / dispCanvas.width) * kf1ImgRef.current.naturalWidth,
+            (sh / dispCanvas.height) * kf1ImgRef.current.naturalHeight,
+            0,
+            0,
+            lw,
+            lh
+          );
+        }
+        lCtx.save();
+        lCtx.globalAlpha = Math.min(0.85, overlayOpacity + 0.12);
+        lCtx.globalCompositeOperation = 'screen';
+        lCtx.drawImage(
+          maskCanvas,
+          (sx / dispCanvas.width) * MASK_WIDTH,
+          (sy / dispCanvas.height) * MASK_HEIGHT,
+          (sw / dispCanvas.width) * MASK_WIDTH,
+          (sh / dispCanvas.height) * MASK_HEIGHT,
+          0,
+          0,
+          lw,
+          lh
+        );
+        lCtx.restore();
+
+        // Center reticle
+        lCtx.strokeStyle = 'rgba(255,255,255,0.6)';
+        lCtx.lineWidth = 1;
+        lCtx.beginPath();
+        lCtx.moveTo(lw / 2 - 8, lh / 2);
+        lCtx.lineTo(lw / 2 + 8, lh / 2);
+        lCtx.moveTo(lw / 2, lh / 2 - 8);
+        lCtx.lineTo(lw / 2, lh / 2 + 8);
+        lCtx.stroke();
+      }
+    }
+  }, [loupeCoords.nx, loupeCoords.ny, overlayOpacity]);
+
+  // Load KF1 image
+  useEffect(() => {
+    if (!kf1Src) {
+      kf1ImgRef.current = null;
+      redrawComposite();
+      return;
+    }
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.onload = () => {
+      kf1ImgRef.current = img;
+      redrawComposite();
+    };
+    img.src = kf1Src;
+  }, [kf1Src, redrawComposite]);
+
+  // Load current mask into hidden 320x180 working canvas
+  useEffect(() => {
+    const maskCanvas = maskCanvasRef.current;
+    if (!maskCanvas) return;
+    const ctx = maskCanvas.getContext('2d', { willReadFrequently: true });
+    if (!ctx) return;
+
+    if (!project.mask.maskDataUrl) {
+      ctx.fillStyle = '#000000';
+      ctx.fillRect(0, 0, MASK_WIDTH, MASK_HEIGHT);
+      setOverlapCount(0);
+      redrawComposite();
+      return;
+    }
+
+    const mImg = new Image();
+    mImg.crossOrigin = 'anonymous';
+    mImg.onload = () => {
+      ctx.clearRect(0, 0, MASK_WIDTH, MASK_HEIGHT);
+      ctx.fillStyle = '#000000';
+      ctx.fillRect(0, 0, MASK_WIDTH, MASK_HEIGHT);
+      ctx.drawImage(mImg, 0, 0, MASK_WIDTH, MASK_HEIGHT);
+      const data = ctx.getImageData(0, 0, MASK_WIDTH, MASK_HEIGHT).data;
+      setOverlapCount(measureMaskMoatOverlap(data, MASK_WIDTH, MASK_HEIGHT).overlapPixels);
+      redrawComposite();
+    };
+    mImg.src = project.mask.maskDataUrl;
+  }, [project.mask.maskDataUrl, redrawComposite]);
+
+  useEffect(() => {
+    redrawComposite();
+  }, [redrawComposite]);
+
+  const paintAt = (nx: number, ny: number) => {
+    const maskCanvas = maskCanvasRef.current;
+    if (!maskCanvas) return;
+    const ctx = maskCanvas.getContext('2d', { willReadFrequently: true });
+    if (!ctx) return;
+
+    const mx = Math.round(nx * MASK_WIDTH);
+    const my = Math.round(ny * MASK_HEIGHT);
+    const radius = Math.max(2, Math.round((brushSize / 640) * MASK_WIDTH));
+    const imgData = ctx.getImageData(0, 0, MASK_WIDTH, MASK_HEIGHT);
+    const d = imgData.data;
+
+    const x0 = Math.max(0, mx - radius);
+    const x1 = Math.min(MASK_WIDTH - 1, mx + radius);
+    const y0 = Math.max(0, my - radius);
+    const y1 = Math.min(MASK_HEIGHT - 1, my + radius);
+    const rSq = radius * radius;
+
+    for (let y = y0; y <= y1; y++) {
+      const dy = y - my;
+      const normY = y / (MASK_HEIGHT - 1);
+      const rootTaper = computeRootAnchorFactor(normY, project.mask.grassRootTaper);
+      for (let x = x0; x <= x1; x++) {
+        const dx = x - mx;
+        const distSq = dx * dx + dy * dy;
+        if (distSq > rSq) continue;
+        const falloff = Math.max(0, 1 - Math.sqrt(distSq) / Math.max(1, radius));
+        const strength = Math.min(1, falloff * 1.45);
+        const o = (y * MASK_WIDTH + x) * 4;
+
+        if (brush === 'erase') {
+          d[o] = Math.round(d[o] * (1 - strength));
+          d[o + 1] = Math.round(d[o + 1] * (1 - strength));
+          d[o + 2] = Math.round(d[o + 2] * (1 - strength));
+        } else if (brush === 'water') {
+          d[o] = Math.max(d[o], Math.round(255 * strength));
+          d[o + 1] = Math.round(d[o + 1] * (1 - strength)); // enforce moat separation
+        } else if (brush === 'grass') {
+          d[o + 1] = Math.max(d[o + 1], Math.round(255 * strength * rootTaper));
+          d[o] = Math.round(d[o] * (1 - strength)); // prevent water bleed on grass tips
+        } else if (brush === 'canopy') {
+          d[o + 2] = Math.max(d[o + 2], Math.round(255 * strength));
+        }
+        d[o + 3] = 255;
+      }
+    }
+
+    ctx.putImageData(imgData, 0, 0);
+    setOverlapCount(measureMaskMoatOverlap(d, MASK_WIDTH, MASK_HEIGHT).overlapPixels);
+    redrawComposite();
+  };
+
+  const commitMaskCanvas = () => {
+    const maskCanvas = maskCanvasRef.current;
+    if (!maskCanvas) return;
+    const dataUrl = maskCanvas.toDataURL('image/png');
+    onUpdateMask({ maskDataUrl: dataUrl, moatVerified: overlapCount === 0 });
+  };
+
+  const handlePointer = (e: React.PointerEvent<HTMLCanvasElement>, startStroke: boolean) => {
+    const canvas = displayCanvasRef.current;
+    if (!canvas) return;
+    const rect = canvas.getBoundingClientRect();
+    const nx = Math.max(0, Math.min(1, (e.clientX - rect.left) / Math.max(1, rect.width)));
+    const ny = Math.max(0, Math.min(1, (e.clientY - rect.top) / Math.max(1, rect.height)));
+    setLoupeCoords({ nx, ny });
+    if (startStroke) {
+      isDrawingRef.current = true;
+      paintAt(nx, ny);
+    } else if (isDrawingRef.current) {
+      paintAt(nx, ny);
+    }
+  };
+
+  const handleAutoSegment = async () => {
+    if (!kf1Src) {
+      onNotify('Upload KF1 in Step 4 before running Auto-Segment.');
+      return;
+    }
+    setIsAutoSegmenting(true);
+    try {
+      const dataUrl = await autoSegmentMaskFromImage(kf1Src, {
+        waterMoatPx: project.mask.waterMoatPx,
+        featherPx: project.mask.featherPx,
+        grassRootTaper: project.mask.grassRootTaper,
+      });
+      onUpdateMask({ maskDataUrl: dataUrl, moatVerified: true });
+      onNotify('Auto-segmented 3-channel RGB mask (Water R / Grass G / Canopy B) with safety moat.');
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Auto-segment failed.');
+    } finally {
+      setIsAutoSegmenting(false);
+    }
+  };
+
+  const handleApplyMoatRefinement = () => {
+    const maskCanvas = maskCanvasRef.current;
+    if (!maskCanvas) return;
+    const ctx = maskCanvas.getContext('2d', { willReadFrequently: true });
+    if (!ctx) return;
+    const current = ctx.getImageData(0, 0, MASK_WIDTH, MASK_HEIGHT).data;
+    const refined = refineExistingMaskRgba(current, MASK_WIDTH, MASK_HEIGHT, {
+      waterMoatPx: project.mask.waterMoatPx,
+      featherPx: project.mask.featherPx,
+      grassRootTaper: project.mask.grassRootTaper,
+    });
+    ctx.putImageData(new ImageData(new Uint8ClampedArray(refined), MASK_WIDTH, MASK_HEIGHT), 0, 0);
+    const stats = measureMaskMoatOverlap(refined, MASK_WIDTH, MASK_HEIGHT);
+    setOverlapCount(stats.overlapPixels);
+    redrawComposite();
+    onUpdateMask({
+      maskDataUrl: maskCanvas.toDataURL('image/png'),
+      moatVerified: stats.overlapPixels === 0,
+    });
+    onNotify(`Applied ${project.mask.waterMoatPx}px Auto-Erode Moat & Root-Anchor Bottom Taper.`);
+  };
+
+  return (
+    <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6">
+      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+        <div>
+          <p className="text-xs font-mono uppercase tracking-wider text-blue-600 dark:text-blue-400">
+            Step 5 of 8 · 3-Channel RGB Living Surface Motion Studio
+          </p>
+          <h1 className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-slate-900 dark:text-white mt-1">
+            Paint Real-Pixel Motion Zones
+          </h1>
+          <p className="text-sm text-slate-600 dark:text-slate-400 mt-1">
+            Animate actual painted artwork via a 320×180 RGB mask — Water Shimmer (R), Root-Locked Grass Sway (G), and Canopy Breeze (B).
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={handleAutoSegment}
+            disabled={isAutoSegmenting || !kf1Src}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-lg bg-slate-900 dark:bg-slate-800 hover:bg-slate-800 dark:hover:bg-slate-700 text-white disabled:opacity-40 whitespace-nowrap"
+          >
+            {isAutoSegmenting ? (
+              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+            ) : (
+              <Sparkles className="w-3.5 h-3.5" />
+            )}
+            <span>Auto-Segment from KF1</span>
+          </button>
+          <button
+            type="button"
+            onClick={onPrevStep}
+            className="inline-flex items-center gap-1 px-3 py-2 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 whitespace-nowrap"
+          >
+            <ArrowLeft className="w-3.5 h-3.5" />
+            <span>Back</span>
+          </button>
+          <button
+            type="button"
+            onClick={onNextStep}
+            className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold rounded-lg bg-blue-600 hover:bg-blue-700 text-white whitespace-nowrap"
+          >
+            <span>Tune 6. Ambient FX</span>
+            <ArrowRight className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      </div>
+
+      <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
+        {/* Main Interactive Mask Canvas */}
+        <section className="xl:col-span-8 bg-white dark:bg-[#0E1525] border border-slate-200 dark:border-slate-800 rounded-xl p-4 space-y-3">
+          {/* Brush Toolbar */}
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div role="group" aria-label="RGB Mask brush channel" className="flex flex-wrap items-center gap-1.5">
+              {(
+                [
+                  { id: 'water', label: 'Paint Water [R]', dot: 'bg-red-500' },
+                  { id: 'grass', label: 'Paint Grass [G]', dot: 'bg-emerald-500' },
+                  { id: 'canopy', label: 'Paint Canopy [B]', dot: 'bg-blue-500' },
+                  { id: 'erase', label: 'Erase', dot: 'bg-slate-400' },
+                ] as const
+              ).map((tool) => {
+                const active = brush === tool.id;
+                return (
+                  <button
+                    key={tool.id}
+                    type="button"
+                    onClick={() => setBrush(tool.id)}
+                    aria-pressed={active}
+                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium border transition-colors whitespace-nowrap ${
+                      active
+                        ? 'bg-slate-900 dark:bg-blue-600 text-white border-slate-900 dark:border-blue-600'
+                        : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800'
+                    }`}
+                  >
+                    {tool.id === 'erase' ? (
+                      <Eraser className="w-3.5 h-3.5" />
+                    ) : (
+                      <span className={`w-2.5 h-2.5 rounded-full ${tool.dot}`} />
+                    )}
+                    <span>{tool.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+
+            {project.presetId === 'tropical-rainforest-lake' && (
+              <button
+                type="button"
+                onClick={() => {
+                  onUpdateMask({ maskDataUrl: REFERENCE_ASSETS.mask, moatVerified: true });
+                  onNotify('Restored verified Tropical Rainforest Lake RGB mask.');
+                }}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 whitespace-nowrap"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                <span>Restore Reference Mask</span>
+              </button>
+            )}
+          </div>
+
+          {/* Interactive Display Canvas + Hidden Working 320x180 Mask Canvas */}
+          <div className="relative rounded-lg overflow-hidden border border-slate-200 dark:border-slate-800 bg-slate-950 aspect-video select-none">
+            <canvas
+              ref={maskCanvasRef}
+              width={MASK_WIDTH}
+              height={MASK_HEIGHT}
+              className="hidden"
+            />
+            <canvas
+              ref={displayCanvasRef}
+              width={960}
+              height={540}
+              data-testid="mask-painter-canvas"
+              onPointerDown={(e) => {
+                e.currentTarget.setPointerCapture(e.pointerId);
+                handlePointer(e, true);
+              }}
+              onPointerMove={(e) => handlePointer(e, false)}
+              onPointerUp={() => {
+                if (isDrawingRef.current) {
+                  isDrawingRef.current = false;
+                  commitMaskCanvas();
+                }
+              }}
+              className="w-full h-full block cursor-crosshair touch-none"
+            />
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-3 text-xs text-slate-500 dark:text-slate-400">
+            <div className="flex items-center gap-2 font-mono tabular-nums">
+              <Paintbrush className="w-3.5 h-3.5 text-slate-400" />
+              <span>Mask 320×180 PNG</span>
+              <span>·</span>
+              <span className={overlapCount === 0 ? 'text-emerald-600 dark:text-emerald-400 font-semibold' : 'text-amber-600 font-semibold'}>
+                R/G Shoreline Overlap: {overlapCount} px
+              </span>
+            </div>
+            <div className="flex items-center gap-2">
+              <Eye className="w-3.5 h-3.5" />
+              <label htmlFor="mask-opacity-slider">Mask Overlay</label>
+              <input
+                id="mask-opacity-slider"
+                type="range"
+                min={0.2}
+                max={0.9}
+                step={0.05}
+                value={overlayOpacity}
+                onChange={(e) => setOverlayOpacity(Number(e.target.value))}
+                className="w-24 hf-slider"
+              />
+            </div>
+          </div>
+        </section>
+
+        {/* Right Column: Live 2x Loupe Inspector + Moat/Shader Sliders */}
+        <aside className="xl:col-span-4 space-y-4">
+          {/* Live 2x Loupe Inspector */}
+          <div className="bg-white dark:bg-[#0E1525] border border-slate-200 dark:border-slate-800 rounded-xl p-4 space-y-2.5">
+            <div className="flex items-center justify-between">
+              <h2 className="text-xs font-bold uppercase tracking-wider text-slate-900 dark:text-white">
+                Live 2x Shoreline Loupe
+              </h2>
+              <span className="text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400">
+                x:{Math.round(loupeCoords.nx * 100)}% y:{Math.round(loupeCoords.ny * 100)}%
+              </span>
+            </div>
+            <div className="rounded-lg overflow-hidden border border-slate-200 dark:border-slate-800 bg-slate-950 aspect-[16/9]">
+              <canvas
+                ref={loupeCanvasRef}
+                width={384}
+                height={216}
+                data-testid="mask-loupe-canvas"
+                className="w-full h-full block"
+              />
+            </div>
+            <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
+              Hover over the water/grass shoreline to verify a crisp dark separation moat between Red water shimmer and Green grass tips.
+            </p>
+          </div>
+
+          {/* Moat & Channel Tuning Controls */}
+          <div className="bg-white dark:bg-[#0E1525] border border-slate-200 dark:border-slate-800 rounded-xl p-4 space-y-3.5">
+            <h2 className="text-xs font-bold uppercase tracking-wider text-slate-900 dark:text-white">
+              Moat &amp; Motion Calibration
+            </h2>
+
+            <div>
+              <div className="flex justify-between text-xs mb-1">
+                <label htmlFor="brush-size-slider" className="text-slate-700 dark:text-slate-300">
+                  Brush Radius
+                </label>
+                <span className="font-mono tabular-nums text-slate-900 dark:text-white">
+                  {brushSize}px
+                </span>
+              </div>
+              <input
+                id="brush-size-slider"
+                type="range"
+                min={6}
+                max={48}
+                step={2}
+                value={brushSize}
+                onChange={(e) => setBrushSize(Number(e.target.value))}
+                className="w-full hf-slider"
+              />
+            </div>
+
+            <div>
+              <div className="flex justify-between text-xs mb-1">
+                <label htmlFor="water-moat-slider" className="text-slate-700 dark:text-slate-300">
+                  Auto-Erode Water Moat
+                </label>
+                <span className="font-mono tabular-nums text-blue-600 dark:text-blue-400 font-semibold">
+                  {project.mask.waterMoatPx}px
+                </span>
+              </div>
+              <input
+                id="water-moat-slider"
+                type="range"
+                min={0}
+                max={12}
+                step={1}
+                value={project.mask.waterMoatPx}
+                onChange={(e) => onUpdateMask({ waterMoatPx: Number(e.target.value) })}
+                className="w-full hf-slider"
+              />
+            </div>
+
+            <div>
+              <div className="flex justify-between text-xs mb-1">
+                <label htmlFor="mask-feather-slider" className="text-slate-700 dark:text-slate-300">
+                  Gaussian Edge Feather
+                </label>
+                <span className="font-mono tabular-nums text-slate-900 dark:text-white">
+                  {project.mask.featherPx}px
+                </span>
+              </div>
+              <input
+                id="mask-feather-slider"
+                type="range"
+                min={0}
+                max={8}
+                step={1}
+                value={project.mask.featherPx}
+                onChange={(e) => onUpdateMask({ featherPx: Number(e.target.value) })}
+                className="w-full hf-slider"
+              />
+            </div>
+
+            <button
+              type="button"
+              onClick={handleApplyMoatRefinement}
+              className="w-full inline-flex items-center justify-center gap-1.5 py-2 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-semibold text-slate-800 dark:text-slate-100"
+            >
+              <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
+              <span>Apply {project.mask.waterMoatPx}px Moat &amp; Root Taper</span>
+            </button>
+
+            <div className="pt-2 border-t border-slate-100 dark:border-slate-800 space-y-2.5">
+              {(
+                [
+                  ['waterIntensity', 'Water Shimmer [R]', project.mask.waterIntensity],
+                  ['grassIntensity', 'Grass Wind Sway [G]', project.mask.grassIntensity],
+                  ['canopyIntensity', 'Canopy Breeze [B]', project.mask.canopyIntensity],
+                ] as const
+              ).map(([key, label, value]) => (
+                <div key={key}>
+                  <div className="flex justify-between text-xs mb-1">
+                    <label htmlFor={`amp-${key}`} className="text-slate-600 dark:text-slate-300">
+                      {label}
+                    </label>
+                    <span className="font-mono tabular-nums text-slate-900 dark:text-white">
+                      {Math.round(value * 100)}%
+                    </span>
+                  </div>
+                  <input
+                    id={`amp-${key}`}
+                    type="range"
+                    min={0}
+                    max={1.8}
+                    step={0.1}
+                    value={value}
+                    onChange={(e) => onUpdateMask({ [key]: Number(e.target.value) })}
+                    className="w-full hf-slider"
+                  />
+                </div>
+              ))}
+            </div>
+          </div>
+        </aside>
+      </div>
+    </div>
+  );
+}

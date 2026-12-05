@@ -5,7 +5,8 @@
   "description": "AvESLuTion Hyperframe — Convert photos and videos into fast-loading, scroll-linked cinematic website backgrounds and responsive embeds.",
   "type": "module",
   "scripts": {
-    "dev": "vite --port=3000 --host=0.0.0.0",
+    "dev": "tsx server.ts",
+    "start": "node server.ts",
     "build": "vite build",
     "preview": "vite preview",
     "clean": "node -e \"const fs=require('node:fs');for(const p of ['dist','release','server.js'])fs.rmSync(p,{recursive:true,force:true})\"",

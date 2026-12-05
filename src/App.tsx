@@ -8,6 +8,8 @@ import { ProductWebsite } from './components/ProductWebsite';
 import { Sidebar } from './components/Sidebar';
 import { StoryDirectorView } from './components/StoryDirectorView';
 import { TopBar } from './components/TopBar';
+import { LivingHyperframeStudio } from './components/v2/LivingHyperframeStudio';
+import type { StudioMode } from './types/livingHyperframe';
 import type {
   ConversionSettings,
   EmbedOptions,
@@ -45,20 +47,32 @@ import { createZipArchive, dataUrlToBytes, type ZipEntryInput } from './utils/zi
 
 const COMPOSITION_STORAGE_KEY = 'aveslution_hyperframe_composition_v1';
 
-function parseLocationHash(): { view: 'website' | 'app'; tab: WorkspaceTab } {
+function parseLocationHash(): {
+  view: 'website' | 'app';
+  studioMode: StudioMode;
+  tab: WorkspaceTab;
+} {
   if (typeof window === 'undefined') {
-    return { view: 'website', tab: 'studio' };
+    return { view: 'app', studioMode: 'guided', tab: 'studio' };
+  }
+  const params = new URLSearchParams(window.location.search);
+  if (params.get('autostart') === '1') {
+    return { view: 'app', studioMode: 'guided', tab: 'studio' };
   }
   const raw = window.location.hash.replace(/^#/, '').toLowerCase();
-  if (raw === 'studio' || raw === 'director' || raw === 'batch' || raw === 'embed') {
-    return { view: 'app', tab: raw };
+  if (raw === 'home' || raw === 'website') {
+    return { view: 'website', studioMode: 'guided', tab: 'studio' };
   }
-  return { view: 'website', tab: 'studio' };
+  if (raw === 'studio' || raw === 'director' || raw === 'batch' || raw === 'embed') {
+    return { view: 'app', studioMode: 'pro', tab: raw };
+  }
+  return { view: 'app', studioMode: 'guided', tab: 'studio' };
 }
 
 export default function App() {
   const initialRoute = useMemo(() => parseLocationHash(), []);
   const [viewMode, setViewMode] = useState<'website' | 'app'>(initialRoute.view);
+  const [studioMode, setStudioMode] = useState<StudioMode>(initialRoute.studioMode);
   const [activeTab, setActiveTab] = useState<WorkspaceTab>(initialRoute.tab);
   const [items, setItems] = useState<MediaItem[]>(() => createInitialSampleItems());
   // Default to the coastal video reel so users immediately experience scroll-linked movie backgrounds
@@ -1122,6 +1136,7 @@ ${frameFileCount > 0 ? `- \`frames/\` — ${frameFileCount} compressed WebP fram
     const onHashChange = () => {
       const next = parseLocationHash();
       setViewMode(next.view);
+      setStudioMode(next.studioMode);
       if (next.view === 'app') {
         setActiveTab(next.tab);
       }
@@ -1139,11 +1154,16 @@ ${frameFileCount > 0 ? `- \`frames/\` — ${frameFileCount} compressed WebP fram
     }
   }, []);
 
-  const handleLaunchStudio = useCallback((tab: WorkspaceTab = 'studio') => {
-    setActiveTab(tab);
+  const handleLaunchStudio = useCallback((tab?: WorkspaceTab) => {
+    if (tab) {
+      setActiveTab(tab);
+      setStudioMode('pro');
+    } else {
+      setStudioMode('guided');
+    }
     setViewMode('app');
     try {
-      window.location.hash = `#${tab}`;
+      window.location.hash = tab ? `#${tab}` : '#guided';
     } catch {
       // Ignore hash assignment errors
     }
@@ -1164,8 +1184,8 @@ ${frameFileCount > 0 ? `- \`frames/\` — ${frameFileCount} compressed WebP fram
     return <ProductWebsite onLaunchStudio={handleLaunchStudio} />;
   }
 
-  return (
-    <div className="min-h-screen flex bg-[#F8FAFC] text-[#0F172A]">
+  const proWorkspace = (
+    <div className="flex-1 flex bg-[#F8FAFC] text-[#0F172A] min-h-0">
       {/* Hidden global file input triggered from Sidebar or empty states */}
       <input
         ref={fileInputRef}
@@ -1316,5 +1336,25 @@ ${frameFileCount > 0 ? `- \`frames/\` — ${frameFileCount} compressed WebP fram
         )}
       </div>
     </div>
+  );
+
+  return (
+    <LivingHyperframeStudio
+      studioMode={studioMode}
+      onStudioModeChange={(nextMode) => {
+        setStudioMode(nextMode);
+        try {
+          window.history.replaceState(
+            null,
+            '',
+            nextMode === 'guided' ? '#guided' : `#${activeTab}`
+          );
+        } catch {
+          // ignore
+        }
+      }}
+      onOpenProductSite={handleOpenProductSite}
+      proWorkspaceSlot={proWorkspace}
+    />
   );
 }
