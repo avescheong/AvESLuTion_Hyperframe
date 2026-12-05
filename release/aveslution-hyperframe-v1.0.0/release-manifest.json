@@ -2,20 +2,20 @@
   "product": "AvESLuTion Hyperframe",
   "packageName": "aveslution-hyperframe",
   "version": "1.0.0",
-  "builtAt": "2026-12-02T11:32:47.336Z",
+  "builtAt": "2026-12-04T12:28:29.510Z",
   "entryPoint": "web/index.html",
   "fileCount": 11,
-  "totalBytes": 3887012,
+  "totalBytes": 4171886,
   "files": [
     {
       "path": "CHANGELOG.md",
-      "bytes": 1368,
-      "sha256": "11bb218eb2a2d038cc620abbfdc08e9339508886955f036c4534eb1186f8d3ba"
+      "bytes": 1355,
+      "sha256": "0dc7987066f02885000227fd862efbd56fa43dc6e05a132038d70acfc1e29f7d"
     },
     {
       "path": "LICENSE",
-      "bytes": 1088,
-      "sha256": "8924ca075cadfdbebb8947698e4c01b76a625a90218536b9bbe21288d09dd245"
+      "bytes": 1067,
+      "sha256": "dafad50025bc70ba7f81f725030ab464240d25d74453c569985fe9843d1b5f52"
     },
     {
       "path": "README.md",
@@ -24,23 +24,23 @@
     },
     {
       "path": "web/assets/aistudio/aveslution-logo-cobalt_dd8bafcc.svg",
-      "bytes": 412,
-      "sha256": "041da5d9c416ddb344a03270e5f849c3f19e5ad5549adfb760210a4d37c84c66"
+      "bytes": 408,
+      "sha256": "dd8bafccb69ba8b95650d1f2a7dc53edab0a7a652c2cce9124deec2c19b4ffdf"
     },
     {
-      "path": "web/assets/index-BFeRLJ2w.css",
-      "bytes": 59123,
-      "sha256": "04ad1bb4300793ed9a1c066d015defd07f7707ffbbde35a800cb33592cfd4367"
+      "path": "web/assets/index-BfCa5DEi.css",
+      "bytes": 59750,
+      "sha256": "94e557d7a688355b920c185e167d86ec85cac60dae3d7cf93de1594f414952c8"
     },
     {
-      "path": "web/assets/index-CTvgLerG.js",
-      "bytes": 548613,
-      "sha256": "8d9f8549cc05a4347d9826bfd211082b9943bef5a4cb0226760a014ebb206ba8"
+      "path": "web/assets/index-dKcPXnYq.js",
+      "bytes": 832928,
+      "sha256": "4374a03be5f8dcd6fef1742e73c6c3e3e28103b59f523576f639449116c9a673"
     },
     {
       "path": "web/index.html",
-      "bytes": 1806,
-      "sha256": "e8ff4830bca8116c3e33804f826a57ad23f890087d659bc9e67bfc6ebea75742"
+      "bytes": 1776,
+      "sha256": "17903f99bef51b2216365fa7105e59a0a9b975bedc0769cf86336af64a3cfad9"
     },
     {
       "path": "web/src/assets/images/sample_architecture_pavilion_1795823556780.jpg",

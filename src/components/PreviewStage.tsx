@@ -761,13 +761,31 @@ export function PreviewStage({
           <div
             data-testid="metric-savings"
             className={`mt-0.5 font-mono text-sm font-semibold tabular-nums ${
-              savings.isSmaller ? 'text-emerald-700' : 'text-amber-700'
+              !item.result
+                ? 'text-slate-400'
+                : savings.isSmaller
+                ? 'text-emerald-700'
+                : savings.savedBytes === 0
+                ? 'text-slate-600'
+                : 'text-amber-700'
             }`}
           >
-            {savings.isSmaller ? `-${savings.savedPercent}%` : `+${Math.abs(savings.savedPercent)}%`}
+            {!item.result
+              ? '—'
+              : savings.isSmaller
+              ? `-${savings.savedPercent}%`
+              : savings.savedBytes === 0
+              ? '0%'
+              : `+${Math.abs(savings.savedPercent)}%`}
           </div>
           <div className="text-[11px] font-mono text-slate-400 tabular-nums">
-            {savings.isSmaller ? `${formatBytes(savings.savedBytes)} smaller` : 'Larger than source'}
+            {!item.result
+              ? 'Calculating...'
+              : savings.isSmaller
+              ? `${formatBytes(savings.savedBytes)} smaller`
+              : savings.savedBytes === 0
+              ? 'Same size'
+              : 'Larger than source'}
           </div>
         </div>
 

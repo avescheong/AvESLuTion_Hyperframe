@@ -205,6 +205,8 @@ test('generateMultiSceneStoryHtml emits zero-CDN offline HTML with window.__hf, 
   // Hotspot card sits cleanly above the HUD (bottom: 64px) and closes on scene change
   assert.ok(html.includes('bottom: 64px; right: 16px;'));
   assert.ok(html.includes("hotspotCard.classList.remove('open')"));
+  assert.ok(html.includes('id="hf-headline"'));
+  assert.ok(html.includes('syncChapterText(idx, sceneA'));
   assert.ok(!html.includes('javascript:alert(1)'));
   // Verify emitted inline JavaScript parses with zero SyntaxErrors
   const scriptMatch = html.match(/<script>([\s\S]*?)<\/script>/);

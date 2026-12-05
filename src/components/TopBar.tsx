@@ -99,8 +99,8 @@ export function TopBar({
           <button
             type="button"
             onClick={onExportStoryZip}
-            disabled={isExportingBundle}
-            className="inline-flex items-center gap-2 px-3.5 sm:px-4 py-2 text-xs font-medium text-white bg-blue-600 hover:bg-blue-700 disabled:bg-blue-500/80 disabled:cursor-wait rounded-lg transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-2"
+            disabled={totalCount === 0 || isExportingBundle}
+            className="inline-flex items-center gap-2 px-3.5 sm:px-4 py-2 text-xs font-medium text-white bg-blue-600 hover:bg-blue-700 disabled:bg-slate-300 disabled:cursor-not-allowed rounded-lg transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-2"
           >
             <Archive className="w-3.5 h-3.5" />
             <span>Story Release .zip</span>

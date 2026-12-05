@@ -134,6 +134,7 @@ export function StoryDirectorView({
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const stageBoxRef = useRef<HTMLDivElement | null>(null);
+  const storyboardStripRef = useRef<HTMLDivElement | null>(null);
   const glRendererRef = useRef<WebGLTransitionRenderer | null>(null);
   const imageMapRef = useRef<Map<string, HTMLImageElement>>(new Map());
   const importInputRef = useRef<HTMLInputElement | null>(null);
@@ -532,11 +533,21 @@ export function StoryDirectorView({
       colorGrade: getColorGradePreset('cobalt-cinema'),
       hotspots: [],
     };
+    const newStartSec = quantizeTime(totalDuration + 0.1, composition.fps);
     onUpdateComposition({
       ...composition,
       scenes: [...composition.scenes, newScene],
     });
+    setIsPlaying(false);
+    setOpenHotspotCardId(null);
+    setCurrentTimeSec(newStartSec);
     setInspectorFocus({ tab: 'scene', sceneId: newScene.id });
+    requestAnimationFrame(() => {
+      const strip = storyboardStripRef.current;
+      if (strip) {
+        strip.scrollTo({ left: strip.scrollWidth, behavior: 'smooth' });
+      }
+    });
   };
 
   const jumpToScene = (sceneId: string, nextTab: InspectorTab = 'scene') => {
@@ -920,7 +931,11 @@ export function StoryDirectorView({
                   <div
                     data-testid="active-hotspot-card"
                     onClick={(e) => e.stopPropagation()}
-                    className="absolute bottom-3.5 right-3.5 z-30 w-64 max-w-[85%] bg-slate-950/92 border border-slate-700/80 rounded-xl p-3.5 text-white backdrop-blur-md shadow-xl"
+                    className={`absolute z-30 bg-slate-950/92 border border-slate-700/80 rounded-xl text-white backdrop-blur-md shadow-xl ${
+                      viewport === 'mobile'
+                        ? 'bottom-2.5 left-2.5 right-2.5 p-2.5'
+                        : 'bottom-3.5 right-3.5 w-64 max-w-[85%] p-3.5'
+                    }`}
                   >
                     <div className="flex items-start justify-between gap-2">
                       <div className="flex items-center gap-1.5 min-w-0">
@@ -1007,13 +1022,29 @@ export function StoryDirectorView({
 
                 {/* Timed Foreground Story Chapter Overlay */}
                 {activeScene && items.length > 0 && (
-                  <div className="absolute inset-0 flex flex-col justify-end p-3.5 sm:p-6 md:p-8 pointer-events-none z-10">
+                  <div
+                    className={`absolute inset-0 flex flex-col justify-end pointer-events-none z-10 ${
+                      viewport === 'mobile' ? 'p-3' : 'p-3.5 sm:p-6 md:p-8'
+                    }`}
+                  >
                     <div
                       className={`text-white transition-all duration-150 ${
-                        openHotspotCard && viewport === 'desktop' ? 'max-w-[54%]' : 'max-w-xl'
+                        viewport === 'mobile'
+                          ? openHotspotCard
+                            ? 'opacity-15 max-w-full'
+                            : 'max-w-full'
+                          : openHotspotCard
+                          ? 'max-w-[54%]'
+                          : 'max-w-xl'
                       }`}
                     >
-                      <p className="font-mono text-[10px] sm:text-xs text-white/80 mb-1 sm:mb-1.5">
+                      <p
+                        className={`font-mono text-white/80 ${
+                          viewport === 'mobile'
+                            ? 'text-[9px] mb-0.5 truncate'
+                            : 'text-[10px] sm:text-xs mb-1 sm:mb-1.5'
+                        }`}
+                      >
                         {activeScene.kicker}
                         {evaluated?.transitionActive
                           ? ` · Shader: ${
@@ -1022,11 +1053,23 @@ export function StoryDirectorView({
                             } (${Math.round(evaluated.transitionProgress * 100)}%)`
                           : ''}
                       </p>
-                      <h2 className="font-display text-base sm:text-2xl md:text-3xl font-bold tracking-tight leading-tight text-balance">
+                      <h2
+                        className={`font-display font-bold tracking-tight leading-tight text-balance ${
+                          viewport === 'mobile'
+                            ? 'text-sm'
+                            : 'text-base sm:text-2xl md:text-3xl'
+                        }`}
+                      >
                         {activeScene.headline}
                       </h2>
                       {activeScene.body && (
-                        <p className="mt-1.5 sm:mt-2 text-[11px] sm:text-sm text-white/85 leading-snug sm:leading-relaxed line-clamp-2 sm:line-clamp-3">
+                        <p
+                          className={`text-white/85 ${
+                            viewport === 'mobile'
+                              ? 'mt-1 text-[10px] leading-snug line-clamp-2'
+                              : 'mt-1.5 sm:mt-2 text-[11px] sm:text-sm leading-snug sm:leading-relaxed line-clamp-2 sm:line-clamp-3'
+                          }`}
+                        >
                           {activeScene.body}
                         </p>
                       )}
@@ -1122,7 +1165,7 @@ export function StoryDirectorView({
               </div>
             </div>
 
-            <div className="flex items-stretch gap-2 overflow-x-auto pb-1">
+            <div ref={storyboardStripRef} className="flex items-stretch gap-2 overflow-x-auto pb-1">
               {composition.scenes.map((scene, idx) => {
                 const asset = items.find((i) => i.id === scene.mediaItemId) ?? items[0];
                 const isSceneSelected =
@@ -2033,6 +2076,27 @@ export function StoryDirectorView({
               {/* Global Composition Timing & FPS */}
               <div className="pt-4 border-t border-slate-200 space-y-3">
                 <span className="text-xs font-semibold text-slate-900">Composition Output</span>
+                <div className="space-y-1.5">
+                  <label
+                    htmlFor="comp-title-input"
+                    className="block text-xs font-medium text-slate-700"
+                  >
+                    Story Title
+                  </label>
+                  <input
+                    id="comp-title-input"
+                    type="text"
+                    value={composition.title}
+                    onChange={(e) =>
+                      onUpdateComposition({
+                        ...composition,
+                        title: e.target.value,
+                      })
+                    }
+                    placeholder="My Hyperframe Story"
+                    className="w-full text-xs bg-white border border-slate-200 rounded-lg px-2.5 py-1.5 text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
+                  />
+                </div>
                 <div className="grid grid-cols-2 gap-3">
                   <div className="space-y-1.5">
                     <label

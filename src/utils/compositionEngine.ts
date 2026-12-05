@@ -582,15 +582,16 @@ export function generateMultiSceneStoryHtml(
     };
   });
 
-  const chapterHtml = resolvedScenes
+  const srChaptersHtml = resolvedScenes
     .map(
-      (s) => `      <div class="chapter">
-        <p class="kicker">${escapeHtmlAttr(s.kicker)}</p>
+      (s) => `      <article>
+        <p>${escapeHtmlAttr(s.kicker)}</p>
         <h2>${escapeHtmlAttr(s.headline)}</h2>
         <p>${escapeHtmlAttr(s.body)}</p>
-      </div>`
+      </article>`
     )
     .join('\n');
+  const firstScene = resolvedScenes[0];
 
   return `<!doctype html>
 <html lang="en">
@@ -609,21 +610,25 @@ export function generateMultiSceneStoryHtml(
     .hf-pin { position: absolute; transform: translate(-50%, -50%); pointer-events: auto; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; padding: 5px 10px; border-radius: 8px; border: 1px solid rgba(147, 197, 253, 0.55); background: rgba(15, 23, 42, 0.82); color: #fff; font-size: 12px; font-weight: 600; backdrop-filter: blur(8px); transition: transform 140ms ease, background 140ms ease; }
     .hf-pin:hover { background: #2563eb; border-color: #93c5fd; transform: translate(-50%, -50%) scale(1.04); }
     .hf-pin-dot { width: 8px; height: 8px; border-radius: 999px; background: #3b82f6; box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.35); flex-shrink: 0; }
-    .hf-card { position: fixed; bottom: 64px; right: 16px; z-index: 30; max-width: 300px; background: rgba(15, 23, 42, 0.92); border: 1px solid rgba(148, 163, 184, 0.25); border-radius: 12px; padding: 14px 16px; color: #f8fafc; backdrop-filter: blur(10px); display: none; }
+    .hf-card { position: fixed; bottom: 64px; right: 16px; z-index: 30; max-width: min(300px, calc(100vw - 32px)); background: rgba(15, 23, 42, 0.92); border: 1px solid rgba(148, 163, 184, 0.25); border-radius: 12px; padding: 14px 16px; color: #f8fafc; backdrop-filter: blur(10px); display: none; }
     .hf-card.open { display: block; }
-    .hf-card h3 { margin: 0 0 6px; font-size: 14px; font-weight: 700; }
+    .hf-card h3 { margin: 0 0 6px; font-size: 14px; font-weight: 700; padding-right: 18px; }
     .hf-card p { margin: 0; font-size: 12px; line-height: 1.5; color: #cbd5e1; }
     .hf-card-close { position: absolute; top: 8px; right: 10px; background: none; border: 0; color: #94a3b8; cursor: pointer; font-size: 15px; }
-    .progress-bar { position: absolute; bottom: 0; left: 0; right: 0; height: 2px; background: rgba(255,255,255,0.16); }
+    .progress-bar { position: absolute; bottom: 0; left: 0; right: 0; height: 2px; background: rgba(255,255,255,0.16); z-index: 15; }
     .progress-fill { height: 100%; width: 0%; background: rgba(255,255,255,0.9); }
-    .chapters { position: relative; z-index: 1; margin-top: -100vh; pointer-events: none; }
-    .chapter { min-height: ${Math.max(85, Math.round(composition.scrollRunwayVh / Math.max(1, resolvedScenes.length)))}vh; padding: 12vh 8vw; display: flex; flex-direction: column; justify-content: center; max-width: 720px; }
-    .kicker { font-family: ui-monospace, SFMono-Regular, monospace; font-size: 12px; color: rgba(255,255,255,0.78); margin: 0 0 10px; }
-    h2 { font-size: clamp(28px, 4.4vw, 48px); line-height: 1.1; letter-spacing: -0.025em; margin: 0 0 14px; }
-    p { font-size: 16px; line-height: 1.65; color: rgba(255,255,255,0.88); margin: 0; }
+    .chapter-stage { position: absolute; inset: 0; z-index: 10; pointer-events: none; display: flex; flex-direction: column; justify-content: flex-end; padding: 0 8vw 84px; }
+    .chapter-inner { max-width: 680px; transition: opacity 140ms ease; }
+    .kicker { font-family: ui-monospace, SFMono-Regular, monospace; font-size: 12px; color: rgba(255,255,255,0.82); margin: 0 0 10px; }
+    #hf-headline { font-size: clamp(26px, 4.4vw, 48px); line-height: 1.1; letter-spacing: -0.025em; margin: 0 0 14px; }
+    #hf-body { font-size: clamp(14px, 1.3vw, 17px); line-height: 1.6; color: rgba(255,255,255,0.88); margin: 0; }
+    .sr-chapters { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
     .hud { position: fixed; bottom: 16px; right: 16px; z-index: 20; display: flex; gap: 8px; align-items: center; }
     .hud-time { font-family: ui-monospace, SFMono-Regular, monospace; font-size: 11px; background: rgba(8,12,22,0.75); border: 1px solid rgba(255,255,255,0.14); padding: 6px 10px; border-radius: 8px; }
     .hud-btn { cursor: pointer; font-size: 11px; font-weight: 600; color: #fff; background: #2563eb; border: 0; padding: 6px 10px; border-radius: 8px; }
+    @media (max-width: 640px) {
+      .chapter-stage { padding: 0 20px 132px; }
+    }
   </style>
 </head>
 <body data-composition-id="${escapeHtmlAttr(composition.id)}" data-fps="${composition.fps}" data-duration="${totalDuration}">
@@ -631,11 +636,18 @@ export function generateMultiSceneStoryHtml(
     <div class="sticky-stage">
       <canvas id="hf-story-canvas" aria-label="${escapeHtmlAttr(composition.title)}"></canvas>
       <div class="scrim" id="scrim"></div>
+      <div class="chapter-stage" id="hf-chapter">
+        <div class="chapter-inner" id="hf-chapter-inner">
+          <p class="kicker" id="hf-kicker">${escapeHtmlAttr(firstScene?.kicker ?? '')}</p>
+          <h1 id="hf-headline">${escapeHtmlAttr(firstScene?.headline ?? '')}</h1>
+          <p id="hf-body">${escapeHtmlAttr(firstScene?.body ?? '')}</p>
+        </div>
+      </div>
       <div class="hotspots-layer" id="hotspotsLayer" aria-label="Interactive scene hotspots"></div>
       <div class="progress-bar"><div class="progress-fill" id="pfill"></div></div>
     </div>
-    <div class="chapters">
-${chapterHtml}
+    <div class="sr-chapters" aria-hidden="true">
+${srChaptersHtml}
     </div>
   </section>
   <div class="hf-card" id="hotspotCard" role="dialog" aria-live="polite">
@@ -657,6 +669,10 @@ ${chapterHtml}
     const ctx = canvas.getContext('2d');
     const wrap = document.getElementById('wrap');
     const scrim = document.getElementById('scrim');
+    const chapterInner = document.getElementById('hf-chapter-inner');
+    const kickerEl = document.getElementById('hf-kicker');
+    const headlineEl = document.getElementById('hf-headline');
+    const bodyEl = document.getElementById('hf-body');
     const hotspotsLayer = document.getElementById('hotspotsLayer');
     const hotspotCard = document.getElementById('hotspotCard');
     const hotspotTitle = document.getElementById('hotspotTitle');
@@ -720,7 +736,20 @@ ${chapterHtml}
     };
 
     let lastPinSceneIdx = -1;
+    let lastChapterSceneIdx = -1;
     let activePinEls = [];
+    const syncChapterText = (idx, scene, fadeAlpha) => {
+      if (lastChapterSceneIdx !== idx) {
+        if (kickerEl) kickerEl.textContent = scene.kicker || '';
+        if (headlineEl) headlineEl.textContent = scene.headline || '';
+        if (bodyEl) bodyEl.textContent = scene.body || '';
+        lastChapterSceneIdx = idx;
+      }
+      if (chapterInner) {
+        chapterInner.style.opacity = String(Math.max(0.15, Math.min(1, fadeAlpha)));
+      }
+    };
+
     const syncHotspots = (idx, scene, lp, fadeAlpha) => {
       if (!hotspotsLayer) return;
       if (lastPinSceneIdx !== idx) {
@@ -738,6 +767,7 @@ ${chapterHtml}
               if (target) {
                 const maxY = Math.max(1, document.documentElement.scrollHeight - window.innerHeight);
                 const targetTime = Math.min(TOTAL_DURATION, target.startSec + 0.1);
+                manualSeekActive = false;
                 window.scrollTo({ top: (targetTime / TOTAL_DURATION) * maxY, behavior: 'smooth' });
                 return;
               }
@@ -839,6 +869,7 @@ ${chapterHtml}
         }
       }
 
+      syncChapterText(idx, sceneA, 1 - tProg);
       syncHotspots(idx, sceneA, lpA, 1 - tProg);
       if (scrim) scrim.style.background = sceneA.scrimCss;
       if (pfill) pfill.style.width = ((qTime / TOTAL_DURATION) * 100).toFixed(1) + '%';
@@ -855,6 +886,7 @@ ${chapterHtml}
       seek: (timeSec) => {
         manualSeekActive = true;
         autoScrolling = false;
+        if (autoBtn) autoBtn.textContent = 'Auto-Scroll';
         return renderAtTime(timeSec);
       },
       getVariables: () => ({ ...VARIABLES }),
