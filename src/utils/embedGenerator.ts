@@ -1101,7 +1101,7 @@ export function generateSandboxPreviewHtml(
     .auto-btn { cursor: pointer; font-family: inherit; font-size: 11px; font-weight: 600; color: #fff; background: rgba(37,99,235,0.92); border: 0; padding: 6px 10px; border-radius: 8px; }
     .auto-btn:hover { background: #1d4ed8; }
     .chapters { position: relative; z-index: 1; margin-top: -100vh; }
-    .chapter { min-height: ${Math.max(60, Math.round(runwayVh / 3))}vh; padding: 48px 8vw; display: flex; flex-direction: column; justify-content: center; max-width: 680px; }
+    .chapter { min-height: 100vh; padding: 96px 8vw 112px; display: flex; flex-direction: column; justify-content: center; max-width: 680px; }
     .kicker { font-size: 11px; letter-spacing: 0.04em; color: rgba(255,255,255,0.74); margin: 0 0 10px; font-family: ui-monospace, SFMono-Regular, monospace; }
     h1, h2 { margin: 0 0 12px; line-height: 1.12; letter-spacing: -0.02em; }
     h1 { font-size: clamp(26px, 4vw, 44px); }

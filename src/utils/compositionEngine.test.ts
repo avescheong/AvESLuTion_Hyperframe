@@ -222,3 +222,40 @@ test('generateMultiSceneStoryHtml emits zero-CDN offline HTML with window.__hf, 
   assert.ok(netlify.netlifyToml.includes('max-age=31536000, immutable'));
   assert.ok(netlify.redirects.includes('/* /index.html 200'));
 });
+
+test('generateMultiSceneStoryHtml excludes ephemeral blob URLs and opens safe links inside card without hijacking location', () => {
+  const items = createInitialSampleItems();
+  const ephemeralItem = {
+    ...items[0],
+    id: 'upload-ephemeral-blob',
+    posterUrl: 'blob:http://localhost:3000/fake-ephemeral-id',
+    result: undefined,
+  };
+  const comp = createDefaultComposition([ephemeralItem]);
+  comp.scenes[0].hotspots.push({
+    id: 'hs-safe-link',
+    x: 65,
+    y: 45,
+    label: 'Specs Portal',
+    detail: 'Open full spec sheet.',
+    actionType: 'link',
+    href: 'https://aveslution.studio/specs',
+  });
+
+  const html = generateMultiSceneStoryHtml(comp, [ephemeralItem]);
+  assert.ok(!html.includes('blob:http://localhost:3000/fake-ephemeral-id'));
+  assert.ok(html.includes('id="hotspotLink" target="_blank" rel="noopener noreferrer"'));
+  assert.ok(!html.includes('window.location.href = hs.href'));
+
+  // Double-digit kicker padding in parseComposition
+  const tenScenesJson = JSON.stringify({
+    title: 'Ten Scenes',
+    scenes: Array.from({ length: 10 }, (_, idx) => ({ id: `s-${idx + 1}` })),
+  });
+  const parsed = parseComposition(tenScenesJson);
+  assert.equal(parsed.ok, true);
+  if (parsed.ok) {
+    assert.equal(parsed.composition.scenes[9].kicker, '10 · Scene');
+  }
+});
+

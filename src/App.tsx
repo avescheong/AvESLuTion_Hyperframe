@@ -401,6 +401,37 @@ export default function App() {
         setItems((prev) => [...created, ...prev]);
         setSelectedId(created[0].id);
         showToast(`Added ${created.length} media ${created.length === 1 ? 'file' : 'files'} to queue.`);
+
+        // Background-encode any additional uploaded files beyond the active selection so every asset is immediately export-ready
+        const extras = created.slice(1);
+        if (extras.length > 0) {
+          void (async () => {
+            for (const extra of extras) {
+              setItems((prev) =>
+                prev.map((item) =>
+                  item.id === extra.id ? { ...item, status: 'processing', progress: 20 } : item
+                )
+              );
+              try {
+                const encoded = await encodeMediaItem(extra, extra.settings);
+                setItems((prev) =>
+                  prev.map((item) =>
+                    item.id === extra.id
+                      ? { ...item, result: encoded, status: 'converted', progress: 100, errorMessage: undefined }
+                      : item
+                  )
+                );
+              } catch (err) {
+                const message = err instanceof Error ? err.message : 'Encoding failed';
+                setItems((prev) =>
+                  prev.map((item) =>
+                    item.id === extra.id ? { ...item, status: 'error', progress: 0, errorMessage: message } : item
+                  )
+                );
+              }
+            }
+          })();
+        }
       }
     },
     [showToast]
@@ -934,17 +965,40 @@ ${frameFileCount > 0 ? `- \`frames/\` — ${frameFileCount} compressed WebP fram
     [showToast]
   );
 
-  const handleExportStoryHtml = useCallback(() => {
+  const ensureStoryItemsEncoded = useCallback(async (sourceItems: MediaItem[]) => {
+    const referencedIds = new Set(composition.scenes.map((s) => s.mediaItemId));
+    const hydrated = await Promise.all(
+      sourceItems.map(async (item) => {
+        if (!referencedIds.has(item.id)) return item;
+        if (item.result?.inlineDataUrl) return item;
+        try {
+          const encoded = await encodeMediaItem(item, item.settings);
+          return { ...item, result: encoded, status: 'converted' as const, progress: 100 };
+        } catch {
+          if (item.posterUrl && item.posterUrl.startsWith('blob:')) {
+            const dataUrl = await blobUrlToDataUrl(item.posterUrl);
+            if (dataUrl) return { ...item, posterUrl: dataUrl };
+          }
+          return item;
+        }
+      })
+    );
+    return hydrated;
+  }, [composition.scenes]);
+
+  const handleExportStoryHtml = useCallback(async () => {
     const slug = sanitizeSlug(composition.title);
-    const html = generateMultiSceneStoryHtml(composition, items);
+    const readyItems = await ensureStoryItemsEncoded(items);
+    const html = generateMultiSceneStoryHtml(composition, readyItems);
     const blob = new Blob([html], { type: 'text/html;charset=utf-8' });
     triggerFileDownload(`${slug}-story.html`, blob, 'text/html;charset=utf-8');
     showToast(`Exported offline multi-scene ${slug}-story.html (${formatBytes(blob.size)}).`);
-  }, [composition, items, showToast]);
+  }, [composition, items, ensureStoryItemsEncoded, showToast]);
 
-  const handleExportStoryZip = useCallback(() => {
+  const handleExportStoryZip = useCallback(async () => {
     const slug = sanitizeSlug(composition.title);
-    const html = generateMultiSceneStoryHtml(composition, items);
+    const readyItems = await ensureStoryItemsEncoded(items);
+    const html = generateMultiSceneStoryHtml(composition, readyItems);
     const projectJson = serializeComposition(composition);
     const { netlifyToml, redirects } = buildNetlifyConfigFiles();
     const zipEntries: ZipEntryInput[] = [
@@ -963,7 +1017,7 @@ ${frameFileCount > 0 ? `- \`frames/\` — ${frameFileCount} compressed WebP fram
     showToast(
       `Exported ${slug}-story-release.zip (${zipEntries.length} files · ${formatBytes(zipBlob.size)}).`
     );
-  }, [composition, items, showToast]);
+  }, [composition, items, ensureStoryItemsEncoded, showToast]);
 
   const handleRenderStoryVideo = useCallback(
     async (aspect: '16:9' | '9:16') => {

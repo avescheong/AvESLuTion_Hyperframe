@@ -453,7 +453,7 @@ export function parseComposition(
     const scenes: StoryScene[] = parsed.scenes.map((s: Record<string, unknown>, idx: number) => ({
       id: typeof s.id === 'string' && s.id.trim() ? s.id : `scene-${idx + 1}`,
       mediaItemId: typeof s.mediaItemId === 'string' ? s.mediaItemId : '',
-      kicker: typeof s.kicker === 'string' ? s.kicker : `0${idx + 1} · Scene`,
+      kicker: typeof s.kicker === 'string' ? s.kicker : `${String(idx + 1).padStart(2, '0')} · Scene`,
       headline: typeof s.headline === 'string' ? s.headline : 'Untitled Scene',
       body: typeof s.body === 'string' ? s.body : '',
       durationSec: Math.max(1, Math.min(20, Number(s.durationSec) || 4)),
@@ -536,7 +536,8 @@ export function generateMultiSceneStoryHtml(
 
   const resolvedScenes = composition.scenes.map((scene, idx) => {
     const media = items.find((i) => i.id === scene.mediaItemId) ?? items[0];
-    const src = media?.result?.inlineDataUrl || media?.result?.posterUrl || media?.posterUrl || '';
+    const candidateSrc = media?.result?.inlineDataUrl || media?.posterUrl || media?.result?.posterUrl || '';
+    const src = candidateSrc.startsWith('blob:') ? '' : candidateSrc;
     const cam = getCameraPresetPatch(scene.cameraPreset);
     const startState = calculateScrollBackdropState(0, cam, 'scroll-scrub', scene.durationSec);
     const endState = calculateScrollBackdropState(1, cam, 'scroll-scrub', scene.durationSec);
@@ -614,6 +615,8 @@ export function generateMultiSceneStoryHtml(
     .hf-card.open { display: block; }
     .hf-card h3 { margin: 0 0 6px; font-size: 14px; font-weight: 700; padding-right: 18px; }
     .hf-card p { margin: 0; font-size: 12px; line-height: 1.5; color: #cbd5e1; }
+    .hf-card-link { display: none; margin-top: 10px; font-size: 12px; font-weight: 600; color: #60a5fa; text-decoration: none; }
+    .hf-card-link:hover { color: #93c5fd; text-decoration: underline; }
     .hf-card-close { position: absolute; top: 8px; right: 10px; background: none; border: 0; color: #94a3b8; cursor: pointer; font-size: 15px; }
     .progress-bar { position: absolute; bottom: 0; left: 0; right: 0; height: 2px; background: rgba(255,255,255,0.16); z-index: 15; }
     .progress-fill { height: 100%; width: 0%; background: rgba(255,255,255,0.9); }
@@ -654,6 +657,7 @@ ${srChaptersHtml}
     <button type="button" class="hf-card-close" id="hotspotClose" aria-label="Close hotspot">×</button>
     <h3 id="hotspotTitle"></h3>
     <p id="hotspotBody"></p>
+    <a class="hf-card-link" id="hotspotLink" target="_blank" rel="noopener noreferrer">Open Link ↗</a>
   </div>
   <div class="hud">
     <div class="hud-time" id="hudTime">0.00s / ${totalDuration.toFixed(2)}s</div>
@@ -677,6 +681,7 @@ ${srChaptersHtml}
     const hotspotCard = document.getElementById('hotspotCard');
     const hotspotTitle = document.getElementById('hotspotTitle');
     const hotspotBody = document.getElementById('hotspotBody');
+    const hotspotLink = document.getElementById('hotspotLink');
     const hotspotClose = document.getElementById('hotspotClose');
     const pfill = document.getElementById('pfill');
     const hudTime = document.getElementById('hudTime');
@@ -772,15 +777,20 @@ ${srChaptersHtml}
                 return;
               }
             }
-            if (hs.actionType === 'link' && hs.href) {
-              const lower = hs.href.toLowerCase();
-              if (lower.startsWith('https://') || lower.startsWith('http://') || hs.href.startsWith('/') || hs.href.startsWith('#')) {
-                window.location.href = hs.href;
-                return;
-              }
-            }
             hotspotTitle.textContent = hs.label;
             hotspotBody.textContent = hs.detail || '';
+            if (hotspotLink) {
+              const href = hs.actionType === 'link' && hs.href ? hs.href : '';
+              const lower = href.toLowerCase();
+              const isSafe = lower.startsWith('https://') || lower.startsWith('http://') || href.startsWith('/') || href.startsWith('#');
+              if (isSafe) {
+                hotspotLink.setAttribute('href', href);
+                hotspotLink.style.display = 'inline-block';
+              } else {
+                hotspotLink.removeAttribute('href');
+                hotspotLink.style.display = 'none';
+              }
+            }
             hotspotCard.classList.add('open');
           });
           hotspotsLayer.appendChild(btn);

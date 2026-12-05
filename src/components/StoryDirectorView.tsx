@@ -482,7 +482,7 @@ export function StoryDirectorView({
     const copy: StoryScene = {
       ...scene,
       id: `scene-${Date.now().toString(36)}`,
-      kicker: `0${composition.scenes.length + 1} · Scene Copy`,
+      kicker: `${String(composition.scenes.length + 1).padStart(2, '0')} · Scene Copy`,
       colorGrade: { ...resolveColorGrade(scene.colorGrade) },
       hotspots: (scene.hotspots || []).map((h, i) => ({
         ...h,
@@ -491,7 +491,13 @@ export function StoryDirectorView({
     };
     const nextScenes = [...composition.scenes];
     nextScenes.splice(index + 1, 0, copy);
+    const dupStartSec = nextScenes
+      .slice(0, index + 1)
+      .reduce((acc, s) => acc + s.durationSec, 0);
     onUpdateComposition({ ...composition, scenes: nextScenes });
+    setIsPlaying(false);
+    setOpenHotspotCardId(null);
+    setCurrentTimeSec(quantizeTime(dupStartSec + 0.1, composition.fps));
     setInspectorFocus({ tab: 'scene', sceneId: copy.id });
   };
 
@@ -645,7 +651,21 @@ export function StoryDirectorView({
         onChange={(e) => {
           const file = e.target.files?.[0];
           if (!file) return;
-          file.text().then((text) => onImportProjectJson(text));
+          file.text().then((text) => {
+            setIsPlaying(false);
+            setOpenHotspotCardId(null);
+            setCurrentTimeSec(0);
+            onImportProjectJson(text);
+            try {
+              const parsed = JSON.parse(text);
+              const firstId = parsed?.scenes?.[0]?.id;
+              if (typeof firstId === 'string' && firstId.trim()) {
+                setInspectorFocus({ tab: 'scene', sceneId: firstId });
+              }
+            } catch {
+              // Validation toast handled inside onImportProjectJson
+            }
+          });
           e.target.value = '';
         }}
       />
@@ -961,12 +981,19 @@ export function StoryDirectorView({
                         {openHotspotCard.x.toFixed(0)}%, {openHotspotCard.y.toFixed(0)}%
                       </span>
                       <div className="flex items-center gap-2">
-                        {openHotspotCard.actionType === 'link' && openHotspotCard.href && (
-                          <span className="inline-flex items-center gap-1 text-[10px] font-mono text-sky-300 truncate max-w-[110px]">
-                            <ExternalLink className="w-3 h-3 shrink-0" />
-                            {openHotspotCard.href}
-                          </span>
-                        )}
+                        {openHotspotCard.actionType === 'link' &&
+                          openHotspotCard.href &&
+                          /^(https?:\/\/|\/|#)/i.test(openHotspotCard.href.trim()) && (
+                            <a
+                              href={openHotspotCard.href.trim()}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1 text-[10px] font-mono text-sky-300 hover:text-sky-200 underline truncate max-w-[120px]"
+                            >
+                              <ExternalLink className="w-3 h-3 shrink-0" />
+                              {openHotspotCard.href}
+                            </a>
+                          )}
                         <button
                           type="button"
                           onClick={() => {
@@ -1114,7 +1141,15 @@ export function StoryDirectorView({
               value={Math.min(currentTimeSec, totalDuration)}
               onChange={(e) => {
                 setIsPlaying(false);
-                setCurrentTimeSec(quantizeTime(Number(e.target.value), composition.fps));
+                const nextTime = quantizeTime(Number(e.target.value), composition.fps);
+                setCurrentTimeSec(nextTime);
+                const nextEval = evaluateCompositionAt(composition, nextTime);
+                if (nextEval?.scene && nextEval.scene.id !== inspectorFocus.sceneId) {
+                  setInspectorFocus((prev) => ({
+                    tab: prev.tab === 'shader' ? 'scene' : prev.tab,
+                    sceneId: nextEval.scene.id,
+                  }));
+                }
               }}
               className="hf-slider w-full"
             />
@@ -1827,6 +1862,12 @@ export function StoryDirectorView({
                                 }
                                 className="w-full font-mono text-xs bg-white border border-slate-200 rounded-lg px-3 py-2 text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
                               />
+                              {selectedHotspot.href &&
+                                !/^(https?:\/\/|\/|#)/i.test(selectedHotspot.href.trim()) && (
+                                  <p className="text-[11px] text-amber-700">
+                                    Use https://, http://, /, or # — unsafe protocols are blocked on export.
+                                  </p>
+                                )}
                             </div>
                           )}
 

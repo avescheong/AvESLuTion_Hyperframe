@@ -196,53 +196,56 @@ export async function captureVideoFrame(
   videoUrl: string,
   timeSec: number
 ): Promise<{ canvas: HTMLCanvasElement; width: number; height: number; durationSec: number }> {
-  return new Promise((resolve, reject) => {
-    const video = document.createElement('video');
-    video.crossOrigin = 'anonymous';
-    video.muted = true;
-    video.playsInline = true;
-    video.preload = 'auto';
+  const video = document.createElement('video');
+  video.crossOrigin = 'anonymous';
+  video.muted = true;
+  video.playsInline = true;
+  video.preload = 'auto';
 
-    const cleanup = () => {
-      video.removeAttribute('src');
+  const cleanup = () => {
+    video.removeAttribute('src');
+    video.load();
+  };
+
+  try {
+    await new Promise<void>((resolve, reject) => {
+      let settled = false;
+      const finish = (err?: Error) => {
+        if (settled) return;
+        settled = true;
+        window.clearTimeout(timer);
+        if (err) reject(err);
+        else resolve();
+      };
+      const timer = window.setTimeout(() => finish(new Error('Timed out loading video metadata.')), 6000);
+      video.onloadeddata = () => finish();
+      video.onloadedmetadata = () => {
+        if (video.readyState >= 2) finish();
+      };
+      video.onerror = () => finish(new Error('Unable to read video frames from this file.'));
+      video.src = videoUrl;
       video.load();
-    };
+    });
 
-    video.onloadedmetadata = () => {
-      const clampedTime = Math.max(0, Math.min(timeSec, Math.max(0, video.duration - 0.1)));
-      video.currentTime = clampedTime;
-    };
+    const durationSec = await resolveVideoDurationSec(video, 0);
+    const maxSeek = durationSec > 0.15 ? durationSec - 0.08 : 0;
+    const clampedTime = Math.max(0, Math.min(timeSec, maxSeek));
+    await seekVideoSafely(video, clampedTime, 1500);
 
-    video.onseeked = () => {
-      try {
-        const w = video.videoWidth || 1280;
-        const h = video.videoHeight || 720;
-        const canvas = document.createElement('canvas');
-        canvas.width = w;
-        canvas.height = h;
-        const ctx = canvas.getContext('2d');
-        if (!ctx) {
-          cleanup();
-          reject(new Error('Could not initialize video frame canvas.'));
-          return;
-        }
-        ctx.drawImage(video, 0, 0, w, h);
-        const durationSec = Number.isFinite(video.duration) ? video.duration : 0;
-        cleanup();
-        resolve({ canvas, width: w, height: h, durationSec });
-      } catch (err) {
-        cleanup();
-        reject(err);
-      }
-    };
-
-    video.onerror = () => {
-      cleanup();
-      reject(new Error('Unable to read video frames from this file.'));
-    };
-
-    video.src = videoUrl;
-  });
+    const w = video.videoWidth || 1280;
+    const h = video.videoHeight || 720;
+    const canvas = document.createElement('canvas');
+    canvas.width = w;
+    canvas.height = h;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) {
+      throw new Error('Could not initialize video frame canvas.');
+    }
+    ctx.drawImage(video, 0, 0, w, h);
+    return { canvas, width: w, height: h, durationSec };
+  } finally {
+    cleanup();
+  }
 }
 
 async function seekVideoSafely(video: HTMLVideoElement, targetTime: number, timeoutMs = 1500): Promise<void> {
@@ -427,7 +430,7 @@ export async function createMediaItemFromFile(file: File): Promise<MediaItem> {
     try {
       const frame = await captureVideoFrame(objectUrl, 0.25);
       const posterBlob = await canvasToBlob(frame.canvas, 'image/webp', 0.85);
-      const posterUrl = URL.createObjectURL(posterBlob);
+      const posterUrl = await blobToDataUrl(posterBlob);
       return {
         id,
         name: file.name,

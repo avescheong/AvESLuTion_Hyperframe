@@ -143,16 +143,23 @@ export function EmbedBuilderView({
     [items, activeItem, embedOptions, previewBundleAssets]
   );
 
+  const inlinePayloadBytes = useMemo(() => {
+    if (embedOptions.includeAllBatch) {
+      return items.reduce((sum, item) => sum + (item.result?.outputBytes ?? 0), 0);
+    }
+    return activeItem?.result?.outputBytes ?? 0;
+  }, [embedOptions.includeAllBatch, items, activeItem?.result?.outputBytes]);
+
   // Truncate very long inline base64 data URIs ONLY in the visual code viewer so scrolling remains crisp,
   // while Copy Code and Download always export the full runnable payload!
   const displayedCodeLines = useMemo(() => {
     const visual = embedCode.replace(
       /(data:[a-z0-9/+-]+;base64,)[A-Za-z0-9+/=]{80,}/g,
       (_match, prefix: string) =>
-        `${prefix}/* embedded compressed bytes (${formatBytes(activeItem?.result?.outputBytes ?? 0)}) */`
+        `${prefix}/* embedded compressed bytes (${formatBytes(inlinePayloadBytes)}) */`
     );
     return visual.split('\n');
-  }, [embedCode, activeItem?.result?.outputBytes]);
+  }, [embedCode, inlinePayloadBytes]);
 
   const sandboxHtml = useMemo(
     () => generateSandboxPreviewHtml(items, activeItem, embedOptions, previewBundleAssets),
@@ -199,7 +206,7 @@ export function EmbedBuilderView({
         <div
           role="tablist"
           aria-label="Target embed framework"
-          className="inline-flex items-center p-1 bg-slate-100 rounded-lg gap-1 shrink-0 overflow-x-auto max-w-full"
+          className="grid grid-cols-2 sm:inline-flex items-center p-1 bg-slate-100 rounded-lg gap-1 w-full sm:w-auto shrink-0"
         >
           {FRAMEWORKS.map((fw) => {
             const active = embedOptions.framework === fw.id;
@@ -210,7 +217,7 @@ export function EmbedBuilderView({
                 role="tab"
                 aria-selected={active}
                 onClick={() => onUpdateOptions({ framework: fw.id })}
-                className={`px-2.5 sm:px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 ${
+                className={`px-2.5 sm:px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap text-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 ${
                   active
                     ? 'bg-white text-slate-900 shadow-xs'
                     : 'text-slate-600 hover:text-slate-900'
@@ -224,21 +231,25 @@ export function EmbedBuilderView({
       </div>
 
       {/* Embed Configuration Row */}
-      <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-4">
+      <div className="bg-white border border-slate-200 rounded-xl p-4 sm:p-5 space-y-4">
         {/* Placement & Delivery Mode Top Controls */}
-        <div className="flex flex-wrap items-center justify-between gap-4 pb-4 border-b border-slate-100">
-          <div className="flex flex-wrap items-center gap-3">
-            <span className="text-xs font-semibold text-slate-700">Embed Mode</span>
+        <div className="flex flex-col lg:flex-row lg:flex-wrap lg:items-center justify-between gap-3 sm:gap-4 pb-4 border-b border-slate-100">
+          <div className="flex flex-col sm:flex-row sm:items-center gap-2 sm:gap-3 min-w-0 w-full lg:w-auto">
+            <span className="text-xs font-semibold text-slate-700 shrink-0">Embed Mode</span>
             <div
               role="radiogroup"
               aria-label="Embed placement mode"
-              className="inline-flex items-center p-1 bg-slate-100 rounded-lg gap-1"
+              className="grid grid-cols-2 sm:inline-flex items-center p-1 bg-slate-100 rounded-lg gap-1 w-full sm:w-auto max-w-full"
             >
               {(
                 [
-                  { id: 'scroll-backdrop', label: 'Scroll Background (Sticky 100vh)' },
-                  { id: 'inline-frame', label: 'Inline Media Frame' },
-                ] as { id: EmbedPlacement; label: string }[]
+                  {
+                    id: 'scroll-backdrop',
+                    shortLabel: 'Scroll Background',
+                    extraLabel: ' (Sticky 100vh)',
+                  },
+                  { id: 'inline-frame', shortLabel: 'Inline Media Frame', extraLabel: '' },
+                ] as { id: EmbedPlacement; shortLabel: string; extraLabel: string }[]
               ).map((mode) => (
                 <button
                   key={mode.id}
@@ -251,24 +262,25 @@ export function EmbedBuilderView({
                       includeAllBatch: mode.id === 'scroll-backdrop' ? false : embedOptions.includeAllBatch,
                     })
                   }
-                  className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
+                  className={`px-2 sm:px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap text-center truncate ${
                     embedOptions.embedPlacement === mode.id
                       ? 'bg-white text-slate-900 shadow-xs'
                       : 'text-slate-600 hover:text-slate-900'
                   }`}
                 >
-                  {mode.label}
+                  {mode.shortLabel}
+                  {mode.extraLabel && <span className="hidden sm:inline">{mode.extraLabel}</span>}
                 </button>
               ))}
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-3">
-            <span className="text-xs font-semibold text-slate-700">Asset Delivery</span>
+          <div className="flex flex-col sm:flex-row sm:items-center gap-2 sm:gap-3 min-w-0 w-full lg:w-auto">
+            <span className="text-xs font-semibold text-slate-700 shrink-0">Asset Delivery</span>
             <div
               role="radiogroup"
               aria-label="Asset delivery mode"
-              className="inline-flex items-center p-1 bg-slate-100 rounded-lg gap-1"
+              className="grid grid-cols-2 sm:inline-flex items-center p-1 bg-slate-100 rounded-lg gap-1 w-full sm:w-auto max-w-full"
             >
               {(
                 [
@@ -282,7 +294,7 @@ export function EmbedBuilderView({
                   role="radio"
                   aria-checked={embedOptions.deliveryMode === delivery.id}
                   onClick={() => onUpdateOptions({ deliveryMode: delivery.id })}
-                  className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
+                  className={`px-2 sm:px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap text-center truncate ${
                     embedOptions.deliveryMode === delivery.id
                       ? 'bg-white text-slate-900 shadow-xs'
                       : 'text-slate-600 hover:text-slate-900'
@@ -333,8 +345,10 @@ export function EmbedBuilderView({
             </label>
             {embedOptions.deliveryMode === 'inline' ? (
               <div className="h-9 px-3 flex items-center justify-between text-xs font-mono text-emerald-700 bg-emerald-50/70 border border-emerald-200 rounded-lg tabular-nums">
-                <span>Embedded Base64</span>
-                <span>{formatBytes(activeItem?.result?.outputBytes ?? 0)}</span>
+                <span>
+                  {embedOptions.includeAllBatch ? `Embedded (${items.length} Assets)` : 'Embedded Base64'}
+                </span>
+                <span>{formatBytes(inlinePayloadBytes)}</span>
               </div>
             ) : (
               <input
