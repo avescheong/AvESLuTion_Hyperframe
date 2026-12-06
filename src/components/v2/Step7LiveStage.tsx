@@ -131,6 +131,11 @@ export function Step7LiveStage({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // Sync aspectMode when switching to a different project while staying on Step 7
+  useEffect(() => {
+    setAspectMode(project.activeAspectSet || '16:9');
+  }, [project.id, project.activeAspectSet]);
+
   // Instant aspect switch: synchronous reflow (void offsetWidth) + immediate resize, ZERO width transition
   useEffect(() => {
     const shell = stageShellRef.current;
@@ -576,8 +581,22 @@ export function Step7LiveStage({
                       aria-label="Drag before and after VFX comparison divider"
                       onPointerDown={(e) => {
                         e.stopPropagation();
+                        e.currentTarget.setPointerCapture?.(e.pointerId);
                         draggingWipeRef.current = true;
                         updateWipeFromClientX(e.clientX);
+                      }}
+                      onPointerMove={(e) => {
+                        if (draggingWipeRef.current) {
+                          e.stopPropagation();
+                          updateWipeFromClientX(e.clientX);
+                        }
+                      }}
+                      onPointerUp={(e) => {
+                        draggingWipeRef.current = false;
+                        e.currentTarget.releasePointerCapture?.(e.pointerId);
+                      }}
+                      onPointerCancel={() => {
+                        draggingWipeRef.current = false;
                       }}
                       className="absolute top-1/2 -translate-x-1/2 -translate-y-1/2 w-9 h-9 rounded-full bg-slate-950/90 border-2 border-cyan-300 text-cyan-200 flex items-center justify-center shadow-lg cursor-ew-resize"
                     >

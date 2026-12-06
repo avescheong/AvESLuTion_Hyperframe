@@ -226,10 +226,10 @@ export function Step3Prompts({
           },
         };
 
+        const has16x9Images = nextAspectSets['16:9'].stages.some((s) => Boolean(s.imageSrc));
         const patch: Partial<LivingProject> = {
-          activeAspectSet: aspect,
           aspectSets: nextAspectSets,
-          stages: updatedStages,
+          stages: aspect === '16:9' || !has16x9Images ? updatedStages : nextAspectSets['16:9'].stages,
         };
         if (slotIdx > 0 || updatedStages.filter((s) => s.imageSrc).length >= 2) {
           patch.kf1Gate = {

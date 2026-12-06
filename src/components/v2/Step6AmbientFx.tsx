@@ -5,7 +5,9 @@ import {
   Cloud,
   Feather,
   Leaf,
+  Monitor,
   MousePointer2,
+  Smartphone,
   Sparkles,
   Sun,
   Wind,
@@ -14,6 +16,7 @@ import type {
   AmbientFxSettings,
   FallingElementKind,
   LivingProject,
+  NativeAspectKey,
 } from '../../types/livingHyperframe';
 import { LivingHyperframeRenderer } from '../../utils/livingRenderer';
 import {
@@ -56,9 +59,10 @@ export function Step6AmbientFx({
       : 'nature'
   );
 
+  const [previewAspect, setPreviewAspect] = useState<NativeAspectKey>('16:9');
   const dualSets = useMemo(() => ensureDualAspectSets(project), [project]);
-  const activeAspect = project.activeAspectSet ?? '16:9';
-  const activeAspectSet = dualSets[activeAspect];
+  const activeAspectSet = dualSets[previewAspect];
+  const hasNative9x16 = dualSets['9:16'].stages.some((s) => Boolean(s.imageSrc));
 
   const handleApplyMoodPreset = (preset: FxMoodPreset) => {
     onUpdateFx({
@@ -99,14 +103,18 @@ export function Step6AmbientFx({
     onNotify?.('Activated Sci-Fi Rune Portal VFX Pack + Shattering Volcanic Rock Sprites.');
   };
 
+  const stageWrapRef = useRef<HTMLDivElement | null>(null);
   const glCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const fxCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const rendererRef = useRef<LivingHyperframeRenderer | null>(null);
 
-  const keyframeSources = useMemo(
-    () => activeAspectSet.stages.map((s) => s.imageSrc || ''),
-    [activeAspectSet.stages]
-  );
+  const keyframeSources = useMemo(() => {
+    const stages =
+      previewAspect === '9:16' && !hasNative9x16
+        ? dualSets['16:9'].stages
+        : activeAspectSet.stages;
+    return stages.map((s) => s.imageSrc || '');
+  }, [activeAspectSet.stages, dualSets, hasNative9x16, previewAspect]);
 
   // Mount WebGL + 2D FX renderer once
   useEffect(() => {
@@ -133,6 +141,12 @@ export function Step6AmbientFx({
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  useEffect(() => {
+    const wrap = stageWrapRef.current;
+    if (wrap) void wrap.offsetWidth;
+    rendererRef.current?.resize();
+  }, [previewAspect]);
 
   useEffect(() => {
     rendererRef.current?.updateConfig({
@@ -233,26 +247,71 @@ export function Step6AmbientFx({
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
         {/* Left: Live WebGL + 2D FX Stage */}
         <section className="xl:col-span-7 bg-white dark:bg-[#0E1525] border border-slate-200 dark:border-slate-800 rounded-xl p-4 space-y-3">
-          <div
-            onPointerMove={(e) => {
-              const rect = e.currentTarget.getBoundingClientRect();
-              const nx = ((e.clientX - rect.left) / Math.max(1, rect.width)) * 2 - 1;
-              rendererRef.current?.setPointerNormalized(nx);
-            }}
-            className="relative aspect-video rounded-lg overflow-hidden bg-[#14364a] border border-slate-200 dark:border-slate-800"
-          >
-            <canvas
-              ref={glCanvasRef}
-              data-testid="fx-webgl-canvas"
-              className="absolute inset-0 w-full h-full block"
-            />
-            <canvas
-              ref={fxCanvasRef}
-              data-testid="fx-overlay-canvas"
-              className="absolute inset-0 w-full h-full block pointer-events-none"
-            />
-            <div className="absolute top-3 left-3 px-2.5 py-1 rounded bg-slate-950/70 backdrop-blur-sm text-[11px] font-mono text-white tabular-nums">
-              Scroll {Math.round(previewProgress * 100)}% · Live WebGL + 60 FPS FX
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div
+              role="tablist"
+              aria-label="Step 6 preview aspect"
+              className="inline-flex rounded-lg bg-slate-100 dark:bg-slate-900 p-0.5 border border-slate-200 dark:border-slate-800"
+            >
+              <button
+                type="button"
+                role="tab"
+                aria-selected={previewAspect === '16:9'}
+                onClick={() => setPreviewAspect('16:9')}
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-semibold ${
+                  previewAspect === '16:9'
+                    ? 'bg-slate-900 dark:bg-blue-600 text-white'
+                    : 'text-slate-600 dark:text-slate-300'
+                }`}
+              >
+                <Monitor className="w-3.5 h-3.5" />
+                <span>16:9 Desktop</span>
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={previewAspect === '9:16'}
+                onClick={() => setPreviewAspect('9:16')}
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-semibold ${
+                  previewAspect === '9:16'
+                    ? 'bg-slate-900 dark:bg-blue-600 text-white'
+                    : 'text-slate-600 dark:text-slate-300'
+                }`}
+              >
+                <Smartphone className="w-3.5 h-3.5" />
+                <span>9:16 Mobile</span>
+              </button>
+            </div>
+            <span className="text-[11px] font-mono text-slate-500 dark:text-slate-400 tabular-nums">
+              {previewAspect} · Scroll {Math.round(previewProgress * 100)}%
+            </span>
+          </div>
+
+          <div className="rounded-lg bg-slate-950 border border-slate-200 dark:border-slate-800 flex items-center justify-center overflow-hidden">
+            <div
+              ref={stageWrapRef}
+              onPointerMove={(e) => {
+                const rect = e.currentTarget.getBoundingClientRect();
+                const nx = ((e.clientX - rect.left) / Math.max(1, rect.width)) * 2 - 1;
+                rendererRef.current?.setPointerNormalized(nx);
+              }}
+              className={`relative overflow-hidden bg-[#0a1324] ${
+                previewAspect === '9:16' ? 'aspect-[9/16] h-[480px] w-auto' : 'aspect-video w-full'
+              }`}
+            >
+              <canvas
+                ref={glCanvasRef}
+                data-testid="fx-webgl-canvas"
+                className="absolute inset-0 w-full h-full block"
+              />
+              <canvas
+                ref={fxCanvasRef}
+                data-testid="fx-overlay-canvas"
+                className="absolute inset-0 w-full h-full block pointer-events-none"
+              />
+              <div className="absolute top-3 left-3 px-2.5 py-1 rounded bg-slate-950/70 backdrop-blur-sm text-[11px] font-mono text-white tabular-nums">
+                Scroll {Math.round(previewProgress * 100)}% · Live WebGL + 60 FPS FX
+              </div>
             </div>
           </div>
 

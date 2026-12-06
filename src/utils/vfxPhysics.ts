@@ -755,7 +755,8 @@ export function renderVfxEngineToCanvas(
   energyCfg: EnergyVfxPackConfig,
   spriteImages: Array<HTMLImageElement | null>,
   activeRadius: number,
-  chargeLevel = 0
+  chargeLevel = 0,
+  occlusionBrushImage?: HTMLImageElement | HTMLCanvasElement | null
 ): void {
   if (!spriteCfg.enabled && !energyCfg.enabled) return;
 
@@ -1131,7 +1132,8 @@ export function renderVfxEngineToCanvas(
     width,
     height,
     aspectSet.occlusionPolygon,
-    aspectSet.occlusionFeatherPx ?? 2.5
+    aspectSet.occlusionFeatherPx ?? 2.5,
+    occlusionBrushImage
   );
 
   // Blit final 2.5D-occluded VFX buffer onto target overlay canvas

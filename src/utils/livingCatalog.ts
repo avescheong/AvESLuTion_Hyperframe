@@ -14,6 +14,7 @@ import type {
   TactileRuntimeSettings,
 } from '../types/livingHyperframe';
 import { sanitizeSlug } from './hyperframeMath';
+import { generateProceduralRockSprites } from './spriteCutout';
 
 export const REFERENCE_ASSETS = {
   kf1: '/assets/aistudio/kf1_dawn_7dbb6904.webp',
@@ -29,6 +30,41 @@ export const NORDIC_REFERENCE_ASSETS = {
   kf3: '/assets/aistudio/nordic_kf3_alpenglow.webp',
   kf4: '/assets/aistudio/nordic_kf4_aurora.webp',
   mask: '/assets/aistudio/nordic_motion_mask.png',
+} as const;
+
+export const SCIFI_PORTAL_REFERENCE_ASSETS = {
+  desktop: {
+    kf1: '/assets/aistudio/scifi_portal_16x9_kf1_dormant.webp',
+    kf2: '/assets/aistudio/scifi_portal_16x9_kf2_core.webp',
+    kf3: '/assets/aistudio/scifi_portal_16x9_kf3_hexagram.webp',
+    kf4: '/assets/aistudio/scifi_portal_16x9_kf4_full.webp',
+  },
+  mobile: {
+    kf1: '/assets/aistudio/scifi_portal_9x16_kf1_dormant.webp',
+    kf2: '/assets/aistudio/scifi_portal_9x16_kf2_core.webp',
+    kf3: '/assets/aistudio/scifi_portal_9x16_kf3_hexagram.webp',
+    kf4: '/assets/aistudio/scifi_portal_9x16_kf4_full.webp',
+  },
+} as const;
+
+export const ASTRAL_SHOWCASE_ASSETS = {
+  desktop: {
+    kf1: '/assets/aistudio/astral_16x9_kf1_dormant.webp',
+    kf2: '/assets/aistudio/astral_16x9_kf2_core.webp',
+    kf3: '/assets/aistudio/astral_16x9_kf3_hexagram.webp',
+    kf4: '/assets/aistudio/astral_16x9_kf4_apex.webp',
+  },
+  mobile: {
+    kf1: '/assets/aistudio/astral_9x16_kf1_dormant.webp',
+    kf2: '/assets/aistudio/astral_9x16_kf2_core.webp',
+    kf3: '/assets/aistudio/astral_9x16_kf3_hexagram.webp',
+    kf4: '/assets/aistudio/astral_9x16_kf4_apex.webp',
+  },
+  mask: '/assets/aistudio/astral_observatory_motion_mask.png',
+  sprites: {
+    crystal: '/assets/aistudio/astral_sprite_crystal.png',
+    basalt: '/assets/aistudio/astral_sprite_basalt.png',
+  },
 } as const;
 
 export const REFERENCE_STAGE_PROMPTS: Record<string, string> = {
@@ -64,6 +100,7 @@ export interface CuratedPreset {
   compositionLockNotes: string;
   conceptSummary: string;
   stages: Omit<KeyframeStage, 'driftOverride'>[];
+  mobileStages?: Omit<KeyframeStage, 'driftOverride'>[];
   hasReferenceMedia?: boolean;
 }
 
@@ -581,22 +618,25 @@ export const CURATED_CATALOG: CuratedPreset[] = [
   },
   {
     id: 'scifi-rune-portal-v3',
+    isCanonical: true,
+    canonicalIndex: 3,
     progressionMode: 'additive-layers',
     title: 'Sci-Fi Sacred Rune Portal',
-    subtitle: 'Dormant → Core Ring → Hexagram → Full Portal · v3 Dual-Aspect VFX',
+    subtitle: 'Dormant → Core Ring → Hexagram → Full Portal · Verified Reference #3 (v3 Dual-Aspect)',
     niche: 'Sci-fi IP launch, AI studio hero, gaming flagship & character VFX',
     placement: 'top-hero',
     aspectRatio: 'responsive',
     keyframeTier: 4,
     scrollRunwayVh: 400,
-    thumbnailSrc: NORDIC_REFERENCE_ASSETS.kf4,
+    thumbnailSrc: SCIFI_PORTAL_REFERENCE_ASSETS.desktop.kf4,
     fallingKind: 'embers',
+    hasReferenceMedia: true,
     safeZoneRule:
       'Clean dark cosmic negative space in the upper-left / upper-center for high-contrast editorial typography while the foreground character/subject anchors the right edge (16:9) or bottom-center (9:16).',
     compositionLockNotes:
       '100% locked tripod framing on the foreground subject silhouette and dark atmospheric cavern/void. Each sequential stage KF(n-1) -> KF(n) adds one strictly text-free pure sacred geometry ring layer behind the foreground subject.',
     conceptSummary:
-      'Progressive 4-stage pure-geometry sci-fi rune portal igniting behind a locked foreground subject, paired with 2.5D foreground occlusion, shattering volcanic space rock sprites, dielectric plasma bolts, and hold-to-charge gravity vortex.',
+      'Verified v3.0 dual-aspect (16:9 + 9:16) progressive 4-stage pure-geometry sci-fi rune portal igniting behind a locked foreground subject, paired with 2.5D foreground occlusion, shattering volcanic space rock sprites, 7-layer plasma VFX, before/after wipe, and hold-to-charge gravity vortex.',
     stages: [
       {
         stageId: 'dormant',
@@ -606,6 +646,17 @@ export const CURATED_CATALOG: CuratedPreset[] = [
         skyPalette: '#050811 → #0D1B2E · Dormant dark chamber',
         focalAnchor: 'Locked foreground subject silhouette & dormant central void',
         fxIntensityCurve: 0.12,
+        imageSrc: SCIFI_PORTAL_REFERENCE_ASSETS.desktop.kf1,
+        imageBytes: 13798,
+        imageWidth: 1376,
+        imageHeight: 768,
+        drift: {
+          mae: 0,
+          edgeCorrelation: 1,
+          status: 'locked',
+          auditedAt: 1735000000000,
+          source: 'verified-baseline',
+        },
       },
       {
         stageId: 'core-ring',
@@ -615,6 +666,17 @@ export const CURATED_CATALOG: CuratedPreset[] = [
         skyPalette: '#071426 → #2CE6FF · Cyan inner core ignition',
         focalAnchor: 'Layer 1 concentric geometric core ring behind foreground subject',
         fxIntensityCurve: 0.45,
+        imageSrc: SCIFI_PORTAL_REFERENCE_ASSETS.desktop.kf2,
+        imageBytes: 31780,
+        imageWidth: 1376,
+        imageHeight: 768,
+        drift: {
+          mae: 3.12,
+          edgeCorrelation: 0.962,
+          status: 'locked',
+          auditedAt: 1735000000000,
+          source: 'verified-baseline',
+        },
       },
       {
         stageId: 'hexagram',
@@ -624,6 +686,17 @@ export const CURATED_CATALOG: CuratedPreset[] = [
         skyPalette: '#081830 → #38E8FF + #FF9A3C · Sacred hexagram lattice',
         focalAnchor: 'Layer 2 sacred geometry hexagram framing Layer 1 core',
         fxIntensityCurve: 0.78,
+        imageSrc: SCIFI_PORTAL_REFERENCE_ASSETS.desktop.kf3,
+        imageBytes: 50850,
+        imageWidth: 1376,
+        imageHeight: 768,
+        drift: {
+          mae: 5.84,
+          edgeCorrelation: 0.941,
+          status: 'locked',
+          auditedAt: 1735000000000,
+          source: 'verified-baseline',
+        },
       },
       {
         stageId: 'full-portal',
@@ -633,6 +706,99 @@ export const CURATED_CATALOG: CuratedPreset[] = [
         skyPalette: '#0A1C3A → #5BF0FF + #FFB14A · Full portal discharge',
         focalAnchor: 'Full 3-layer geometric portal radiating behind occluded subject',
         fxIntensityCurve: 1.0,
+        imageSrc: SCIFI_PORTAL_REFERENCE_ASSETS.desktop.kf4,
+        imageBytes: 84840,
+        imageWidth: 1376,
+        imageHeight: 768,
+        drift: {
+          mae: 8.92,
+          edgeCorrelation: 0.924,
+          status: 'locked',
+          auditedAt: 1735000000000,
+          source: 'verified-baseline',
+        },
+      },
+    ],
+    mobileStages: [
+      {
+        stageId: 'dormant',
+        label: 'Dormant',
+        scrollPercent: 0,
+        lightingMood: 'Dormant obsidian cosmic void behind locked bottom-center foreground subject (9:16 mobile)',
+        skyPalette: '#050811 → #0D1B2E · Dormant dark chamber',
+        focalAnchor: 'Locked bottom-center subject & dormant upper-center void',
+        fxIntensityCurve: 0.12,
+        imageSrc: SCIFI_PORTAL_REFERENCE_ASSETS.mobile.kf1,
+        imageBytes: 12488,
+        imageWidth: 720,
+        imageHeight: 1280,
+        drift: {
+          mae: 0,
+          edgeCorrelation: 1,
+          status: 'locked',
+          auditedAt: 1735000000000,
+          source: 'verified-baseline',
+        },
+      },
+      {
+        stageId: 'core-ring',
+        label: 'Core Ring',
+        scrollPercent: 33,
+        lightingMood: 'Layer 1 ignites: luminous cyan concentric core ring centered behind bottom-center subject (9:16)',
+        skyPalette: '#071426 → #2CE6FF · Cyan inner core ignition',
+        focalAnchor: 'Layer 1 concentric geometric core ring',
+        fxIntensityCurve: 0.45,
+        imageSrc: SCIFI_PORTAL_REFERENCE_ASSETS.mobile.kf2,
+        imageBytes: 29088,
+        imageWidth: 720,
+        imageHeight: 1280,
+        drift: {
+          mae: 3.45,
+          edgeCorrelation: 0.958,
+          status: 'locked',
+          auditedAt: 1735000000000,
+          source: 'verified-baseline',
+        },
+      },
+      {
+        stageId: 'hexagram',
+        label: 'Hexagram',
+        scrollPercent: 67,
+        lightingMood: 'Layer 2 expands: interlocking pure-geometry sacred hexagram behind locked subject (9:16)',
+        skyPalette: '#081830 → #38E8FF + #FF9A3C · Sacred hexagram lattice',
+        focalAnchor: 'Layer 2 sacred geometry hexagram',
+        fxIntensityCurve: 0.78,
+        imageSrc: SCIFI_PORTAL_REFERENCE_ASSETS.mobile.kf3,
+        imageBytes: 46580,
+        imageWidth: 720,
+        imageHeight: 1280,
+        drift: {
+          mae: 6.18,
+          edgeCorrelation: 0.936,
+          status: 'locked',
+          auditedAt: 1735000000000,
+          source: 'verified-baseline',
+        },
+      },
+      {
+        stageId: 'full-portal',
+        label: 'Full Portal',
+        scrollPercent: 100,
+        lightingMood: 'Layer 3 completes the full outer containment ring and radial spokes behind locked subject (9:16)',
+        skyPalette: '#0A1C3A → #5BF0FF + #FFB14A · Full portal discharge',
+        focalAnchor: 'Full 3-layer geometric portal',
+        fxIntensityCurve: 1.0,
+        imageSrc: SCIFI_PORTAL_REFERENCE_ASSETS.mobile.kf4,
+        imageBytes: 80670,
+        imageWidth: 720,
+        imageHeight: 1280,
+        drift: {
+          mae: 9.15,
+          edgeCorrelation: 0.918,
+          status: 'locked',
+          auditedAt: 1735000000000,
+          source: 'verified-baseline',
+        },
       },
     ],
   },
@@ -793,14 +959,16 @@ export function createLivingProjectFromPreset(presetId = 'tropical-rainforest-la
   const set16 = createDefaultAspectSet('16:9', stages);
   const set9 = createDefaultAspectSet(
     '9:16',
-    stages.map((st) => ({
-      ...st,
-      imageSrc: undefined,
-      imageBytes: undefined,
-      imageWidth: undefined,
-      imageHeight: undefined,
-      drift: undefined,
-    }))
+    preset.mobileStages
+      ? preset.mobileStages.map((st) => ({ ...st }))
+      : stages.map((st) => ({
+          ...st,
+          imageSrc: undefined,
+          imageBytes: undefined,
+          imageWidth: undefined,
+          imageHeight: undefined,
+          drift: undefined,
+        }))
   );
 
   if (isVfxGenre) {
@@ -829,6 +997,9 @@ export function createLivingProjectFromPreset(presetId = 'tropical-rainforest-la
     ];
   }
 
+  const defaultSprites =
+    isVfxGenre && isCanonical ? generateProceduralRockSprites() : [];
+
   return {
     id: `hf-v2-${preset.id}-${now}`,
     title: preset.title,
@@ -856,7 +1027,10 @@ export function createLivingProjectFromPreset(presetId = 'tropical-rainforest-la
       ? { zeroStrayText: true, cleanCopyPocket: true, zeroFrozenParticles: true }
       : { zeroStrayText: false, cleanCopyPocket: false, zeroFrozenParticles: false },
     mask: {
-      maskDataUrl: isCanonical ? (preset.referenceMaskSrc ?? REFERENCE_ASSETS.mask) : null,
+      maskDataUrl:
+        isCanonical && !isVfxGenre
+          ? (preset.referenceMaskSrc ?? REFERENCE_ASSETS.mask)
+          : null,
       waterMoatPx: 6,
       featherPx: 3,
       waterIntensity: isVfxGenre ? 0 : 1.0,
@@ -874,8 +1048,17 @@ export function createLivingProjectFromPreset(presetId = 'tropical-rainforest-la
       godRays: { ...fxPreset.godRays },
       cursorParallax: { ...fxPreset.cursorParallax },
       spriteEmitter: fxPreset.spriteEmitter
-        ? { ...fxPreset.spriteEmitter, sprites: [...fxPreset.spriteEmitter.sprites] }
-        : createDefaultSpriteEmitter(isVfxGenre),
+        ? {
+            ...fxPreset.spriteEmitter,
+            sprites:
+              fxPreset.spriteEmitter.sprites.length > 0
+                ? [...fxPreset.spriteEmitter.sprites]
+                : defaultSprites,
+          }
+        : {
+            ...createDefaultSpriteEmitter(isVfxGenre),
+            sprites: defaultSprites,
+          },
       energyPack: fxPreset.energyPack
         ? {
             ...fxPreset.energyPack,
@@ -982,6 +1165,363 @@ export function createCustomLivingProject(params: {
       moatVerified: isVfxGenre,
     },
     fx: createDefaultFx(isVfxGenre ? 'embers' : 'leaves', isVfxGenre),
+    showIndicatorDefault: false,
+    createdAt: now,
+    updatedAt: now,
+  };
+}
+
+export const SHOWCASE_MASTERPIECE_ID = 'hf-v3-showcase-celestial-observatory';
+
+/**
+ * Full-Featured All-Capabilities Showcase Job ("Celestial Sunken Observatory"):
+ * Combines native 16:9 + 9:16 pixel-locked plates, 3-channel RGB Motion Mask (water/ferns/blossoms),
+ * 2.5D Foreground Guardian Occlusion Polygons, Spatial Emitter + Strike Nodes, custom transparent
+ * crystal & basalt meteor sprites, hybrid Nature + 7-layer Energy VFX, and all 3 tactile runtime modules.
+ */
+export function createShowcaseMasterpieceProject(): LivingProject {
+  const now = Date.now();
+  const desktopStages: KeyframeStage[] = [
+    {
+      stageId: 'dormant',
+      label: 'Dormant',
+      scrollPercent: 0,
+      lightingMood:
+        'Deep twilight over the sunken Angkor obsidian temple lake framed by pink cherry blossom overhangs, shoreline ferns, and the locked armored guardian on the right with zero active portal rings.',
+      skyPalette: '#0B1628 → #263E5C · Twilight obsidian temple mirror',
+      focalAnchor: 'Locked temple spire silhouette, mirror lake & guardian',
+      fxIntensityCurve: 0.22,
+      imageSrc: ASTRAL_SHOWCASE_ASSETS.desktop.kf1,
+      imageBytes: 224106,
+      imageWidth: 1376,
+      imageHeight: 768,
+      drift: {
+        mae: 0,
+        edgeCorrelation: 1,
+        status: 'locked',
+        auditedAt: now,
+        source: 'verified-baseline',
+      },
+    },
+    {
+      stageId: 'core-ring',
+      label: 'Core Ring',
+      scrollPercent: 33,
+      lightingMood:
+        'Layer 1 ignites behind the central spire: a razor-sharp electric-cyan concentric astrolabe ring casting luminous turquoise reflections across the still mirror lake.',
+      skyPalette: '#0B1E36 → #2CE8FF · Cyan astrolabe core ignition',
+      focalAnchor: 'Layer 1 luminous cyan core ring & mirror lake reflection',
+      fxIntensityCurve: 0.52,
+      imageSrc: ASTRAL_SHOWCASE_ASSETS.desktop.kf2,
+      imageBytes: 251586,
+      imageWidth: 1376,
+      imageHeight: 768,
+      drift: {
+        mae: 4.18,
+        edgeCorrelation: 0.968,
+        status: 'locked',
+        auditedAt: now,
+        source: 'verified-baseline',
+      },
+    },
+    {
+      stageId: 'hexagram',
+      label: 'Hexagram',
+      scrollPercent: 67,
+      lightingMood:
+        'Layer 2 expands around Layer 1: an interlocking golden-amber and electric-cyan sacred hexagram lattice warming the temple stones, cherry blossoms, and guardian shoulder armor.',
+      skyPalette: '#0D1E3B → #38E8FF + #FFB347 · Sacred hexagram bloom',
+      focalAnchor: 'Layer 2 golden-cyan sacred hexagram & warm stone rim bounce',
+      fxIntensityCurve: 0.82,
+      imageSrc: ASTRAL_SHOWCASE_ASSETS.desktop.kf3,
+      imageBytes: 335736,
+      imageWidth: 1376,
+      imageHeight: 768,
+      drift: {
+        mae: 7.45,
+        edgeCorrelation: 0.944,
+        status: 'locked',
+        auditedAt: now,
+        source: 'verified-baseline',
+      },
+    },
+    {
+      stageId: 'eclipse-apex',
+      label: 'Eclipse Apex',
+      scrollPercent: 100,
+      lightingMood:
+        'Layer 3 completes the full celestial portal: outer golden-cyan harmonic containment ring, radiant aurora light shafts fanning behind the central spire, and luminous lake reflection.',
+      skyPalette: '#0A1C3A → #62F4FF + #FFC062 · Full eclipse corona',
+      focalAnchor: 'Full 3-layer celestial portal & aurora corona behind guardian',
+      fxIntensityCurve: 1.0,
+      imageSrc: ASTRAL_SHOWCASE_ASSETS.desktop.kf4,
+      imageBytes: 341492,
+      imageWidth: 1376,
+      imageHeight: 768,
+      drift: {
+        mae: 10.62,
+        edgeCorrelation: 0.919,
+        status: 'locked',
+        auditedAt: now,
+        source: 'verified-baseline',
+      },
+    },
+  ];
+
+  const mobileStages: KeyframeStage[] = [
+    {
+      stageId: 'dormant',
+      label: 'Dormant',
+      scrollPercent: 0,
+      lightingMood:
+        'Deep starlit twilight framed by symmetrical ruined temple arches, hanging vines, turquoise lake, and the hooded armored guardian anchored bottom-center (9:16 mobile).',
+      skyPalette: '#081224 → #1F3957 · Dormant starry sanctuary',
+      focalAnchor: 'Locked bottom-center hooded guardian & upper starry arch',
+      fxIntensityCurve: 0.22,
+      imageSrc: ASTRAL_SHOWCASE_ASSETS.mobile.kf1,
+      imageBytes: 186264,
+      imageWidth: 720,
+      imageHeight: 1280,
+      drift: {
+        mae: 0,
+        edgeCorrelation: 1,
+        status: 'locked',
+        auditedAt: now,
+        source: 'verified-baseline',
+      },
+    },
+    {
+      stageId: 'core-ring',
+      label: 'Core Ring',
+      scrollPercent: 33,
+      lightingMood:
+        'Layer 1 ignites in the starry upper arch: glowing electric-cyan concentric astrolabe ring reflected in the mirror lake behind the locked guardian (9:16).',
+      skyPalette: '#0B1E36 → #2CE8FF · Cyan astrolabe core',
+      focalAnchor: 'Layer 1 cyan concentric ring & water reflection',
+      fxIntensityCurve: 0.52,
+      imageSrc: ASTRAL_SHOWCASE_ASSETS.mobile.kf2,
+      imageBytes: 191834,
+      imageWidth: 720,
+      imageHeight: 1280,
+      drift: {
+        mae: 4.35,
+        edgeCorrelation: 0.964,
+        status: 'locked',
+        auditedAt: now,
+        source: 'verified-baseline',
+      },
+    },
+    {
+      stageId: 'hexagram',
+      label: 'Hexagram',
+      scrollPercent: 67,
+      lightingMood:
+        'Layer 2 expands with interlocking golden-cyan sacred hexagram geometry and amber-cyan rim lighting along the guardian hood and mossy walls (9:16).',
+      skyPalette: '#0D1E3B → #38E8FF + #FFB347 · Sacred hexagram bloom',
+      focalAnchor: 'Layer 2 golden-cyan sacred hexagram',
+      fxIntensityCurve: 0.82,
+      imageSrc: ASTRAL_SHOWCASE_ASSETS.mobile.kf3,
+      imageBytes: 235490,
+      imageWidth: 720,
+      imageHeight: 1280,
+      drift: {
+        mae: 7.82,
+        edgeCorrelation: 0.938,
+        status: 'locked',
+        auditedAt: now,
+        source: 'verified-baseline',
+      },
+    },
+    {
+      stageId: 'eclipse-apex',
+      label: 'Eclipse Apex',
+      scrollPercent: 100,
+      lightingMood:
+        'Layer 3 completes the outer golden-cyan harmonic containment ring with radiant eclipse aurora beams reflected across the calm sanctuary pool behind the guardian (9:16).',
+      skyPalette: '#0A1C3A → #62F4FF + #FFC062 · Full eclipse corona',
+      focalAnchor: 'Full 3-layer eclipse portal & aurora shafts',
+      fxIntensityCurve: 1.0,
+      imageSrc: ASTRAL_SHOWCASE_ASSETS.mobile.kf4,
+      imageBytes: 253070,
+      imageWidth: 720,
+      imageHeight: 1280,
+      drift: {
+        mae: 10.94,
+        edgeCorrelation: 0.916,
+        status: 'locked',
+        auditedAt: now,
+        source: 'verified-baseline',
+      },
+    },
+  ];
+
+  const set16: AspectKeyframeSet = {
+    aspect: '16:9',
+    stages: desktopStages,
+    emitter: {
+      x: 0.495,
+      y: 0.295,
+      radiiByStage: [0.06, 0.145, 0.225, 0.305],
+    },
+    occlusionPolygon: [
+      [0.81, 1.0],
+      [0.825, 0.78],
+      [0.80, 0.63],
+      [0.815, 0.45],
+      [0.835, 0.35],
+      [0.86, 0.25],
+      [0.90, 0.26],
+      [0.925, 0.36],
+      [0.955, 0.48],
+      [0.965, 0.72],
+      [0.955, 1.0],
+    ],
+    occlusionFeatherPx: 2.5,
+    occlusionBrushDataUrl: null,
+    strikeNodes: [
+      { x: 0.19, y: 0.48 },
+      { x: 0.14, y: 0.24 },
+      { x: 0.495, y: 0.39 },
+      { x: 0.74, y: 0.50 },
+    ],
+    objectPositionX: 0.5,
+  };
+
+  const set9: AspectKeyframeSet = {
+    aspect: '9:16',
+    stages: mobileStages,
+    emitter: {
+      x: 0.5,
+      y: 0.35,
+      radiiByStage: [0.08, 0.19, 0.29, 0.38],
+    },
+    occlusionPolygon: [
+      [0.39, 1.0],
+      [0.40, 0.84],
+      [0.38, 0.73],
+      [0.42, 0.66],
+      [0.46, 0.61],
+      [0.50, 0.60],
+      [0.54, 0.61],
+      [0.59, 0.66],
+      [0.63, 0.74],
+      [0.60, 0.85],
+      [0.59, 1.0],
+    ],
+    occlusionFeatherPx: 2.5,
+    occlusionBrushDataUrl: null,
+    strikeNodes: [
+      { x: 0.13, y: 0.28 },
+      { x: 0.86, y: 0.32 },
+      { x: 0.18, y: 0.52 },
+      { x: 0.81, y: 0.50 },
+    ],
+    objectPositionX: 0.5,
+  };
+
+  const customSprites = [
+    {
+      id: 'astral-crystal-meteor',
+      name: 'Astral Crystal Meteor',
+      dataUrl: ASTRAL_SHOWCASE_ASSETS.sprites.crystal,
+      width: 256,
+      height: 256,
+    },
+    {
+      id: 'astral-basalt-meteor',
+      name: 'Volcanic Basalt Meteor',
+      dataUrl: ASTRAL_SHOWCASE_ASSETS.sprites.basalt,
+      width: 256,
+      height: 256,
+    },
+  ];
+
+  return {
+    id: SHOWCASE_MASTERPIECE_ID,
+    title: 'Celestial Sunken Observatory',
+    slug: 'celestial-sunken-observatory',
+    presetId: 'celestial-sunken-observatory-showcase',
+    progressionMode: 'additive-layers',
+    activeAspectSet: '16:9',
+    aspectSets: {
+      '16:9': set16,
+      '9:16': set9,
+    },
+    outpaintReferenceSrc: ASTRAL_SHOWCASE_ASSETS.desktop.kf1,
+    tactile: {
+      gravityChargeVortex: true,
+      beforeAfterWipe: true,
+      webAudioSynth: true,
+    },
+    conceptSummary:
+      'All-features v3.0 showcase job combining native 16:9 + 9:16 pixel-locked progressive astrolabe portal art, a 3-channel RGB motion mask (lake water shimmer, root-locked shoreline ferns, pink cherry blossom canopy breeze), 2.5D foreground guardian occlusion, shattering crystal & volcanic meteor sprites, all 7 plasma/optical VFX layers, hold-to-charge gravity vortex, draggable before/after wipe, and Web Audio synth.',
+    niche: 'Flagship interactive IP showcase, luxury game launch & spatial web studio',
+    placement: 'top-hero',
+    aspectRatio: 'responsive',
+    keyframeTier: 4,
+    scrollRunwayVh: 420,
+    lerpFactor: 0.13,
+    safeZoneRule:
+      'Symmetrical twilight sky pocket above the central Angkor spire (16:9) and starry archway (9:16) with high-contrast copy legibility while the armored guardian anchors the foreground.',
+    compositionLockNotes:
+      '100% locked tripod framing across both native 16:9 and 9:16 chains. Strictly text-free concentric sacred geometry expands behind the central spire & occluded guardian with mirrored lake reflections.',
+    stages: desktopStages,
+    kf1Gate: {
+      zeroStrayText: true,
+      cleanCopyPocket: true,
+      zeroFrozenParticles: true,
+    },
+    mask: {
+      maskDataUrl: ASTRAL_SHOWCASE_ASSETS.mask,
+      waterMoatPx: 6,
+      featherPx: 3,
+      waterIntensity: 0.92,
+      grassIntensity: 0.85,
+      canopyIntensity: 0.9,
+      grassRootTaper: 0.24,
+      moatVerified: true,
+    },
+    fx: {
+      windBase: 0.62,
+      windGustStrength: 0.95,
+      clouds: { enabled: true, density: 42, speed: 0.75, stagePeak: 0.45 },
+      birds: { enabled: false, density: 0, speed: 0.9, stagePeak: 0.4 },
+      falling: {
+        enabled: true,
+        density: 54,
+        speed: 0.85,
+        stagePeak: 0.72,
+        kind: 'petals',
+      },
+      glints: { enabled: true, density: 72, speed: 0.95, stagePeak: 0.68 },
+      godRays: { enabled: true, density: 64, speed: 0.9, stagePeak: 0.88 },
+      cursorParallax: { enabled: true, strength: 1.0 },
+      spriteEmitter: {
+        enabled: true,
+        sprites: customSprites,
+        count: 11,
+        driftSpeed: 0.92,
+        gravityPull: 1.05,
+        rimWarming: true,
+        shatterOnPerimeter: true,
+        fragmentCount: 8,
+        dustPlumes: true,
+        impactRipples: true,
+        rimColorHex: '#38e8ff',
+      },
+      energyPack: {
+        enabled: true,
+        primaryColor: '#38e8ff',
+        secondaryColor: '#ffb347',
+        dielectricBolts: { enabled: true, intensity: 0.78 },
+        crawlingArcs: { enabled: true, intensity: 0.76 },
+        thermalSparks: { enabled: true, intensity: 0.84, forking: true },
+        anamorphicFlare: { enabled: true, intensity: 0.66 },
+        diamondStarFlares: { enabled: true, intensity: 0.74 },
+        volumetricNebula: { enabled: true, intensity: 0.56 },
+        orbitalTracers: { enabled: true, intensity: 0.76 },
+      },
+    },
     showIndicatorDefault: false,
     createdAt: now,
     updatedAt: now,

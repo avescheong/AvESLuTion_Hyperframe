@@ -64,14 +64,16 @@ export function Step5OcclusionEmitterStudio({
   onNotify,
 }: Step5OcclusionEmitterStudioProps) {
   const dualSets = useMemo(() => ensureDualAspectSets(project), [project]);
-  const [editAspect, setEditAspect] = useState<NativeAspectKey>(
-    project.activeAspectSet ?? '16:9'
-  );
+  const [editAspect, setEditAspect] = useState<NativeAspectKey>('16:9');
   const [occlusionTool, setOcclusionTool] = useState<'polygon' | 'brush'>('polygon');
   const [brushRadius, setBrushRadius] = useState<number>(18);
   const [previewVfxBehind, setPreviewVfxBehind] = useState<boolean>(true);
   const [emitterClickMode, setEmitterClickMode] = useState<'center' | 'strike-node'>('center');
   const [draggingVertexIdx, setDraggingVertexIdx] = useState<number | null>(null);
+
+  useEffect(() => {
+    setEditAspect('16:9');
+  }, [project.id]);
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const offscreenFxRef = useRef<HTMLCanvasElement | null>(null);
@@ -79,11 +81,14 @@ export function Step5OcclusionEmitterStudio({
   const bgImgRef = useRef<HTMLImageElement | null>(null);
   const isBrushingRef = useRef<boolean>(false);
 
+  const count16 = dualSets['16:9'].stages.filter((s) => Boolean(s.imageSrc)).length;
+  const count9 = dualSets['9:16'].stages.filter((s) => Boolean(s.imageSrc)).length;
+
   const currentSet = dualSets[editAspect];
   const plateSrc =
     currentSet.stages[currentSet.stages.length - 1]?.imageSrc ||
     currentSet.stages[0]?.imageSrc ||
-    project.stages[0]?.imageSrc ||
+    dualSets['16:9'].stages[0]?.imageSrc ||
     '';
 
   const canvasDims =
@@ -97,7 +102,6 @@ export function Step5OcclusionEmitterStudio({
         ...patch,
       };
       onUpdateProject({
-        activeAspectSet: editAspect,
         aspectSets: {
           ...sets,
           [editAspect]: nextSet,
@@ -472,7 +476,7 @@ export function Step5OcclusionEmitterStudio({
               }`}
             >
               <Monitor className="w-3.5 h-3.5" />
-              <span>16:9 Set</span>
+              <span>16:9 Set ({count16}/{dualSets['16:9'].stages.length})</span>
             </button>
             <button
               type="button"
@@ -484,7 +488,7 @@ export function Step5OcclusionEmitterStudio({
               }`}
             >
               <Smartphone className="w-3.5 h-3.5" />
-              <span>9:16 Set</span>
+              <span>9:16 Set ({count9}/{dualSets['9:16'].stages.length})</span>
             </button>
           </div>
 

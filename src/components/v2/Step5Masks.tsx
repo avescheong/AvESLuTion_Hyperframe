@@ -410,30 +410,44 @@ export function Step5Masks({
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
         <div>
           <p className="text-xs font-mono uppercase tracking-wider text-blue-600 dark:text-blue-400">
-            Step 5 of 8 · 3-Channel RGB Living Surface Motion Studio
+            {studioTab === 'rgb-motion'
+              ? 'Step 5 of 8 · 3-Channel RGB Living Surface Motion Studio'
+              : studioTab === 'occlusion-25d'
+                ? 'Step 5 of 8 · 2.5D Foreground Subject Occlusion Studio'
+                : 'Step 5 of 8 · Spatial Emitter, Collision Rings & Strike Nodes'}
           </p>
           <h1 className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-slate-900 dark:text-white mt-1">
-            Paint Real-Pixel Motion Zones
+            {studioTab === 'rgb-motion'
+              ? 'Paint Real-Pixel Motion Zones'
+              : studioTab === 'occlusion-25d'
+                ? 'Trace 2.5D Foreground Subject Occlusion'
+                : 'Place Portal Emitter & Collision Rings'}
           </h1>
           <p className="text-sm text-slate-600 dark:text-slate-400 mt-1">
-            Animate actual painted artwork via a 320×180 RGB mask — Water Shimmer (R), Root-Locked Grass Sway (G), and Canopy Breeze (B).
+            {studioTab === 'rgb-motion'
+              ? 'Animate actual painted artwork via a 320×180 RGB mask — Water Shimmer (R), Root-Locked Grass Sway (G), and Canopy Breeze (B).'
+              : studioTab === 'occlusion-25d'
+                ? 'Punch out your foreground character or product with destination-out blur feather and zero outline stroke so VFX pass behind them.'
+                : 'Position emitter origin, expanding per-stage shatter rings, and outer plasma discharge strike nodes independently for 16:9 and 9:16.'}
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2 shrink-0">
-          <button
-            type="button"
-            onClick={handleAutoSegment}
-            disabled={isAutoSegmenting || !kf1Src}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-lg bg-slate-900 dark:bg-slate-800 hover:bg-slate-800 dark:hover:bg-slate-700 text-white disabled:opacity-40 whitespace-nowrap"
-          >
-            {isAutoSegmenting ? (
-              <Loader2 className="w-3.5 h-3.5 animate-spin" />
-            ) : (
-              <Sparkles className="w-3.5 h-3.5" />
-            )}
-            <span>Auto-Segment from KF1</span>
-          </button>
+          {studioTab === 'rgb-motion' && (
+            <button
+              type="button"
+              onClick={handleAutoSegment}
+              disabled={isAutoSegmenting || !kf1Src}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-lg bg-slate-900 dark:bg-slate-800 hover:bg-slate-800 dark:hover:bg-slate-700 text-white disabled:opacity-40 whitespace-nowrap"
+            >
+              {isAutoSegmenting ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <Sparkles className="w-3.5 h-3.5" />
+              )}
+              <span>Auto-Segment from KF1</span>
+            </button>
+          )}
           <button
             type="button"
             onClick={onPrevStep}

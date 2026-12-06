@@ -17,7 +17,11 @@ import type {
   LivingProject,
   ProgressionMode,
 } from '../../types/livingHyperframe';
-import { redistributeScrollPercents } from '../../utils/livingCatalog';
+import {
+  createDefaultRadiiByStage,
+  ensureDualAspectSets,
+  redistributeScrollPercents,
+} from '../../utils/livingCatalog';
 import {
   buildBlueprintBridgePrompt,
   getProjectProgressionMode,
@@ -104,10 +108,31 @@ export function Step2KfPlan({
         fxIntensityCurve: 1.0,
       },
     ];
+    const sets = ensureDualAspectSets(project);
+    const fresh16 = nextStages.map((s) => ({ ...s }));
+    const fresh9 = nextStages.map((s) => ({ ...s }));
     onUpdateProject({
       progressionMode: progressionMode === 'lighting-only' ? 'additive-layers' : progressionMode,
       keyframeTier: 4,
-      stages: nextStages,
+      stages: fresh16,
+      aspectSets: {
+        '16:9': {
+          ...sets['16:9'],
+          stages: fresh16,
+          emitter: {
+            ...sets['16:9'].emitter,
+            radiiByStage: createDefaultRadiiByStage(fresh16.length, '16:9'),
+          },
+        },
+        '9:16': {
+          ...sets['9:16'],
+          stages: fresh9,
+          emitter: {
+            ...sets['9:16'].emitter,
+            radiiByStage: createDefaultRadiiByStage(fresh9.length, '9:16'),
+          },
+        },
+      },
       compositionLockNotes:
         'Foreground subject pose, facial features, edge crop, and background silhouettes 100% locked across all stages; strictly text-free pure sacred geometry.',
     });
@@ -131,24 +156,84 @@ export function Step2KfPlan({
       focalAnchor: 'Locked horizon & open sky copy pocket',
       fxIntensityCurve: 0.75,
     };
-    const next = redistributeScrollPercents([...project.stages, newStage]);
-    onUpdateProject({ stages: next });
+    const sets = ensureDualAspectSets(project);
+    const next16 = redistributeScrollPercents([...sets['16:9'].stages, { ...newStage }]);
+    const next9 = redistributeScrollPercents([...sets['9:16'].stages, { ...newStage }]);
+    onUpdateProject({
+      stages: next16,
+      aspectSets: {
+        '16:9': {
+          ...sets['16:9'],
+          stages: next16,
+          emitter: {
+            ...sets['16:9'].emitter,
+            radiiByStage: createDefaultRadiiByStage(next16.length, '16:9'),
+          },
+        },
+        '9:16': {
+          ...sets['9:16'],
+          stages: next9,
+          emitter: {
+            ...sets['9:16'].emitter,
+            radiiByStage: createDefaultRadiiByStage(next9.length, '9:16'),
+          },
+        },
+      },
+    });
     onNotify(`Added stage ${nextIndex}. Scroll percentages redistributed.`);
   };
 
   const handleRemoveStage = (idx: number) => {
     if (project.stages.length <= 2) return;
-    const next = redistributeScrollPercents(project.stages.filter((_, i) => i !== idx));
-    onUpdateProject({ stages: next });
+    const sets = ensureDualAspectSets(project);
+    const next16 = redistributeScrollPercents(sets['16:9'].stages.filter((_, i) => i !== idx));
+    const next9 = redistributeScrollPercents(sets['9:16'].stages.filter((_, i) => i !== idx));
+    onUpdateProject({
+      stages: next16,
+      aspectSets: {
+        '16:9': {
+          ...sets['16:9'],
+          stages: next16,
+          emitter: {
+            ...sets['16:9'].emitter,
+            radiiByStage: createDefaultRadiiByStage(next16.length, '16:9'),
+          },
+        },
+        '9:16': {
+          ...sets['9:16'],
+          stages: next9,
+          emitter: {
+            ...sets['9:16'].emitter,
+            radiiByStage: createDefaultRadiiByStage(next9.length, '9:16'),
+          },
+        },
+      },
+    });
   };
 
   const handleMoveStage = (idx: number, delta: -1 | 1) => {
     const target = idx + delta;
     if (target < 0 || target >= project.stages.length) return;
-    const copy = [...project.stages];
-    const [moved] = copy.splice(idx, 1);
-    copy.splice(target, 0, moved);
-    onUpdateProject({ stages: redistributeScrollPercents(copy) });
+    const sets = ensureDualAspectSets(project);
+    const copy16 = [...sets['16:9'].stages];
+    const [moved16] = copy16.splice(idx, 1);
+    copy16.splice(target, 0, moved16);
+
+    const copy9 = [...sets['9:16'].stages];
+    if (idx < copy9.length && target < copy9.length) {
+      const [moved9] = copy9.splice(idx, 1);
+      copy9.splice(target, 0, moved9);
+    }
+
+    const next16 = redistributeScrollPercents(copy16);
+    const next9 = redistributeScrollPercents(copy9);
+    onUpdateProject({
+      stages: next16,
+      aspectSets: {
+        '16:9': { ...sets['16:9'], stages: next16 },
+        '9:16': { ...sets['9:16'], stages: next9 },
+      },
+    });
   };
 
   const handleApplyBridgeJson = () => {

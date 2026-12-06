@@ -61,8 +61,15 @@ export function Step4Keyframes({
   const [copiedRerollIdx, setCopiedRerollIdx] = useState<number | null>(null);
   const [copiedStagePromptIdx, setCopiedStagePromptIdx] = useState<number | null>(null);
 
+  const [viewAspect, setViewAspect] = useState<NativeAspectKey>('16:9');
+
+  useEffect(() => {
+    setViewAspect('16:9');
+    setFocusedSlot(0);
+  }, [project.id]);
+
   const dualSets = ensureDualAspectSets(project);
-  const activeAspect: NativeAspectKey = project.activeAspectSet ?? (project.aspectRatio === '9:16' ? '9:16' : '16:9');
+  const activeAspect: NativeAspectKey = viewAspect;
   const activeSet = dualSets[activeAspect];
   const activeStages = activeSet.stages;
   const progressionMode = getProjectProgressionMode(project);
@@ -85,17 +92,21 @@ export function Step4Keyframes({
   const commitActiveSetStages = useCallback(
     (nextStages: typeof activeStages, extraPatch: Partial<LivingProject> = {}) => {
       const sets = ensureDualAspectSets(project);
+      const nextAspectSets = {
+        ...sets,
+        [activeAspect]: {
+          ...sets[activeAspect],
+          stages: nextStages,
+        },
+      };
+      const has16x9Images = nextAspectSets['16:9'].stages.some((s) => Boolean(s.imageSrc));
       onUpdateProject({
         ...extraPatch,
-        activeAspectSet: activeAspect,
-        stages: nextStages,
-        aspectSets: {
-          ...sets,
-          [activeAspect]: {
-            ...sets[activeAspect],
-            stages: nextStages,
-          },
-        },
+        stages:
+          activeAspect === '16:9' || !has16x9Images
+            ? nextStages
+            : nextAspectSets['16:9'].stages,
+        aspectSets: nextAspectSets,
       });
     },
     [activeAspect, onUpdateProject, project]
@@ -103,12 +114,7 @@ export function Step4Keyframes({
 
   const handleSwitchAspectSet = (nextAspect: NativeAspectKey) => {
     if (nextAspect === activeAspect) return;
-    const sets = ensureDualAspectSets(project);
-    onUpdateProject({
-      activeAspectSet: nextAspect,
-      stages: sets[nextAspect].stages,
-      aspectSets: sets,
-    });
+    setViewAspect(nextAspect);
     setFocusedSlot(0);
     onNotify(`Switched Step 4 Keyframe Set to native ${nextAspect}.`);
   };
@@ -723,12 +729,16 @@ export function Step4Keyframes({
                       : 'border-slate-200 dark:border-slate-800'
                 }`}
               >
-                <div className="relative aspect-video bg-slate-100 dark:bg-slate-950">
+                <div
+                  className={`relative bg-slate-100 dark:bg-slate-950 ${
+                    activeAspect === '9:16' ? 'aspect-[9/12] max-h-72 mx-auto w-full' : 'aspect-video'
+                  }`}
+                >
                   {stage.imageSrc ? (
                     <img
                       src={stage.imageSrc}
                       alt={`KF${idx + 1} ${stage.label}`}
-                      className={`w-full h-full object-cover ${isLockedOut ? 'opacity-40' : ''}`}
+                      className={`w-full h-full ${activeAspect === '9:16' ? 'object-contain bg-slate-950' : 'object-cover'} ${isLockedOut ? 'opacity-40' : ''}`}
                     />
                   ) : (
                     <div className="w-full h-full flex flex-col items-center justify-center text-xs text-slate-500 gap-1.5 p-3 text-center">

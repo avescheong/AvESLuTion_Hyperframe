@@ -1155,7 +1155,7 @@ ${frameFileCount > 0 ? `- \`frames/\` — ${frameFileCount} compressed WebP fram
   }, []);
 
   const handleLaunchStudio = useCallback((tab?: WorkspaceTab) => {
-    if (tab) {
+    if (tab && tab !== 'studio') {
       setActiveTab(tab);
       setStudioMode('pro');
     } else {
@@ -1163,7 +1163,7 @@ ${frameFileCount > 0 ? `- \`frames/\` — ${frameFileCount} compressed WebP fram
     }
     setViewMode('app');
     try {
-      window.location.hash = tab ? `#${tab}` : '#guided';
+      window.location.hash = tab && tab !== 'studio' ? `#${tab}` : '#guided';
     } catch {
       // Ignore hash assignment errors
     }

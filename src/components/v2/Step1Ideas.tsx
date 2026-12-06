@@ -23,6 +23,7 @@ import type {
 import {
   CURATED_CATALOG,
   createCustomLivingProject,
+  createDefaultAspectSet,
   resizeProjectStages,
 } from '../../utils/livingCatalog';
 import {
@@ -194,6 +195,7 @@ export function Step1Ideas({
   };
 
   const handleAdoptIdea = (idea: ScoutedIdea) => {
+    const isSciFi = idea.ambientFxPreset === 'scifi-vfx';
     const created = createCustomLivingProject({
       title: idea.title,
       conceptSummary: `${idea.tagline}. ${idea.arcSummary}`.trim(),
@@ -201,18 +203,39 @@ export function Step1Ideas({
       placement: project.placement,
       aspectRatio: project.aspectRatio,
       keyframeTier: project.keyframeTier,
+      progressionMode: isSciFi ? 'additive-layers' : 'lighting-only',
     });
+    if (
+      !isSciFi &&
+      (idea.ambientFxPreset === 'leaves' ||
+        idea.ambientFxPreset === 'petals' ||
+        idea.ambientFxPreset === 'snow' ||
+        idea.ambientFxPreset === 'embers')
+    ) {
+      created.fx.falling.kind = idea.ambientFxPreset;
+    }
     if (idea.lightingProgression.length >= 2) {
       const count = Math.min(10, idea.lightingProgression.length);
-      created.stages = idea.lightingProgression.slice(0, count).map((lbl, idx) => ({
+      const adoptedStages = idea.lightingProgression.slice(0, count).map((lbl, idx) => ({
         stageId: lbl.toLowerCase().replace(/[^a-z0-9]+/g, '-') || `stage-${idx + 1}`,
         label: lbl,
         scrollPercent: Math.round((idx / (count - 1)) * 100),
         lightingMood: `${lbl} lighting chapter for ${idea.title}`,
-        skyPalette: idx < count / 2 ? '#2B9AD8 → #D6F0FF' : '#2D7FB8 → #FFC77D',
+        skyPalette: isSciFi
+          ? idx === 0
+            ? '#050811 → #0D1B2E'
+            : '#081830 → #38E8FF + #FF9A3C'
+          : idx < count / 2
+            ? '#2B9AD8 → #D6F0FF'
+            : '#2D7FB8 → #FFC77D',
         focalAnchor: idea.recommendedMotionZones,
         fxIntensityCurve: Number((0.35 + (idx / (count - 1)) * 0.65).toFixed(2)),
       }));
+      created.stages = adoptedStages;
+      created.aspectSets = {
+        '16:9': createDefaultAspectSet('16:9', adoptedStages),
+        '9:16': createDefaultAspectSet('9:16', adoptedStages),
+      };
     }
     onCreateProject(created);
     onNotify(`Loaded scouted idea "${idea.title}".`);
@@ -345,7 +368,120 @@ export function Step1Ideas({
         </div>
       </section>
 
-      {/* Verified Canonical References Showcase (Reference #1 + Reference #2) */}
+      {/* User-Saved Custom Reference Templates (shown prominently above fold once saved) */}
+      {savedTemplates.length > 0 && (
+        <section className="bg-white dark:bg-[#0E1525] border border-blue-200 dark:border-blue-900/60 rounded-xl p-5 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Bookmark className="w-4 h-4 text-blue-600 dark:text-blue-400" />
+              <h2 className="font-display text-base font-bold text-slate-900 dark:text-white">
+                My Saved Reference Templates
+              </h2>
+            </div>
+            <span className="text-xs font-mono text-blue-600 dark:text-blue-400 tabular-nums">
+              {savedTemplates.length} saved locally
+            </span>
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+            {savedTemplates.map((tpl) => {
+              const isCurrent = project.presetId === tpl.id;
+              const previewStages =
+                tpl.aspectSets?.['16:9']?.stages.some((s) => Boolean(s.imageSrc))
+                  ? tpl.aspectSets['16:9'].stages
+                  : tpl.stages;
+              const hasMobileSet = Boolean(
+                tpl.aspectSets?.['9:16']?.stages.some((s) => Boolean(s.imageSrc))
+              );
+              const spriteCount = tpl.fx.spriteEmitter?.sprites?.length ?? 0;
+              const hasOcclusion = Boolean(
+                (tpl.aspectSets?.['16:9']?.occlusionPolygon?.length ?? 0) >= 3
+              );
+              return (
+                <div
+                  key={tpl.id}
+                  className={`rounded-xl border overflow-hidden transition-colors ${
+                    isCurrent
+                      ? 'border-blue-600 bg-blue-50/30 dark:bg-blue-950/20'
+                      : 'border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-900/40'
+                  }`}
+                >
+                  <div className="grid grid-cols-4 gap-1 p-2 bg-slate-100 dark:bg-slate-950">
+                    {previewStages.slice(0, 4).map((st, idx) => (
+                      <div
+                        key={`${tpl.id}-kf-${idx}`}
+                        className="relative aspect-video rounded overflow-hidden bg-slate-900"
+                      >
+                        {st.imageSrc && (
+                          <img
+                            src={st.imageSrc}
+                            alt={`${tpl.title} KF${idx + 1}`}
+                            className="w-full h-full object-cover"
+                          />
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                  <div className="p-3.5 space-y-2.5">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <h3 className="text-sm font-bold text-slate-900 dark:text-white truncate">
+                          {tpl.title}
+                        </h3>
+                        <p className="text-[11px] font-mono text-slate-500 dark:text-slate-400 truncate mt-0.5">
+                          {tpl.subtitle}
+                        </p>
+                        {(hasMobileSet || spriteCount > 0 || hasOcclusion) && (
+                          <p className="text-[10px] font-mono text-blue-600 dark:text-blue-400 mt-1">
+                            {[
+                              hasMobileSet ? '16:9 + 9:16 Dual-Aspect' : null,
+                              hasOcclusion ? '2.5D Occlusion' : null,
+                              spriteCount > 0 ? `${spriteCount} Sprites` : null,
+                            ]
+                              .filter(Boolean)
+                              .join(' · ')}
+                          </p>
+                        )}
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => onDeleteSavedTemplate(tpl.id)}
+                        aria-label={`Delete saved template ${tpl.title}`}
+                        className="p-1.5 rounded-lg text-slate-400 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-950/40 shrink-0"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => onLoadSavedTemplate(tpl)}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-900 dark:bg-blue-600 hover:bg-slate-800 dark:hover:bg-blue-500 text-white text-xs font-semibold"
+                      >
+                        <Check className="w-3.5 h-3.5" />
+                        <span>{isCurrent ? 'Active Template' : 'Load Template'}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (!isCurrent) onLoadSavedTemplate(tpl);
+                          onJumpToLiveStage();
+                        }}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100 text-xs font-medium hover:bg-slate-50 dark:hover:bg-slate-800"
+                      >
+                        <Play className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
+                        <span>Audition Stage</span>
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      )}
+
+      {/* Verified Canonical References Showcase */}
       <section className="bg-white dark:bg-[#0E1525] border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
         {/* Reference Switcher Header */}
         <div className="px-4 sm:px-6 py-3 border-b border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/60 flex flex-wrap items-center justify-between gap-3">
@@ -383,7 +519,10 @@ export function Step1Ideas({
           <div className="lg:col-span-6 p-5 sm:p-6 flex flex-col justify-between gap-4">
             <div>
               <div className="text-[11px] font-mono font-medium text-emerald-700 dark:text-emerald-400">
-                CANONICAL REFERENCE #{activeCanonical.canonicalIndex ?? 1} · {activeCanonical.stages.length} VERIFIED WEBP KEYFRAMES + 3-CHANNEL RGB MASK
+                CANONICAL REFERENCE #{activeCanonical.canonicalIndex ?? 1} · {activeCanonical.stages.length} VERIFIED WEBP KEYFRAMES ·{' '}
+                {activeCanonical.progressionMode && activeCanonical.progressionMode !== 'lighting-only'
+                  ? 'DUAL-ASPECT 16:9 + 9:16 · 2.5D OCCLUSION + SPRITE SHATTER'
+                  : '3-CHANNEL RGB MASK'}
               </div>
               <h2 className="font-display text-xl sm:text-2xl font-bold text-slate-900 dark:text-white mt-1.5">
                 {activeCanonical.title}
@@ -451,97 +590,6 @@ export function Step1Ideas({
           </div>
         </div>
       </section>
-
-      {/* User-Saved Custom Reference Templates */}
-      {savedTemplates.length > 0 && (
-        <section className="bg-white dark:bg-[#0E1525] border border-slate-200 dark:border-slate-800 rounded-xl p-5 space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <Bookmark className="w-4 h-4 text-blue-600 dark:text-blue-400" />
-              <h2 className="font-display text-base font-bold text-slate-900 dark:text-white">
-                My Saved Reference Templates
-              </h2>
-            </div>
-            <span className="text-xs font-mono text-slate-500 dark:text-slate-400 tabular-nums">
-              {savedTemplates.length} saved
-            </span>
-          </div>
-
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-            {savedTemplates.map((tpl) => {
-              const isCurrent = project.presetId === tpl.id;
-              return (
-                <div
-                  key={tpl.id}
-                  className={`rounded-xl border overflow-hidden transition-colors ${
-                    isCurrent
-                      ? 'border-blue-600 bg-blue-50/30 dark:bg-blue-950/20'
-                      : 'border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-900/40'
-                  }`}
-                >
-                  <div className="grid grid-cols-4 gap-1 p-2 bg-slate-100 dark:bg-slate-950">
-                    {tpl.stages.slice(0, 4).map((st, idx) => (
-                      <div
-                        key={`${tpl.id}-kf-${idx}`}
-                        className="relative aspect-video rounded overflow-hidden bg-slate-900"
-                      >
-                        {st.imageSrc && (
-                          <img
-                            src={st.imageSrc}
-                            alt={`${tpl.title} KF${idx + 1}`}
-                            className="w-full h-full object-cover"
-                          />
-                        )}
-                      </div>
-                    ))}
-                  </div>
-                  <div className="p-3.5 space-y-2.5">
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="min-w-0">
-                        <h3 className="text-sm font-bold text-slate-900 dark:text-white truncate">
-                          {tpl.title}
-                        </h3>
-                        <p className="text-[11px] font-mono text-slate-500 dark:text-slate-400 truncate mt-0.5">
-                          {tpl.subtitle}
-                        </p>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => onDeleteSavedTemplate(tpl.id)}
-                        aria-label={`Delete saved template ${tpl.title}`}
-                        className="p-1.5 rounded-lg text-slate-400 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-950/40 shrink-0"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-                    <div className="flex flex-wrap items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={() => onLoadSavedTemplate(tpl)}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-900 dark:bg-blue-600 hover:bg-slate-800 dark:hover:bg-blue-500 text-white text-xs font-semibold"
-                      >
-                        <Check className="w-3.5 h-3.5" />
-                        <span>{isCurrent ? 'Active Template' : 'Load Template'}</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          if (!isCurrent) onLoadSavedTemplate(tpl);
-                          onJumpToLiveStage();
-                        }}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100 text-xs font-medium hover:bg-slate-50 dark:hover:bg-slate-800"
-                      >
-                        <Play className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
-                        <span>Audition Stage</span>
-                      </button>
-                    </div>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        </section>
-      )}
 
       {/* Starter Archetypes + Custom Concept */}
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-6">

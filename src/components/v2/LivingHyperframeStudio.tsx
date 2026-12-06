@@ -11,7 +11,10 @@ import type {
   ThemeMode,
 } from '../../types/livingHyperframe';
 import {
+  SHOWCASE_MASTERPIECE_ID,
+  createDefaultRadiiByStage,
   createLivingProjectFromPreset,
+  createShowcaseMasterpieceProject,
   ensureDualAspectSets,
 } from '../../utils/livingCatalog';
 import { computeStepCompletion } from '../../utils/livingExporter';
@@ -42,6 +45,7 @@ import { Step8QaExport } from './Step8QaExport';
 
 const THEME_STORAGE_KEY = 'aveslution_hf_v2_theme';
 const AI_MODE_STORAGE_KEY = 'aveslution_hf_v2_ai_mode';
+const SHOWCASE_SEEDED_KEY = 'aveslution_hf_v3_showcase_seeded_v1';
 
 interface LivingHyperframeStudioProps {
   studioMode: StudioMode;
@@ -142,10 +146,42 @@ export function LivingHyperframeStudio({
     let cancelled = false;
     Promise.all([listStoredProjects(), listSavedTemplates()]).then(([stored, templates]) => {
       if (cancelled) return;
-      if (stored.length > 0) {
-        setProjects(stored);
-        const lastId = getLastActiveProjectId();
-        const found = stored.find((p) => p.id === lastId) ?? stored[0];
+      let nextProjects = stored;
+      let nextTemplates = templates;
+      let activeId: string | null = null;
+
+      let alreadySeeded = false;
+      try {
+        alreadySeeded = window.localStorage.getItem(SHOWCASE_SEEDED_KEY) === '1';
+      } catch {
+        alreadySeeded = false;
+      }
+
+      if (!alreadySeeded) {
+        const showcase = createShowcaseMasterpieceProject();
+        const hasShowcaseProj = nextProjects.some((p) => p.id === SHOWCASE_MASTERPIECE_ID);
+        if (!hasShowcaseProj) {
+          nextProjects = [showcase, ...nextProjects];
+          saveStoredProject(showcase);
+        }
+        const showcaseTpl = buildTemplateFromProject(showcase);
+        const hasShowcaseTpl = nextTemplates.some((t) => t.id === showcaseTpl.id);
+        if (!hasShowcaseTpl) {
+          nextTemplates = [showcaseTpl, ...nextTemplates];
+          saveReferenceTemplate(showcaseTpl);
+        }
+        activeId = showcase.id;
+        try {
+          window.localStorage.setItem(SHOWCASE_SEEDED_KEY, '1');
+        } catch {
+          // ignore
+        }
+      }
+
+      if (nextProjects.length > 0) {
+        setProjects(nextProjects);
+        const lastId = activeId ?? getLastActiveProjectId();
+        const found = nextProjects.find((p) => p.id === lastId) ?? nextProjects[0];
         setActiveProjectId(found.id);
       } else {
         const canonical = createLivingProjectFromPreset('tropical-rainforest-lake');
@@ -153,7 +189,7 @@ export function LivingHyperframeStudio({
         setActiveProjectId(canonical.id);
         saveStoredProject(canonical);
       }
-      setSavedTemplates(templates);
+      setSavedTemplates(nextTemplates);
       setHydratedDb(true);
     });
     return () => {
@@ -183,28 +219,60 @@ export function LivingHyperframeStudio({
         prev.map((proj) => {
           if (proj.id !== activeProject.id) return proj;
           const merged: LivingProject = { ...proj, ...patch, updatedAt: Date.now() };
-          // Keep active aspect set synchronized when stages change without explicit aspectSets patch
+          // Keep both aspect sets synchronized when stages change without explicit aspectSets patch
           if (patch.stages && !patch.aspectSets) {
-            const sets = ensureDualAspectSets(merged);
-            const activeKey = merged.activeAspectSet ?? (merged.aspectRatio === '9:16' ? '9:16' : '16:9');
-            const otherKey = activeKey === '16:9' ? '9:16' : '16:9';
-            const otherStages = patch.stages.map((st, idx) => {
-              const prevOther = sets[otherKey].stages[idx];
+            const sets = ensureDualAspectSets(proj);
+            const next16 = patch.stages.map((st, idx) => {
+              const prev16 = sets['16:9'].stages[idx];
               return {
                 ...st,
-                imageSrc: prevOther?.imageSrc,
-                imageBytes: prevOther?.imageBytes,
-                imageWidth: prevOther?.imageWidth,
-                imageHeight: prevOther?.imageHeight,
-                drift: prevOther?.drift,
-                driftOverride: prevOther?.driftOverride,
+                imageSrc: st.imageSrc ?? prev16?.imageSrc,
+                imageBytes: st.imageBytes ?? prev16?.imageBytes,
+                imageWidth: st.imageWidth ?? prev16?.imageWidth,
+                imageHeight: st.imageHeight ?? prev16?.imageHeight,
+                drift: st.drift ?? prev16?.drift,
+                driftOverride: st.driftOverride ?? prev16?.driftOverride,
               };
             });
+            const next9 = patch.stages.map((st, idx) => {
+              const prev9 = sets['9:16'].stages[idx];
+              return {
+                ...st,
+                imageSrc: prev9?.imageSrc,
+                imageBytes: prev9?.imageBytes,
+                imageWidth: prev9?.imageWidth,
+                imageHeight: prev9?.imageHeight,
+                drift: prev9?.drift,
+                driftOverride: prev9?.driftOverride,
+              };
+            });
+            merged.stages = next16;
+            const radii16 =
+              sets['16:9'].emitter.radiiByStage.length === next16.length
+                ? sets['16:9'].emitter.radiiByStage
+                : createDefaultRadiiByStage(next16.length, '16:9');
+            const radii9 =
+              sets['9:16'].emitter.radiiByStage.length === next9.length
+                ? sets['9:16'].emitter.radiiByStage
+                : createDefaultRadiiByStage(next9.length, '9:16');
             merged.aspectSets = {
               ...sets,
-              [activeKey]: { ...sets[activeKey], stages: patch.stages },
-              [otherKey]: { ...sets[otherKey], stages: otherStages },
+              '16:9': {
+                ...sets['16:9'],
+                stages: next16,
+                emitter: { ...sets['16:9'].emitter, radiiByStage: radii16 },
+              },
+              '9:16': {
+                ...sets['9:16'],
+                stages: next9,
+                emitter: { ...sets['9:16'].emitter, radiiByStage: radii9 },
+              },
             };
+          } else if (patch.aspectSets && !patch.stages) {
+            const has16 = patch.aspectSets['16:9'].stages.some((s) => Boolean(s.imageSrc));
+            if (has16) {
+              merged.stages = patch.aspectSets['16:9'].stages;
+            }
           }
           return merged;
         })
@@ -238,7 +306,7 @@ export function LivingHyperframeStudio({
   );
 
   const handleCreateProject = useCallback((nextProject: LivingProject) => {
-    setProjects((prev) => [nextProject, ...prev]);
+    setProjects((prev) => [nextProject, ...prev.filter((p) => p.id !== nextProject.id)]);
     setActiveProjectId(nextProject.id);
     saveStoredProject(nextProject);
   }, []);
@@ -272,9 +340,13 @@ export function LivingHyperframeStudio({
           notify(parsed.error);
           return;
         }
-        handleCreateProject(parsed.project);
+        const imported: LivingProject = {
+          ...parsed.project,
+          id: `hf-v3-import-${Date.now()}`,
+        };
+        handleCreateProject(imported);
         setProjectsDrawerOpen(false);
-        notify(`Imported project "${parsed.project.title}".`);
+        notify(`Imported project "${imported.title}".`);
       } catch {
         notify('Unable to read backup file.');
       }

@@ -517,17 +517,26 @@ export function runLivingQaGate(project: LivingProject): LivingQaReport {
   const estimatedZipBytes =
     splitHtmlBytes + cssBytes + jsBytes + keyframesBytes + mobileKeyframesBytes + spriteBytes + maskBytes + 2400;
 
-  // Gate 1: Camera-Lock Drift Gate
-  const missingFrames = project.stages.filter((s) => !s.imageSrc).length;
-  const driftedStages = project.stages.slice(1).filter((s) => {
-    if (s.driftOverride) return false;
-    if (!s.drift) return false;
+  // Gate 1: Camera-Lock Drift Gate (audits primary 16:9 chain + any loaded native 9:16 plates)
+  const primaryStages = aspectSets['16:9'].stages;
+  const mobileStages = aspectSets['9:16'].stages;
+  const missingFrames = primaryStages.filter((s) => !s.imageSrc).length;
+  const loadedMobileStages = mobileStages.slice(1).filter((s) => Boolean(s.imageSrc));
+  const drifted16 = primaryStages.slice(1).filter((s) => {
+    if (s.driftOverride || !s.drift) return false;
     return s.drift.status === 'warning';
   });
-  const maxMae = project.stages.slice(1).reduce((m, s) => Math.max(m, s.drift?.mae ?? 0), 0);
-  const minCorr = project.stages
-    .slice(1)
-    .reduce((m, s) => Math.min(m, s.drift?.edgeCorrelation ?? 1), 1);
+  const drifted9 = loadedMobileStages.filter((s) => {
+    if (s.driftOverride || !s.drift) return false;
+    return s.drift.status === 'warning';
+  });
+  const auditedStages = [...primaryStages.slice(1), ...loadedMobileStages];
+  const maxMae = auditedStages.reduce((m, s) => Math.max(m, s.drift?.mae ?? 0), 0);
+  const minCorr = auditedStages.reduce((m, s) => Math.min(m, s.drift?.edgeCorrelation ?? 1), 1);
+  const driftLabels = [
+    ...drifted16.map((s) => `16:9 ${s.label}`),
+    ...drifted9.map((s) => `9:16 ${s.label}`),
+  ];
 
   const gate1: LivingQaCheck =
     missingFrames > 0
@@ -535,16 +544,16 @@ export function runLivingQaGate(project: LivingProject): LivingQaReport {
           id: 'camera-lock',
           title: 'Camera-Lock Drift Gate',
           status: 'fail',
-          metric: `${project.stages.length - missingFrames}/${project.stages.length} frames`,
-          detail: `Upload all ${project.stages.length} keyframes in Step 4 so drift metrics can verify geometry lock.`,
+          metric: `${primaryStages.length - missingFrames}/${primaryStages.length} frames`,
+          detail: `Upload all ${primaryStages.length} 16:9 keyframes in Step 4 so drift metrics can verify geometry lock.`,
         }
-      : driftedStages.length > 0
+      : driftLabels.length > 0
         ? {
             id: 'camera-lock',
             title: 'Camera-Lock Drift Gate',
             status: 'warn',
             metric: `MAE ${maxMae.toFixed(1)} · Corr ${minCorr.toFixed(3)}`,
-            detail: `${driftedStages.map((s) => s.label).join(', ')} exceeded MAE < 10 / Corr > 0.88. Re-roll or approve override.`,
+            detail: `${driftLabels.join(', ')} exceeded MAE < 10 / Corr > 0.88. Re-roll or approve override.`,
             fixAction: 'override-drift',
             fixLabel: 'Approve Drift Override',
           }
@@ -553,7 +562,10 @@ export function runLivingQaGate(project: LivingProject): LivingQaReport {
             title: 'Camera-Lock Drift Gate',
             status: 'pass',
             metric: `MAE ${maxMae.toFixed(2)} · Corr ${minCorr.toFixed(4)}`,
-            detail: 'All locked-camera stages align cleanly with KF1 within tolerance.',
+            detail:
+              loadedMobileStages.length > 0
+                ? 'All locked-camera 16:9 & 9:16 stages align cleanly with KF1 within tolerance.'
+                : 'All locked-camera stages align cleanly with KF1 within tolerance.',
           };
 
   // Gate 2: Mask Separation Moat / 2.5D Occlusion Gate
@@ -567,12 +579,12 @@ export function runLivingQaGate(project: LivingProject): LivingQaReport {
   const moatOk = hasMask && project.mask.waterMoatPx >= 4;
 
   const gate2: LivingQaCheck =
-    isVfxGenre && hasOcclusion && !hasMask
+    isVfxGenre && hasOcclusion
       ? {
           id: 'mask-moat',
           title: 'Mask Separation & 2.5D Occlusion Gate',
           status: 'pass',
-          metric: `${aspectSets['16:9'].occlusionPolygon.length}v polygon · ${(aspectSets['16:9'].occlusionFeatherPx ?? 2.5).toFixed(1)}px blur`,
+          metric: `16:9 ${aspectSets['16:9'].occlusionPolygon.length}v · 9:16 ${aspectSets['9:16'].occlusionPolygon.length}v · ${(aspectSets['16:9'].occlusionFeatherPx ?? 2.5).toFixed(1)}px blur`,
           detail:
             'Foreground subject occlusion polygon uses destination-out blur feather with zero visible outline stroke.',
         }

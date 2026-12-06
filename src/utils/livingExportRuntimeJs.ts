@@ -843,16 +843,33 @@ export function buildLivingRuntimeJs(
     }
 
     if (CFG.falling.enabled) {
-      const litRGB = lerpColor([108, 182, 72], [228, 198, 84], progress);
-      const darkRGB = lerpColor([36, 94, 42], [92, 114, 40], progress);
+      const kind = CFG.falling.kind || 'leaves';
+      const litRGB =
+        kind === 'petals'
+          ? lerpColor([255, 198, 222], [255, 224, 212], progress)
+          : kind === 'embers'
+            ? lerpColor([255, 184, 92], [255, 232, 162], progress)
+            : lerpColor([108, 182, 72], [228, 198, 84], progress);
+      const darkRGB =
+        kind === 'petals'
+          ? lerpColor([218, 128, 168], [232, 152, 166], progress)
+          : kind === 'embers'
+            ? lerpColor([245, 108, 42], [255, 148, 56], progress)
+            : lerpColor([36, 94, 42], [92, 114, 40], progress);
       for (let i = 0; i < leaves.length; i++) {
         const lf = leaves[i];
-        lf.ny += lf.vy * CFG.falling.speed * dt;
+        lf.ny += lf.vy * CFG.falling.speed * dt * (kind === 'embers' ? -0.55 : 1);
         lf.nx += (lf.vx * (0.75 + wind * 0.45) + Math.sin(t * lf.swayFreq + lf.phase) * lf.swayAmp) * dt;
         lf.rot += lf.rotSpeed * dt;
-        if (lf.ny > 1.05 || lf.nx < -0.05 || lf.nx > 1.05) { leaves[i] = spawnLeaf(lf.isSoft, false); continue; }
+        if (lf.ny > 1.05 || lf.ny < -0.05 || lf.nx < -0.05 || lf.nx > 1.05) { leaves[i] = spawnLeaf(lf.isSoft, false); continue; }
         const x = ax(lf.nx) + parallax * ascale(lf.isSoft ? 20 : 12), y = ay(lf.ny), s = ascale(lf.size);
-        fxCtx.save(); fxCtx.translate(x, y); fxCtx.rotate(lf.rot);
+        fxCtx.save(); fxCtx.translate(x, y);
+        if (kind === 'snow' || kind === 'embers') {
+          const r = s * (kind === 'snow' ? 0.55 : 0.45);
+          fxCtx.fillStyle = kind === 'snow' ? 'rgba(240,248,255,' + lf.alpha + ')' : 'rgba(' + litRGB[0] + ',' + litRGB[1] + ',' + litRGB[2] + ',' + lf.alpha + ')';
+          fxCtx.beginPath(); fxCtx.arc(0, 0, r, 0, Math.PI * 2); fxCtx.fill(); fxCtx.restore(); continue;
+        }
+        fxCtx.rotate(lf.rot);
         fxCtx.scale(1, 0.28 + 0.72 * Math.abs(Math.cos(t * lf.flipSpeed + lf.phase)));
         const grad = fxCtx.createLinearGradient(-s, -s * 0.45, s, s * 0.45);
         grad.addColorStop(0, 'rgba(' + darkRGB[0] + ',' + darkRGB[1] + ',' + darkRGB[2] + ',' + lf.alpha + ')');

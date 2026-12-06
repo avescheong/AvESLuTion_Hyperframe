@@ -89,10 +89,16 @@ export function Step8QaExport({
 
   const handleAutoFix = (action: LivingQaCheck['fixAction']) => {
     if (action === 'override-drift') {
+      const approved16 = aspectSets['16:9'].stages.map((s) => ({ ...s, driftOverride: true }));
+      const approved9 = aspectSets['9:16'].stages.map((s) => ({ ...s, driftOverride: true }));
       onUpdateProject({
-        stages: project.stages.map((s) => ({ ...s, driftOverride: true })),
+        stages: approved16,
+        aspectSets: {
+          '16:9': { ...aspectSets['16:9'], stages: approved16 },
+          '9:16': { ...aspectSets['9:16'], stages: approved9 },
+        },
       });
-      onNotify('Approved drift override for production export.');
+      onNotify('Approved drift override across 16:9 and 9:16 chains for production export.');
     } else if (action === 'apply-moat') {
       onUpdateProject({
         mask: { ...project.mask, waterMoatPx: 6, moatVerified: true },
@@ -239,7 +245,7 @@ export function Step8QaExport({
               </span>
             </div>
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-              {desktopStages.slice(0, 4).map((st, idx) => (
+              {desktopStages.map((st, idx) => (
                 <div
                   key={`qa-16-${idx}`}
                   className="rounded-md overflow-hidden border border-slate-200 dark:border-slate-800 bg-slate-900"
@@ -262,7 +268,13 @@ export function Step8QaExport({
                   </div>
                   <div className="px-1.5 py-1 flex items-center justify-between text-[10px] font-mono text-slate-300">
                     <span className="truncate">{st.label}</span>
-                    <span className="text-emerald-400 shrink-0">
+                    <span
+                      className={`shrink-0 ${
+                        idx > 0 && st.drift?.status === 'warning' && !st.driftOverride
+                          ? 'text-amber-400'
+                          : 'text-emerald-400'
+                      }`}
+                    >
                       {idx === 0 ? 'LOCK' : st.drift ? `${st.drift.mae.toFixed(1)}` : '—'}
                     </span>
                   </div>
@@ -283,7 +295,7 @@ export function Step8QaExport({
               </span>
             </div>
             <div className="grid grid-cols-4 gap-2">
-              {mobileStages.slice(0, 4).map((st, idx) => {
+              {mobileStages.map((st, idx) => {
                 const fallbackSrc = desktopStages[idx]?.imageSrc;
                 const displaySrc = st.imageSrc || fallbackSrc;
                 return (
@@ -307,8 +319,23 @@ export function Step8QaExport({
                         {st.imageSrc ? `9:16` : `CROP`}
                       </span>
                     </div>
-                    <div className="px-1.5 py-1 flex items-center justify-between text-[10px] font-mono text-slate-300">
+                    <div className="px-1.5 py-1 flex items-center justify-between gap-1 text-[10px] font-mono text-slate-300">
                       <span className="truncate">{st.label}</span>
+                      <span
+                        className={`shrink-0 ${
+                          idx > 0 && st.drift?.status === 'warning' && !st.driftOverride
+                            ? 'text-amber-400'
+                            : 'text-emerald-400'
+                        }`}
+                      >
+                        {st.imageSrc
+                          ? idx === 0
+                            ? 'LOCK'
+                            : st.drift
+                              ? `${st.drift.mae.toFixed(1)}`
+                              : 'OK'
+                          : 'CROP'}
+                      </span>
                     </div>
                   </div>
                 );

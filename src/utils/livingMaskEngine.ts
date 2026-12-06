@@ -357,9 +357,29 @@ export function interpolateStageRadius(
   return Math.max(0.02, r0 + (r1 - r0) * localT);
 }
 
+let cachedOcclusionCanvas: HTMLCanvasElement | null = null;
+let cachedOcclusionKey = '';
+
+function buildOcclusionCacheKey(
+  width: number,
+  height: number,
+  polygon: Array<[number, number]>,
+  blurVal: number,
+  brushOverlay?: HTMLCanvasElement | HTMLImageElement | null
+): string {
+  const polyStr = polygon.map(([x, y]) => `${x.toFixed(4)},${y.toFixed(4)}`).join(';');
+  const brushKey = brushOverlay
+    ? brushOverlay instanceof HTMLImageElement
+      ? brushOverlay.src.slice(0, 64)
+      : `canvas:${brushOverlay.width}x${brushOverlay.height}`
+    : '';
+  return `${width}x${height}|${blurVal.toFixed(1)}|${polyStr}|${brushKey}`;
+}
+
 /**
  * Punches out the foreground subject occlusion silhouette from an offscreen VFX canvas
  * using `destination-out` + `blur(featherPx)` with ZERO visible outline stroke.
+ * Caches the pre-feathered silhouette offscreen so blur() never runs per-frame at 60 FPS.
  */
 export function applyOcclusionMaskToCanvas(
   fxCtx: CanvasRenderingContext2D,
@@ -374,6 +394,52 @@ export function applyOcclusionMaskToCanvas(
   if (!hasPoly && !hasBrush) return;
 
   const blurVal = Math.max(0, Math.min(12, Number.isFinite(featherPx) ? featherPx : 2.5));
+
+  // Fast cached path in browser environments (avoids per-frame Canvas2D Gaussian blur stall)
+  if (typeof document !== 'undefined' && width > 0 && height > 0) {
+    const key = buildOcclusionCacheKey(width, height, hasPoly ? polygon : [], blurVal, brushOverlay);
+    if (!cachedOcclusionCanvas) {
+      cachedOcclusionCanvas = document.createElement('canvas');
+    }
+    if (cachedOcclusionKey !== key || cachedOcclusionCanvas.width !== width || cachedOcclusionCanvas.height !== height) {
+      cachedOcclusionCanvas.width = width;
+      cachedOcclusionCanvas.height = height;
+      const mCtx = cachedOcclusionCanvas.getContext('2d');
+      if (mCtx) {
+        mCtx.clearRect(0, 0, width, height);
+        if (blurVal > 0 && 'filter' in mCtx) {
+          mCtx.filter = `blur(${blurVal.toFixed(1)}px)`;
+        }
+        mCtx.fillStyle = '#000000';
+        if (hasPoly) {
+          mCtx.beginPath();
+          polygon.forEach(([nx, ny], idx) => {
+            const x = nx * width;
+            const y = ny * height;
+            if (idx === 0) mCtx.moveTo(x, y);
+            else mCtx.lineTo(x, y);
+          });
+          mCtx.closePath();
+          mCtx.fill(); // Fill ONLY — NEVER stroke() so zero colored outline appears around the subject
+        }
+        if (brushOverlay) {
+          mCtx.drawImage(brushOverlay, 0, 0, width, height);
+        }
+        if ('filter' in mCtx) {
+          mCtx.filter = 'none';
+        }
+        cachedOcclusionKey = key;
+      }
+    }
+
+    fxCtx.save();
+    fxCtx.globalCompositeOperation = 'destination-out';
+    fxCtx.drawImage(cachedOcclusionCanvas, 0, 0);
+    fxCtx.restore();
+    return;
+  }
+
+  // Direct fallback (headless/non-DOM contexts)
   fxCtx.save();
   fxCtx.globalCompositeOperation = 'destination-out';
   if (blurVal > 0 && 'filter' in fxCtx) {
@@ -390,7 +456,7 @@ export function applyOcclusionMaskToCanvas(
       else fxCtx.lineTo(x, y);
     });
     fxCtx.closePath();
-    fxCtx.fill(); // Fill ONLY — NEVER stroke() so zero colored outline appears around the subject
+    fxCtx.fill();
   }
 
   if (brushOverlay) {
@@ -402,4 +468,5 @@ export function applyOcclusionMaskToCanvas(
   }
   fxCtx.restore();
 }
+
 

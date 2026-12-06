@@ -5,6 +5,7 @@ import {
   FX_MOOD_PRESETS,
   createCustomLivingProject,
   createLivingProjectFromPreset,
+  createShowcaseMasterpieceProject,
   ensureDualAspectSets,
   getReferenceMaskForPreset,
   redistributeScrollPercents,
@@ -294,8 +295,9 @@ test('Production Split Export, 5 Pre-Flight QA Gates, and generated JS syntax pa
 
 test('Canonical Reference #2 (Nordic Fjord Sanctuary) loads with Nordic WebP assets, Nordic mask, snow FX, and 5/5 QA pass', () => {
   const canonicals = CURATED_CATALOG.filter((p) => p.isCanonical);
-  assert.equal(canonicals.length, 2);
+  assert.equal(canonicals.length, 3);
   assert.equal(canonicals[1].id, 'nordic-fjord-sanctuary');
+  assert.equal(canonicals[2].id, 'scifi-rune-portal-v3');
 
   const nordic = createLivingProjectFromPreset('nordic-fjord-sanctuary');
   assert.equal(nordic.stages.length, 4);
@@ -517,6 +519,111 @@ test('Phase 4 v3.0: Unified 16:9|9:16 export runtime compiles cleanly, enforces 
   assert.equal(standaloneZip[1], 0x4b);
   assert.equal(standaloneZip[2], 0x03);
   assert.equal(standaloneZip[3], 0x04);
+});
+
+test('Verified Reference #3 Sci-Fi Sacred Rune Portal ships native 16:9 + 9:16 plates and passes 5/5 QA out of the box', () => {
+  const ref3 = createLivingProjectFromPreset('scifi-rune-portal-v3');
+  assert.equal(ref3.progressionMode, 'additive-layers');
+  assert.equal(ref3.stages.length, 4);
+  assert.ok(ref3.stages.every((s) => Boolean(s.imageSrc?.includes('scifi_portal_16x9_'))));
+  assert.ok(
+    ref3.aspectSets?.['9:16'].stages.every((s) => Boolean(s.imageSrc?.includes('scifi_portal_9x16_')))
+  );
+  assert.ok((ref3.aspectSets?.['16:9'].occlusionPolygon.length ?? 0) >= 9);
+  assert.ok((ref3.aspectSets?.['9:16'].occlusionPolygon.length ?? 0) >= 9);
+
+  const qa = runLivingQaGate(ref3);
+  assert.equal(qa.readyToShip, true);
+  assert.equal(qa.passCount, 5);
+});
+
+test('Dual-aspect QA Gate 1 catches 9:16 drift warnings and passes after dual-set driftOverride approval', () => {
+  const ref3 = createLivingProjectFromPreset('scifi-rune-portal-v3');
+  assert.ok(ref3.aspectSets);
+  ref3.aspectSets['9:16'].stages[3] = {
+    ...ref3.aspectSets['9:16'].stages[3],
+    drift: {
+      mae: 14.8,
+      edgeCorrelation: 0.81,
+      status: 'warning',
+      auditedAt: Date.now(),
+      source: 'computed',
+    },
+    driftOverride: false,
+  };
+
+  const warned = runLivingQaGate(ref3);
+  assert.equal(warned.checks[0].status, 'warn');
+  assert.ok(warned.checks[0].detail.includes('9:16 Full Portal'));
+
+  ref3.aspectSets['9:16'].stages[3].driftOverride = true;
+  const approved = runLivingQaGate(ref3);
+  assert.equal(approved.checks[0].status, 'pass');
+  assert.equal(approved.passCount, 5);
+});
+
+test('buildTemplateFromProject and createLivingProjectFromTemplate preserve independent 16:9 & 9:16 plates, occlusion, emitter, and tactile config', () => {
+  const ref3 = createLivingProjectFromPreset('scifi-rune-portal-v3');
+  assert.ok(ref3.aspectSets);
+  ref3.aspectSets['16:9'].emitter.x = 0.39;
+  ref3.aspectSets['9:16'].emitter.y = 0.41;
+
+  const tpl = buildTemplateFromProject(ref3);
+  const restored = createLivingProjectFromTemplate(tpl);
+
+  assert.equal(restored.progressionMode, 'additive-layers');
+  assert.equal(restored.aspectSets?.['16:9'].stages[0].imageSrc, ref3.aspectSets['16:9'].stages[0].imageSrc);
+  assert.equal(restored.aspectSets?.['9:16'].stages[0].imageSrc, ref3.aspectSets['9:16'].stages[0].imageSrc);
+  assert.notEqual(
+    restored.aspectSets?.['16:9'].stages[0].imageSrc,
+    restored.aspectSets?.['9:16'].stages[0].imageSrc
+  );
+  assert.equal(restored.aspectSets?.['16:9'].emitter.x, 0.39);
+  assert.equal(restored.aspectSets?.['9:16'].emitter.y, 0.41);
+  assert.equal(restored.tactile?.gravityChargeVortex, true);
+});
+
+test('All-Features Showcase Job (Celestial Sunken Observatory) combines dual-aspect plates, RGB mask, 2.5D occlusion, custom sprites, hybrid VFX, tactile runtime, and passes 5/5 QA', () => {
+  const showcase = createShowcaseMasterpieceProject();
+  assert.equal(showcase.title, 'Celestial Sunken Observatory');
+  assert.equal(showcase.progressionMode, 'additive-layers');
+  assert.equal(showcase.aspectSets?.['16:9'].stages.length, 4);
+  assert.equal(showcase.aspectSets?.['9:16'].stages.length, 4);
+  assert.ok(showcase.aspectSets?.['16:9'].stages.every((s) => s.imageSrc?.includes('astral_16x9_')));
+  assert.ok(showcase.aspectSets?.['9:16'].stages.every((s) => s.imageSrc?.includes('astral_9x16_')));
+  assert.ok(showcase.mask.maskDataUrl?.includes('astral_observatory_motion_mask.png'));
+  assert.equal(showcase.mask.moatVerified, true);
+  assert.ok((showcase.aspectSets?.['16:9'].occlusionPolygon.length ?? 0) >= 8);
+  assert.ok((showcase.aspectSets?.['9:16'].occlusionPolygon.length ?? 0) >= 8);
+  assert.equal(showcase.fx.falling.kind, 'petals');
+  assert.equal(showcase.fx.spriteEmitter?.enabled, true);
+  assert.equal(showcase.fx.spriteEmitter?.sprites.length, 2);
+  assert.equal(showcase.fx.energyPack?.enabled, true);
+  assert.equal(showcase.tactile?.gravityChargeVortex, true);
+  assert.equal(showcase.tactile?.beforeAfterWipe, true);
+  assert.equal(showcase.tactile?.webAudioSynth, true);
+
+  const qa = runLivingQaGate(showcase);
+  assert.equal(qa.readyToShip, true);
+  assert.equal(qa.passCount, 5);
+  assert.equal(qa.totalCount, 5);
+  assert.ok(qa.splitHtmlBytes < 100 * 1024);
+
+  const js = generateLivingJs(showcase);
+  assert.doesNotThrow(() => new Function(js));
+  assert.ok(js.includes('astral_observatory_motion_mask') || js.includes('motion_mask.png'));
+
+  const backup = parseProjectBackup(serializeProjectBackup(showcase));
+  assert.equal(backup.ok, true);
+  if (backup.ok) {
+    assert.equal(backup.project.fx.spriteEmitter?.sprites.length, 2);
+    assert.equal(backup.project.mask.maskDataUrl, showcase.mask.maskDataUrl);
+  }
+
+  const tpl = buildTemplateFromProject(showcase);
+  const reloaded = createLivingProjectFromTemplate(tpl);
+  assert.equal(reloaded.aspectSets?.['9:16'].stages.length, 4);
+  assert.equal(runLivingQaGate(reloaded).passCount, 5);
 });
 
 

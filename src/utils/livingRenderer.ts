@@ -10,6 +10,10 @@ import {
   triggerSupernovaShatterWave,
   type VfxSimulationState,
 } from './vfxPhysics';
+import {
+  createDefaultEnergyVfxPack,
+  createDefaultSpriteEmitter,
+} from './livingCatalog';
 
 export function getUnifiedWindGust(
   t: number,
@@ -200,6 +204,8 @@ export class LivingHyperframeRenderer {
   private vfxState: VfxSimulationState;
   private spriteImages: Array<HTMLImageElement | null> = [];
   private loadedSpriteUrls: string[] = [];
+  private occlusionBrushImg: HTMLImageElement | null = null;
+  private loadedOcclusionBrushUrl: string | null = null;
   private gl: WebGLRenderingContext | null = null;
   private prog: WebGLProgram | null = null;
   private locs: Record<string, WebGLUniformLocation | null> = {};
@@ -207,6 +213,7 @@ export class LivingHyperframeRenderer {
   private maskTex: WebGLTexture | null = null;
   private fallbackCtx: CanvasRenderingContext2D | null = null;
   private useWebGL = false;
+  private isSoftwareGl = false;
 
   private images: (HTMLImageElement | null)[] = [];
   private loadedSrcs: string[] = [];
@@ -218,6 +225,7 @@ export class LivingHyperframeRenderer {
   private smoothMouseX = 0;
   private lastNow = 0;
   private rafId: number | null = null;
+  private paceTimerId: number | null = null;
   private destroyed = false;
 
   private clouds: CloudEntity[] = [];
@@ -247,6 +255,7 @@ export class LivingHyperframeRenderer {
     this.resize();
     this.syncAssets(initialConfig.keyframeSources, initialConfig.maskSource);
     this.syncSpriteImages();
+    this.syncOcclusionBrush();
     this.lastNow = performance.now();
     this.rafId = requestAnimationFrame(this.loop);
   }
@@ -403,6 +412,20 @@ export class LivingHyperframeRenderer {
       gl.uniform1i(this.locs.uKfB, 1);
       gl.uniform1i(this.locs.uMask, 2);
 
+      try {
+        const dbg = gl.getExtension('WEBGL_debug_renderer_info');
+        const rendererStr = String(
+          dbg
+            ? gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL)
+            : gl.getParameter(gl.RENDERER) || ''
+        );
+        this.isSoftwareGl = /SwiftShader|llvmpipe|Software|Mesa OffScreen|Microsoft Basic Render/i.test(
+          rendererStr
+        );
+      } catch {
+        this.isSoftwareGl = false;
+      }
+
       this.useWebGL = true;
       return true;
     } catch {
@@ -517,10 +540,29 @@ export class LivingHyperframeRenderer {
     });
   }
 
+  private syncOcclusionBrush() {
+    const brushUrl = this.config.aspectSet?.occlusionBrushDataUrl || null;
+    if (brushUrl === this.loadedOcclusionBrushUrl) return;
+    this.loadedOcclusionBrushUrl = brushUrl;
+    if (!brushUrl) {
+      this.occlusionBrushImg = null;
+      return;
+    }
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.onload = () => {
+      if (this.loadedOcclusionBrushUrl === brushUrl) {
+        this.occlusionBrushImg = img;
+      }
+    };
+    img.src = brushUrl;
+  }
+
   public updateConfig(next: LivingRendererConfig) {
     this.config = next;
     this.syncAssets(next.keyframeSources, next.maskSource);
     this.syncSpriteImages();
+    this.syncOcclusionBrush();
   }
 
   public triggerSupernovaWave() {
@@ -546,7 +588,7 @@ export class LivingHyperframeRenderer {
 
   public resize() {
     const rect = this.glCanvas.getBoundingClientRect();
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const dpr = this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 2);
     const w = Math.max(1, Math.round(rect.width || this.glCanvas.clientWidth || 640));
     const h = Math.max(1, Math.round(rect.height || this.glCanvas.clientHeight || 360));
     const cw = Math.round(w * dpr);
@@ -979,13 +1021,13 @@ export class LivingHyperframeRenderer {
     }
 
     // 7. v3.0 Sprite Pack Shatter Physics & Energy VFX Pack (2.5D Foreground Occluded)
-    const spriteCfg = fx.spriteEmitter;
-    const energyCfg = fx.energyPack;
-    if ((spriteCfg?.enabled || energyCfg?.enabled) && this.config.aspectSet) {
+    const spriteCfg = fx.spriteEmitter ?? createDefaultSpriteEmitter(false);
+    const energyCfg = fx.energyPack ?? createDefaultEnergyVfxPack(false);
+    if ((spriteCfg.enabled || energyCfg.enabled) && this.config.aspectSet) {
       if (!this.vfxOffscreen && typeof document !== 'undefined') {
         this.vfxOffscreen = document.createElement('canvas');
       }
-      if (this.vfxOffscreen && spriteCfg && energyCfg) {
+      if (this.vfxOffscreen) {
         const res = stepVfxSimulation(
           this.vfxState,
           dt,
@@ -1010,7 +1052,8 @@ export class LivingHyperframeRenderer {
           energyCfg,
           this.spriteImages,
           res.activeRadius,
-          this.config.chargeLevel ?? 0
+          this.config.chargeLevel ?? 0,
+          this.occlusionBrushImg
         );
       }
     }
@@ -1032,11 +1075,24 @@ export class LivingHyperframeRenderer {
     this.renderBase(t, this.config.progress, wind);
     this.renderFx(t, dt, this.config.progress, wind, -this.smoothMouseX);
 
-    this.rafId = requestAnimationFrame(this.loop);
+    if (this.isSoftwareGl) {
+      this.paceTimerId = window.setTimeout(() => {
+        this.paceTimerId = null;
+        if (!this.destroyed) {
+          this.rafId = requestAnimationFrame(this.loop);
+        }
+      }, 40);
+    } else {
+      this.rafId = requestAnimationFrame(this.loop);
+    }
   };
 
   public destroy() {
     this.destroyed = true;
+    if (this.paceTimerId !== null) {
+      clearTimeout(this.paceTimerId);
+      this.paceTimerId = null;
+    }
     if (this.rafId !== null) {
       cancelAnimationFrame(this.rafId);
       this.rafId = null;
