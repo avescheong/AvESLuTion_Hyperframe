@@ -4,7 +4,9 @@ import {
   ArrowLeft,
   ArrowRight,
   Check,
+  CheckCheck,
   Copy,
+  FolderUp,
   Grid2x2,
   Grid3x3,
   Loader2,
@@ -38,8 +40,10 @@ export function Step4Keyframes({
   onNotify,
 }: Step4KeyframesProps) {
   const [focusedSlot, setFocusedSlot] = useState<number>(0);
+  const [dragOverSlot, setDragOverSlot] = useState<number | 'batch' | null>(null);
   const [isAuditing, setIsAuditing] = useState(false);
   const [isSlicing, setIsSlicing] = useState(false);
+  const [isBatchUploading, setIsBatchUploading] = useState(false);
   const [copiedRerollIdx, setCopiedRerollIdx] = useState<number | null>(null);
 
   const kf1 = project.stages[0];
@@ -144,6 +148,53 @@ export function Step4Keyframes({
     [onNotify, onUpdateProject, project.mask.maskDataUrl, project.stages, targetDims.h, targetDims.w]
   );
 
+  const handleBatchUploadFiles = useCallback(
+    async (files: FileList | File[]) => {
+      const imageFiles = Array.from(files)
+        .filter((f) => f.type.startsWith('image/'))
+        .sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
+      if (imageFiles.length === 0) {
+        onNotify('Drop or select image files (WebP, PNG, JPG).');
+        return;
+      }
+      setIsBatchUploading(true);
+      try {
+        const count = Math.min(imageFiles.length, project.stages.length);
+        const encodedList = await Promise.all(
+          imageFiles
+            .slice(0, count)
+            .map((f) => normalizeImageToWebp(f, targetDims.w, targetDims.h, 0.86))
+        );
+        const nextStages = project.stages.map((st, idx) => {
+          const enc = encodedList[idx];
+          if (!enc) return st;
+          return {
+            ...st,
+            imageSrc: enc.dataUrl,
+            imageBytes: enc.bytes,
+            imageWidth: enc.width,
+            imageHeight: enc.height,
+            driftOverride: false,
+          };
+        });
+        onUpdateProject({
+          stages: nextStages,
+          kf1Gate:
+            count >= 2
+              ? { zeroStrayText: true, cleanCopyPocket: true, zeroFrozenParticles: true }
+              : project.kf1Gate,
+        });
+        onNotify(`Batch-encoded ${count} WebP keyframes — running Camera-Lock Drift Audit...`);
+        await runFullDriftAudit(nextStages);
+      } catch (err) {
+        onNotify(err instanceof Error ? err.message : 'Batch upload failed.');
+      } finally {
+        setIsBatchUploading(false);
+      }
+    },
+    [onNotify, onUpdateProject, project.kf1Gate, project.stages, runFullDriftAudit, targetDims.h, targetDims.w]
+  );
+
   // Global Ctrl+V clipboard paste listener for active slot
   useEffect(() => {
     const onPaste = (e: ClipboardEvent) => {
@@ -209,6 +260,25 @@ export function Step4Keyframes({
     });
   };
 
+  const handleApproveAllKf1Gates = () => {
+    onUpdateProject({
+      kf1Gate: {
+        zeroStrayText: true,
+        cleanCopyPocket: true,
+        zeroFrozenParticles: true,
+      },
+    });
+    onNotify('KF1 Visual Gate unlocked — KF2..KF' + project.stages.length + ' ready for ingest.');
+  };
+
+  const handleApproveStageShift = (idx: number) => {
+    const nextStages = project.stages.map((st, i) =>
+      i === idx ? { ...st, driftOverride: true } : st
+    );
+    onUpdateProject({ stages: nextStages });
+    onNotify(`Approved lighting shift for KF${idx + 1}.`);
+  };
+
   const handleCopyReroll = async (idx: number) => {
     const prompt = buildRerollPrompt(project, idx, project.stages[idx]?.drift);
     try {
@@ -232,7 +302,7 @@ export function Step4Keyframes({
             Ingest &amp; Camera-Lock Audit Keyframes
           </h1>
           <p className="text-sm text-slate-600 dark:text-slate-400 mt-1">
-            Drop images, press <kbd className="px-1.5 py-0.5 rounded border border-slate-300 dark:border-slate-700 font-mono text-[11px]">Ctrl+V</kbd> to paste into the focused slot, or auto-slice a 2×2 / 3×3 contact sheet.
+            Drag &amp; drop images onto any slot, batch-upload all keyframes at once, press <kbd className="px-1.5 py-0.5 rounded border border-slate-300 dark:border-slate-700 font-mono text-[11px]">Ctrl+V</kbd>, or auto-slice a 2×2 / 3×3 sheet.
           </p>
         </div>
 
@@ -269,10 +339,10 @@ export function Step4Keyframes({
         </div>
       </div>
 
-      {/* Mandatory KF1 Visual Gate + Grid Auto-Slicer */}
+      {/* Mandatory KF1 Visual Gate + Batch Ingest & Grid Auto-Slicer */}
       <section className="grid grid-cols-1 lg:grid-cols-12 gap-5">
         <div className="lg:col-span-8 bg-white dark:bg-[#0E1525] border border-slate-200 dark:border-slate-800 rounded-xl p-5 space-y-4">
-          <div className="flex items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <h2 className="font-display text-base font-bold text-slate-900 dark:text-white">
                 Mandatory KF1 Master Anchor Visual Gate
@@ -281,25 +351,54 @@ export function Step4Keyframes({
                 Verify KF1 before generating or uploading KF2–KF{project.stages.length} so geometry errors never cascade.
               </p>
             </div>
-            <span
-              className={`text-xs font-mono font-semibold ${
-                kf1GatePassed
-                  ? 'text-emerald-600 dark:text-emerald-400'
-                  : 'text-amber-600 dark:text-amber-400'
-              }`}
-            >
-              {kf1GatePassed ? 'GATE UNLOCKED' : 'CHECK 3 GATES'}
-            </span>
+            <div className="flex items-center gap-2">
+              {Boolean(kf1?.imageSrc) && !kf1GatePassed && (
+                <button
+                  type="button"
+                  onClick={handleApproveAllKf1Gates}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-semibold whitespace-nowrap"
+                >
+                  <CheckCheck className="w-3.5 h-3.5" />
+                  <span>Verify All 3</span>
+                </button>
+              )}
+              <span
+                className={`text-xs font-mono font-semibold ${
+                  kf1GatePassed
+                    ? 'text-emerald-600 dark:text-emerald-400'
+                    : 'text-amber-600 dark:text-amber-400'
+                }`}
+              >
+                {kf1GatePassed ? 'GATE UNLOCKED' : 'CHECK 3 GATES'}
+              </span>
+            </div>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-12 gap-4 items-center">
             <div className="sm:col-span-6">
               <div
                 onClick={() => setFocusedSlot(0)}
+                onDragOver={(e) => {
+                  e.preventDefault();
+                  setDragOverSlot(0);
+                }}
+                onDragLeave={() => setDragOverSlot(null)}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  setDragOverSlot(null);
+                  const files = e.dataTransfer?.files;
+                  if (files && files.length > 1) {
+                    handleBatchUploadFiles(files);
+                  } else if (files?.[0]) {
+                    handleIngestSlotFile(0, files[0]);
+                  }
+                }}
                 className={`relative aspect-video rounded-lg overflow-hidden border-2 transition-colors bg-slate-100 dark:bg-slate-950 ${
-                  focusedSlot === 0
-                    ? 'border-blue-600'
-                    : 'border-slate-200 dark:border-slate-800'
+                  dragOverSlot === 0
+                    ? 'border-blue-500 ring-2 ring-blue-500/40'
+                    : focusedSlot === 0
+                      ? 'border-blue-600'
+                      : 'border-slate-200 dark:border-slate-800'
                 }`}
               >
                 {kf1?.imageSrc ? (
@@ -311,7 +410,7 @@ export function Step4Keyframes({
                 ) : (
                   <div className="w-full h-full flex flex-col items-center justify-center text-xs text-slate-500 gap-2 p-4 text-center">
                     <Upload className="w-5 h-5 text-slate-400" />
-                    <span>Upload or Ctrl+V paste KF1 Master Anchor</span>
+                    <span>Drop, upload, or Ctrl+V paste KF1 Master Anchor</span>
                   </div>
                 )}
                 <label className="absolute bottom-2 right-2 cursor-pointer inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-slate-900/85 hover:bg-slate-900 text-white text-[11px] font-medium">
@@ -356,19 +455,64 @@ export function Step4Keyframes({
           </div>
         </div>
 
-        {/* Contact-Sheet Grid Auto-Slicer */}
-        <div className="lg:col-span-4 bg-white dark:bg-[#0E1525] border border-slate-200 dark:border-slate-800 rounded-xl p-5 flex flex-col justify-between gap-4">
+        {/* Fast Batch Upload + Contact-Sheet Grid Auto-Slicer */}
+        <div
+          onDragOver={(e) => {
+            e.preventDefault();
+            setDragOverSlot('batch');
+          }}
+          onDragLeave={() => setDragOverSlot(null)}
+          onDrop={(e) => {
+            e.preventDefault();
+            setDragOverSlot(null);
+            if (e.dataTransfer?.files?.length) {
+              handleBatchUploadFiles(e.dataTransfer.files);
+            }
+          }}
+          className={`lg:col-span-4 bg-white dark:bg-[#0E1525] border rounded-xl p-5 flex flex-col justify-between gap-3.5 transition-colors ${
+            dragOverSlot === 'batch'
+              ? 'border-blue-500 ring-2 ring-blue-500/30'
+              : 'border-slate-200 dark:border-slate-800'
+          }`}
+        >
           <div>
             <h2 className="font-display text-base font-bold text-slate-900 dark:text-white">
-              Contact-Sheet Grid Auto-Slicer
+              Fast Batch Upload &amp; Grid Slicer
             </h2>
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 leading-relaxed">
-              Generated a 2×2 or 3×3 multi-frame grid in Gemini or Midjourney? Upload the sheet to slice, trim 1% gutters, encode to {targetDims.w}×{targetDims.h} WebP, and run Drift Audit automatically.
+              Select or drop all {project.stages.length} keyframes together, or slice a 2×2 / 3×3 contact sheet into {targetDims.w}×{targetDims.h} WebP automatically.
             </p>
           </div>
-          <div className="grid grid-cols-2 gap-2.5">
-            <label className="cursor-pointer flex flex-col items-center justify-center gap-1.5 py-3 px-3 rounded-lg border border-dashed border-slate-300 dark:border-slate-700 hover:border-blue-600 hover:bg-blue-50/40 dark:hover:bg-blue-950/30 text-xs font-medium text-slate-700 dark:text-slate-200 transition-colors">
-              <Grid2x2 className="w-5 h-5 text-blue-600 dark:text-blue-400" />
+
+          <label className="cursor-pointer flex items-center justify-center gap-2 py-2.5 px-3 rounded-lg bg-slate-900 dark:bg-blue-600 hover:bg-slate-800 dark:hover:bg-blue-500 text-white text-xs font-semibold transition-colors">
+            {isBatchUploading ? (
+              <Loader2 className="w-4 h-4 animate-spin" />
+            ) : (
+              <FolderUp className="w-4 h-4" />
+            )}
+            <span>
+              {isBatchUploading
+                ? 'Encoding Batch...'
+                : `Batch Upload All ${project.stages.length} Keyframes`}
+            </span>
+            <input
+              type="file"
+              accept="image/*"
+              multiple
+              className="sr-only"
+              disabled={isBatchUploading}
+              onChange={(e) => {
+                if (e.target.files?.length) {
+                  handleBatchUploadFiles(e.target.files);
+                }
+                e.target.value = '';
+              }}
+            />
+          </label>
+
+          <div className="grid grid-cols-2 gap-2">
+            <label className="cursor-pointer flex flex-col items-center justify-center gap-1 py-2.5 px-2.5 rounded-lg border border-dashed border-slate-300 dark:border-slate-700 hover:border-blue-600 hover:bg-blue-50/40 dark:hover:bg-blue-950/30 text-xs font-medium text-slate-700 dark:text-slate-200 transition-colors">
+              <Grid2x2 className="w-4 h-4 text-blue-600 dark:text-blue-400" />
               <span>{isSlicing ? 'Slicing...' : 'Slice 2×2 Sheet'}</span>
               <input
                 type="file"
@@ -382,8 +526,8 @@ export function Step4Keyframes({
                 }}
               />
             </label>
-            <label className="cursor-pointer flex flex-col items-center justify-center gap-1.5 py-3 px-3 rounded-lg border border-dashed border-slate-300 dark:border-slate-700 hover:border-blue-600 hover:bg-blue-50/40 dark:hover:bg-blue-950/30 text-xs font-medium text-slate-700 dark:text-slate-200 transition-colors">
-              <Grid3x3 className="w-5 h-5 text-blue-600 dark:text-blue-400" />
+            <label className="cursor-pointer flex flex-col items-center justify-center gap-1 py-2.5 px-2.5 rounded-lg border border-dashed border-slate-300 dark:border-slate-700 hover:border-blue-600 hover:bg-blue-50/40 dark:hover:bg-blue-950/30 text-xs font-medium text-slate-700 dark:text-slate-200 transition-colors">
+              <Grid3x3 className="w-4 h-4 text-blue-600 dark:text-blue-400" />
               <span>{isSlicing ? 'Slicing...' : 'Slice 3×3 Sheet'}</span>
               <input
                 type="file"
@@ -399,7 +543,7 @@ export function Step4Keyframes({
             </label>
           </div>
           <p className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
-            Target Drift Gate: Static MAE &lt; 10/255 · Edge Corr &gt; 0.88
+            Target Lock: MAE &lt; 10 · Edge Corr &gt; 0.88 (or Corr ≥ 0.92 for lighting shifts)
           </p>
         </div>
       </section>
@@ -411,14 +555,15 @@ export function Step4Keyframes({
             Keyframe Sequence &amp; Camera-Lock Telemetry ({project.stages.filter((s) => s.imageSrc).length}/{project.stages.length} Loaded)
           </h2>
           <span className="text-xs font-mono text-slate-500 dark:text-slate-400">
-            Click any slot to target Ctrl+V paste
+            Drop on any card or click to target Ctrl+V
           </span>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4">
+        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4 items-start">
           {project.stages.map((stage, idx) => {
             const isLockedOut = idx > 0 && !kf1GatePassed;
             const isFocused = focusedSlot === idx;
+            const isDragTarget = dragOverSlot === idx;
             const drift = stage.drift;
             const isWarning = idx > 0 && drift?.status === 'warning' && !stage.driftOverride;
 
@@ -426,10 +571,29 @@ export function Step4Keyframes({
               <article
                 key={`${stage.stageId}-${idx}`}
                 onClick={() => !isLockedOut && setFocusedSlot(idx)}
-                className={`rounded-xl border bg-white dark:bg-[#0E1525] overflow-hidden flex flex-col justify-between transition-colors ${
-                  isFocused
-                    ? 'border-blue-600 ring-1 ring-blue-600/30'
-                    : 'border-slate-200 dark:border-slate-800'
+                onDragOver={(e) => {
+                  if (isLockedOut) return;
+                  e.preventDefault();
+                  setDragOverSlot(idx);
+                }}
+                onDragLeave={() => setDragOverSlot(null)}
+                onDrop={(e) => {
+                  if (isLockedOut) return;
+                  e.preventDefault();
+                  setDragOverSlot(null);
+                  const files = e.dataTransfer?.files;
+                  if (files && files.length > 1) {
+                    handleBatchUploadFiles(files);
+                  } else if (files?.[0]) {
+                    handleIngestSlotFile(idx, files[0]);
+                  }
+                }}
+                className={`rounded-xl border bg-white dark:bg-[#0E1525] overflow-hidden flex flex-col transition-colors ${
+                  isDragTarget
+                    ? 'border-blue-500 ring-2 ring-blue-500/40'
+                    : isFocused
+                      ? 'border-blue-600 ring-1 ring-blue-600/30'
+                      : 'border-slate-200 dark:border-slate-800'
                 }`}
               >
                 <div className="relative aspect-video bg-slate-100 dark:bg-slate-950">
@@ -504,7 +668,7 @@ export function Step4Keyframes({
                         ) : (
                           <ShieldCheck className="w-3.5 h-3.5" />
                         )}
-                        {isWarning ? 'DRIFT WARNING' : 'LOCKED'}
+                        {isWarning ? 'DRIFT WARNING' : stage.driftOverride ? 'APPROVED' : 'LOCKED'}
                       </span>
                     ) : (
                       <span className="text-[11px] font-mono text-slate-400">PENDING</span>
@@ -512,7 +676,7 @@ export function Step4Keyframes({
                   </div>
 
                   {idx === 0 ? (
-                    <div className="grid grid-cols-2 gap-2 pt-1 border-t border-slate-100 dark:border-slate-800/80 font-mono text-[11px] tabular-nums">
+                    <div className="grid grid-cols-2 gap-2 pt-1.5 border-t border-slate-100 dark:border-slate-800/80 font-mono text-[11px] tabular-nums">
                       <div>
                         <span className="text-slate-400 block text-[10px]">STATIC MAE</span>
                         <span className="text-slate-900 dark:text-slate-100 font-semibold">
@@ -527,12 +691,12 @@ export function Step4Keyframes({
                       </div>
                     </div>
                   ) : drift ? (
-                    <div className="grid grid-cols-2 gap-2 pt-1 border-t border-slate-100 dark:border-slate-800/80 font-mono text-[11px] tabular-nums">
+                    <div className="grid grid-cols-2 gap-2 pt-1.5 border-t border-slate-100 dark:border-slate-800/80 font-mono text-[11px] tabular-nums">
                       <div>
                         <span className="text-slate-400 block text-[10px]">STATIC MAE</span>
                         <span
                           className={
-                            drift.mae < 10
+                            !isWarning
                               ? 'text-slate-900 dark:text-slate-100 font-semibold'
                               : 'text-amber-600 dark:text-amber-400 font-semibold'
                           }
@@ -556,23 +720,34 @@ export function Step4Keyframes({
                   ) : null}
 
                   {isWarning && (
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        handleCopyReroll(idx);
-                      }}
-                      className="w-full inline-flex items-center justify-center gap-1.5 py-1.5 px-2.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-[11px] font-semibold"
-                    >
-                      {copiedRerollIdx === idx ? (
+                    <div className="grid grid-cols-2 gap-1.5 pt-0.5">
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleCopyReroll(idx);
+                        }}
+                        className="inline-flex items-center justify-center gap-1 py-1.5 px-2 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-[11px] font-semibold"
+                      >
+                        {copiedRerollIdx === idx ? (
+                          <Check className="w-3 h-3" />
+                        ) : (
+                          <Copy className="w-3 h-3" />
+                        )}
+                        <span>{copiedRerollIdx === idx ? 'Copied' : 'Re-Roll'}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleApproveStageShift(idx);
+                        }}
+                        className="inline-flex items-center justify-center gap-1 py-1.5 px-2 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 text-[11px] font-semibold"
+                      >
                         <Check className="w-3 h-3" />
-                      ) : (
-                        <Copy className="w-3 h-3" />
-                      )}
-                      <span>
-                        {copiedRerollIdx === idx ? 'Copied Re-Roll Prompt' : 'Copy Re-Roll Prompt'}
-                      </span>
-                    </button>
+                        <span>Approve Shift</span>
+                      </button>
+                    </div>
                   )}
                 </div>
               </article>

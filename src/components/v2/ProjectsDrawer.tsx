@@ -1,5 +1,6 @@
 import React from 'react';
 import {
+  BookmarkPlus,
   CopyPlus,
   Download,
   FolderOpen,
@@ -17,6 +18,7 @@ interface ProjectsDrawerProps {
   onClose: () => void;
   onSelectProject: (project: LivingProject) => void;
   onNewFromReference: () => void;
+  onSaveAsTemplate: (project: LivingProject) => void;
   onDuplicateProject: (project: LivingProject) => void;
   onDeleteProject: (id: string) => void;
   onExportBackup: (project: LivingProject) => void;
@@ -30,6 +32,7 @@ export function ProjectsDrawer({
   onClose,
   onSelectProject,
   onNewFromReference,
+  onSaveAsTemplate,
   onDuplicateProject,
   onDeleteProject,
   onExportBackup,
@@ -131,6 +134,16 @@ export function ProjectsDrawer({
                   </button>
 
                   <div className="flex items-center gap-1 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => onSaveAsTemplate(proj)}
+                      disabled={loadedFrames < 2}
+                      aria-label={`Save ${proj.title} as Reference Template`}
+                      title="Save as Reference Template"
+                      className="p-1.5 rounded hover:bg-blue-100 dark:hover:bg-blue-950 disabled:opacity-30 text-slate-500 hover:text-blue-600 dark:hover:text-blue-400"
+                    >
+                      <BookmarkPlus className="w-3.5 h-3.5" />
+                    </button>
                     <button
                       type="button"
                       onClick={() => onExportBackup(proj)}

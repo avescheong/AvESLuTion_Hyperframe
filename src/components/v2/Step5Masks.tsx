@@ -9,9 +9,11 @@ import {
   RotateCcw,
   ShieldCheck,
   Sparkles,
+  Undo2,
+  Upload,
 } from 'lucide-react';
 import type { LivingProject, MotionMaskSettings } from '../../types/livingHyperframe';
-import { REFERENCE_ASSETS } from '../../utils/livingCatalog';
+import { getReferenceMaskForPreset } from '../../utils/livingCatalog';
 import {
   MASK_HEIGHT,
   MASK_WIDTH,
@@ -47,14 +49,17 @@ export function Step5Masks({
     ny: 0.77,
   });
   const [overlapCount, setOverlapCount] = useState(0);
+  const [undoDepth, setUndoDepth] = useState(0);
 
   const maskCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const displayCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const loupeCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const kf1ImgRef = useRef<HTMLImageElement | null>(null);
   const isDrawingRef = useRef(false);
+  const undoStackRef = useRef<ImageData[]>([]);
 
   const kf1Src = project.stages[0]?.imageSrc || '';
+  const referenceMaskSrc = getReferenceMaskForPreset(project.presetId);
 
   const redrawComposite = useCallback(() => {
     const maskCanvas = maskCanvasRef.current;
@@ -244,6 +249,86 @@ export function Step5Masks({
     redrawComposite();
   };
 
+  const pushUndoSnapshot = useCallback(() => {
+    const maskCanvas = maskCanvasRef.current;
+    if (!maskCanvas) return;
+    const ctx = maskCanvas.getContext('2d', { willReadFrequently: true });
+    if (!ctx) return;
+    const snap = ctx.getImageData(0, 0, MASK_WIDTH, MASK_HEIGHT);
+    undoStackRef.current = [...undoStackRef.current.slice(-14), snap];
+    setUndoDepth(undoStackRef.current.length);
+  }, []);
+
+  const handleUndo = useCallback(() => {
+    const maskCanvas = maskCanvasRef.current;
+    if (!maskCanvas || undoStackRef.current.length === 0) return;
+    const ctx = maskCanvas.getContext('2d', { willReadFrequently: true });
+    if (!ctx) return;
+    const prev = undoStackRef.current.pop();
+    setUndoDepth(undoStackRef.current.length);
+    if (!prev) return;
+    ctx.putImageData(prev, 0, 0);
+    const overlap = measureMaskMoatOverlap(prev.data, MASK_WIDTH, MASK_HEIGHT).overlapPixels;
+    setOverlapCount(overlap);
+    redrawComposite();
+    onUpdateMask({ maskDataUrl: maskCanvas.toDataURL('image/png'), moatVerified: overlap === 0 });
+    onNotify('Undid last mask edit.');
+  }, [onNotify, onUpdateMask, redrawComposite]);
+
+  const handleUploadCustomMask = (file: File) => {
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      try {
+        const maskCanvas = maskCanvasRef.current;
+        if (!maskCanvas) return;
+        const ctx = maskCanvas.getContext('2d', { willReadFrequently: true });
+        if (!ctx) return;
+        pushUndoSnapshot();
+        ctx.fillStyle = '#000000';
+        ctx.fillRect(0, 0, MASK_WIDTH, MASK_HEIGHT);
+        ctx.drawImage(img, 0, 0, MASK_WIDTH, MASK_HEIGHT);
+        const data = ctx.getImageData(0, 0, MASK_WIDTH, MASK_HEIGHT).data;
+        const overlap = measureMaskMoatOverlap(data, MASK_WIDTH, MASK_HEIGHT).overlapPixels;
+        setOverlapCount(overlap);
+        redrawComposite();
+        onUpdateMask({
+          maskDataUrl: maskCanvas.toDataURL('image/png'),
+          moatVerified: overlap === 0,
+        });
+        onNotify(`Loaded custom RGB mask (${file.name}).`);
+      } finally {
+        URL.revokeObjectURL(url);
+      }
+    };
+    img.onerror = () => {
+      URL.revokeObjectURL(url);
+      onNotify('Unable to decode mask PNG file.');
+    };
+    img.src = url;
+  };
+
+  // Keyboard shortcuts: 1 Water, 2 Grass, 3 Canopy, 4 Erase, [ / ] size, Ctrl+Z Undo
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z') {
+        e.preventDefault();
+        handleUndo();
+        return;
+      }
+      if (e.key === '1') setBrush('water');
+      else if (e.key === '2') setBrush('grass');
+      else if (e.key === '3') setBrush('canopy');
+      else if (e.key === '4') setBrush('erase');
+      else if (e.key === '[') setBrushSize((s) => Math.max(6, s - 2));
+      else if (e.key === ']') setBrushSize((s) => Math.min(48, s + 2));
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [handleUndo]);
+
   const commitMaskCanvas = () => {
     const maskCanvas = maskCanvasRef.current;
     if (!maskCanvas) return;
@@ -259,6 +344,7 @@ export function Step5Masks({
     const ny = Math.max(0, Math.min(1, (e.clientY - rect.top) / Math.max(1, rect.height)));
     setLoupeCoords({ nx, ny });
     if (startStroke) {
+      pushUndoSnapshot();
       isDrawingRef.current = true;
       paintAt(nx, ny);
     } else if (isDrawingRef.current) {
@@ -395,19 +481,48 @@ export function Step5Masks({
               })}
             </div>
 
-            {project.presetId === 'tropical-rainforest-lake' && (
+            <div className="flex flex-wrap items-center gap-1.5">
               <button
                 type="button"
-                onClick={() => {
-                  onUpdateMask({ maskDataUrl: REFERENCE_ASSETS.mask, moatVerified: true });
-                  onNotify('Restored verified Tropical Rainforest Lake RGB mask.');
-                }}
-                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 whitespace-nowrap"
+                onClick={handleUndo}
+                disabled={undoDepth === 0}
+                title="Undo last mask edit (Ctrl+Z)"
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-40 whitespace-nowrap"
               >
-                <RotateCcw className="w-3.5 h-3.5" />
-                <span>Restore Reference Mask</span>
+                <Undo2 className="w-3.5 h-3.5" />
+                <span>Undo</span>
               </button>
-            )}
+
+              <label className="cursor-pointer inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 whitespace-nowrap">
+                <Upload className="w-3.5 h-3.5" />
+                <span>Upload Mask PNG</span>
+                <input
+                  type="file"
+                  accept="image/png,image/webp,image/jpeg"
+                  className="sr-only"
+                  onChange={(e) => {
+                    const f = e.target.files?.[0];
+                    if (f) handleUploadCustomMask(f);
+                    e.target.value = '';
+                  }}
+                />
+              </label>
+
+              {referenceMaskSrc && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    pushUndoSnapshot();
+                    onUpdateMask({ maskDataUrl: referenceMaskSrc, moatVerified: true });
+                    onNotify(`Restored verified ${project.title} RGB mask.`);
+                  }}
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 whitespace-nowrap"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  <span>Restore Reference Mask</span>
+                </button>
+              )}
+            </div>
           </div>
 
           {/* Interactive Display Canvas + Hidden Working 320x180 Mask Canvas */}
@@ -439,13 +554,14 @@ export function Step5Masks({
           </div>
 
           <div className="flex flex-wrap items-center justify-between gap-3 text-xs text-slate-500 dark:text-slate-400">
-            <div className="flex items-center gap-2 font-mono tabular-nums">
+            <div className="flex flex-wrap items-center gap-2 font-mono tabular-nums">
               <Paintbrush className="w-3.5 h-3.5 text-slate-400" />
               <span>Mask 320×180 PNG</span>
               <span>·</span>
               <span className={overlapCount === 0 ? 'text-emerald-600 dark:text-emerald-400 font-semibold' : 'text-amber-600 font-semibold'}>
                 R/G Shoreline Overlap: {overlapCount} px
               </span>
+              <span className="hidden sm:inline text-slate-400">· Keys 1-4 · [ ] size · Ctrl+Z undo</span>
             </div>
             <div className="flex items-center gap-2">
               <Eye className="w-3.5 h-3.5" />

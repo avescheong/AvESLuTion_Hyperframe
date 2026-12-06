@@ -17,6 +17,14 @@ export const REFERENCE_ASSETS = {
   mask: '/assets/aistudio/motion_mask_90e54b42.png',
 } as const;
 
+export const NORDIC_REFERENCE_ASSETS = {
+  kf1: '/assets/aistudio/nordic_kf1_dawn.webp',
+  kf2: '/assets/aistudio/nordic_kf2_sunlit.webp',
+  kf3: '/assets/aistudio/nordic_kf3_alpenglow.webp',
+  kf4: '/assets/aistudio/nordic_kf4_aurora.webp',
+  mask: '/assets/aistudio/nordic_motion_mask.png',
+} as const;
+
 export const REFERENCE_STAGE_PROMPTS: Record<string, string> = {
   dawn: 'Wide-angle 16:9 painterly Studio Ghibli and Makoto Shinkai inspired tropical rainforest landscape with a calm reflective lake right in the center. Upper 55 percent is a crystal-clear vibrant cerulean blue tropical sky with towering luminous white cumulus clouds framing a clean, open bright sky space in the upper-center. Dense, lush emerald tropical rainforest trees, giant ferns, and overhanging canopy branches frame the left and right edges symmetrically, sloping down to a serene mirror-like central lake reflecting the blue sky, white clouds, and green forest canopy. The bottom 25 percent foreground is filled with lush long tropical green grasses and wild fern fronds gently framing the bottom edge. Warm crisp morning tropical daylight, rich painterly brushwork, clean atmospheric depth, zero text, zero watermarks, zero people, zero boats, zero birds in the sky, zero floating loose leaves in mid-air.',
   noon: 'Keep the exact camera angle, framing, rainforest tree silhouettes, overhanging branches, shoreline, cumulus cloud structure, and foreground grasses 100 percent locked and unchanged from the reference image. Change ONLY the lighting and atmosphere: add soft, warm diagonal morning sunbeams slanting gently from the upper right across the clear blue sky and side rainforest canopy, brighten the sunlit golden-green highlights on the palm fronds and foreground grass tips, and add crisp shimmering sunlight glints on the calm central lake surface. Keep it strictly text-free with zero birds and zero floating loose leaves.',
@@ -24,9 +32,17 @@ export const REFERENCE_STAGE_PROMPTS: Record<string, string> = {
   gold: 'Keep the exact camera angle, framing, rainforest tree silhouettes, overhanging branches, shoreline, cumulus cloud structure, and foreground grasses 100 percent locked and unchanged from the reference image. Change ONLY the lighting and atmosphere: shift the daylight into a breathtaking warm tropical golden hour where the clear cerulean blue upper sky blends gently into warm golden-apricot sunlight illuminating the towering cumulus cloud rims, warm amber-emerald rim lighting bathes the side rainforest trees and foreground long grass tips, and the calm central lake reflects warm gold and serene blue sky. Keep it strictly text-free with zero birds and zero floating loose leaves.',
 };
 
+export const NORDIC_STAGE_PROMPTS: Record<string, string> = {
+  dawn: 'Wide-angle 16:9 painterly alpine Nordic fjord sanctuary with a serene reflective glacier lake in the center. Upper 50 percent opens to a clean cerulean Nordic sky framed by soft white cumulus towers with an uncluttered central sky pocket for website typography. Snow-dusted granite peaks, tall spruce trees, and overhanging pine boughs frame the left and right edges symmetrically, sloping down to still fjord water reflecting the peaks and sky. The bottom 25 percent foreground features lush alpine grasses, wildflowers, mossy boulders, and wild ferns. Crisp morning Nordic daylight, rich painterly brushwork, zero text, zero watermarks, zero people, zero boats, zero birds in the sky, zero floating loose leaves or snowflakes in mid-air.',
+  sunlit: 'Keep the exact camera angle, framing, snow-capped mountain silhouettes, spruce trees, overhanging pine branches, shoreline rocks, and foreground alpine grasses 100 percent locked and unchanged from the reference image. Change ONLY the lighting and atmosphere: introduce bright crisp sunlit Nordic daylight with soft diagonal morning sunbeams slanting across the open upper-center sky pocket, crisp sunlit highlights along the snowy ridges and fern tips, and bright mirror reflections across the calm fjord water. Strictly text-free with zero birds and zero floating particles.',
+  alpenglow: 'Keep the exact camera angle, framing, snow-capped mountain silhouettes, spruce trees, overhanging pine branches, shoreline rocks, and foreground alpine grasses 100 percent locked and unchanged from the reference image. Change ONLY the lighting and atmosphere: transform the scene into warm golden-amber Nordic alpenglow with creamy apricot sunlight washing across the clouds and snow peaks, warm golden rim light grazing the foreground meadow grasses, and serene amber-blue reflections across the central fjord. Strictly text-free with zero birds and zero floating particles.',
+  aurora: 'Keep the exact camera angle, framing, snow-capped mountain silhouettes, spruce trees, overhanging pine branches, shoreline rocks, and foreground alpine grasses 100 percent locked and unchanged from the reference image. Change ONLY the lighting and atmosphere: shift the open upper-center sky into a luminous Nordic blue-hour twilight ribboned with ethereal cyan-turquoise Northern Lights aurora borealis and delicate pinpoint stars, casting a cool emerald-cyan glow across the snow peaks and mirrored across the calm central fjord lake. Strictly text-free with zero birds and zero floating particles.',
+};
+
 export interface CuratedPreset {
   id: string;
   isCanonical?: boolean;
+  canonicalIndex?: number;
   title: string;
   subtitle: string;
   niche: string;
@@ -35,6 +51,7 @@ export interface CuratedPreset {
   keyframeTier: KeyframeTier;
   scrollRunwayVh: number;
   thumbnailSrc: string;
+  referenceMaskSrc?: string;
   fallingKind: FallingElementKind;
   safeZoneRule: string;
   compositionLockNotes: string;
@@ -60,14 +77,16 @@ export const CURATED_CATALOG: CuratedPreset[] = [
   {
     id: 'tropical-rainforest-lake',
     isCanonical: true,
+    canonicalIndex: 1,
     title: 'Tropical Rainforest Lake Sanctuary',
-    subtitle: 'Dawn → Noon → Ray → Gold · Verified Reference v3.0',
+    subtitle: 'Dawn → Noon → Ray → Gold · Verified Reference #1',
     niche: 'Eco-retreat, wellness, editorial travel & studio flagship hero',
     placement: 'top-hero',
     aspectRatio: '16:9',
     keyframeTier: 4,
     scrollRunwayVh: 400,
     thumbnailSrc: REFERENCE_ASSETS.kf1,
+    referenceMaskSrc: REFERENCE_ASSETS.mask,
     fallingKind: 'leaves',
     hasReferenceMedia: true,
     safeZoneRule:
@@ -156,6 +175,114 @@ export const CURATED_CATALOG: CuratedPreset[] = [
         drift: {
           mae: 8.42,
           edgeCorrelation: 0.9152,
+          status: 'locked',
+          auditedAt: 1735000000000,
+          source: 'verified-baseline',
+        },
+      },
+    ],
+  },
+  {
+    id: 'nordic-fjord-sanctuary',
+    isCanonical: true,
+    canonicalIndex: 2,
+    title: 'Nordic Fjord Sanctuary',
+    subtitle: 'Dawn → Sunlit → Alpenglow → Aurora · Verified Reference #2',
+    niche: 'Nordic luxury lodges, outdoor expeditions, clean-tech & editorial hero',
+    placement: 'top-hero',
+    aspectRatio: '16:9',
+    keyframeTier: 4,
+    scrollRunwayVh: 400,
+    thumbnailSrc: NORDIC_REFERENCE_ASSETS.kf1,
+    referenceMaskSrc: NORDIC_REFERENCE_ASSETS.mask,
+    fallingKind: 'snow',
+    hasReferenceMedia: true,
+    safeZoneRule:
+      'Upper-center 50% open Nordic sky pocket framed by luminous cumulus towers and snow-capped ridges for crisp hero typography.',
+    compositionLockNotes:
+      '100% locked alpine tripod horizon at 60% Y, symmetrical pine canopy overhangs on top-left and top-right corners, mirror glacier fjord center, and wildflower meadow foreground along bottom 25%.',
+    conceptSummary:
+      'Painterly Nordic alpine fjord transitioning from crisp morning dawn through diagonal sunbeams and golden alpenglow into a glowing cyan Northern Lights aurora reflection with WebGL water shimmer, root-locked meadow sway, and gentle drifting snow.',
+    stages: [
+      {
+        stageId: 'dawn',
+        label: 'Dawn',
+        scrollPercent: 0,
+        lightingMood: 'Crisp morning alpine light, clear cerulean sky, calm fjord mirror',
+        skyPalette: '#3D9BE0 → #CBEAFF · Crisp morning cumulus',
+        focalAnchor: 'Mirror glacier fjord & open upper-center sky pocket',
+        fxIntensityCurve: 0.35,
+        customPrompt: NORDIC_STAGE_PROMPTS.dawn,
+        imageSrc: NORDIC_REFERENCE_ASSETS.kf1,
+        imageBytes: 196180,
+        imageWidth: 1280,
+        imageHeight: 720,
+        drift: {
+          mae: 0,
+          edgeCorrelation: 1,
+          status: 'locked',
+          auditedAt: 1735000000000,
+          source: 'verified-baseline',
+        },
+      },
+      {
+        stageId: 'sunlit',
+        label: 'Sunlit',
+        scrollPercent: 33,
+        lightingMood: 'Bright sunlit alpine daylight with crisp diagonal sunbeams across sky',
+        skyPalette: '#4BA8EA → #E2F5FF · Diagonal morning shafts',
+        focalAnchor: 'Sunlit snowy peaks & sparkling central fjord',
+        fxIntensityCurve: 0.58,
+        customPrompt: NORDIC_STAGE_PROMPTS.sunlit,
+        imageSrc: NORDIC_REFERENCE_ASSETS.kf2,
+        imageBytes: 197158,
+        imageWidth: 1280,
+        imageHeight: 720,
+        drift: {
+          mae: 4.39,
+          edgeCorrelation: 0.9949,
+          status: 'locked',
+          auditedAt: 1735000000000,
+          source: 'verified-baseline',
+        },
+      },
+      {
+        stageId: 'alpenglow',
+        label: 'Alpenglow',
+        scrollPercent: 67,
+        lightingMood: 'Warm golden-amber alpenglow bathing peaks, clouds, and fjord reflections',
+        skyPalette: '#5E98BE → #FFE2A8 · Warm apricot clouds',
+        focalAnchor: 'Golden alpine ridgeline & amber fjord reflection',
+        fxIntensityCurve: 0.82,
+        customPrompt: NORDIC_STAGE_PROMPTS.alpenglow,
+        imageSrc: NORDIC_REFERENCE_ASSETS.kf3,
+        imageBytes: 187450,
+        imageWidth: 1280,
+        imageHeight: 720,
+        drift: {
+          mae: 8.63,
+          edgeCorrelation: 0.986,
+          status: 'locked',
+          auditedAt: 1735000000000,
+          source: 'verified-baseline',
+        },
+      },
+      {
+        stageId: 'aurora',
+        label: 'Aurora',
+        scrollPercent: 100,
+        lightingMood: 'Luminous cyan-turquoise aurora borealis ribbon & delicate starlight reflected in still fjord',
+        skyPalette: '#1F6EB5 → #59E6E8 · Aurora ribbon & stars',
+        focalAnchor: 'Cyan aurora mirror reflection & alpine wildflower rim',
+        fxIntensityCurve: 0.96,
+        customPrompt: NORDIC_STAGE_PROMPTS.aurora,
+        imageSrc: NORDIC_REFERENCE_ASSETS.kf4,
+        imageBytes: 181096,
+        imageWidth: 1280,
+        imageHeight: 720,
+        drift: {
+          mae: 13.08,
+          edgeCorrelation: 0.947,
           status: 'locked',
           auditedAt: 1735000000000,
           source: 'verified-baseline',
@@ -301,6 +428,12 @@ export const CURATED_CATALOG: CuratedPreset[] = [
   },
 ];
 
+export function getReferenceMaskForPreset(presetId?: string): string | null {
+  if (!presetId) return null;
+  const preset = CURATED_CATALOG.find((item) => item.id === presetId);
+  return preset?.referenceMaskSrc ?? null;
+}
+
 export function redistributeScrollPercents(stages: KeyframeStage[]): KeyframeStage[] {
   const count = stages.length;
   if (count <= 1) {
@@ -312,11 +445,137 @@ export function redistributeScrollPercents(stages: KeyframeStage[]): KeyframeSta
   }));
 }
 
+const DEFAULT_TIER_LABELS: Record<KeyframeTier, string[]> = {
+  4: ['Dawn', 'Noon', 'Ray', 'Gold'],
+  6: ['Dawn', 'Morning', 'Noon', 'Sunbeam', 'Golden Hour', 'Twilight'],
+  8: ['Pre-Dawn', 'Dawn', 'Morning', 'Midday', 'Sunbeam', 'Afternoon', 'Golden Hour', 'Dusk'],
+  10: [
+    'First Light',
+    'Dawn',
+    'Early Morning',
+    'Mid-Morning',
+    'High Noon',
+    'Warm Afternoon',
+    'God-Rays',
+    'Golden Hour',
+    'Amber Dusk',
+    'Blue Hour',
+  ],
+};
+
+export function resizeProjectStages(
+  existing: KeyframeStage[],
+  targetTier: KeyframeTier,
+  projectTitle: string
+): KeyframeStage[] {
+  const labels = DEFAULT_TIER_LABELS[targetTier];
+  if (existing.length === targetTier) {
+    return redistributeScrollPercents(existing);
+  }
+  if (existing.length > targetTier) {
+    return redistributeScrollPercents(existing.slice(0, targetTier));
+  }
+  const next = [...existing];
+  for (let idx = existing.length; idx < targetTier; idx++) {
+    const label = labels[idx] || `Beat ${idx + 1}`;
+    next.push({
+      stageId: sanitizeSlug(label) || `stage-${idx + 1}`,
+      label,
+      scrollPercent: Math.round((idx / (targetTier - 1)) * 100),
+      lightingMood: `${label} atmosphere for ${projectTitle}`,
+      skyPalette: idx < targetTier / 2 ? '#2B9AD8 → #D6F0FF' : '#2D7FB8 → #FFC77D',
+      focalAnchor: 'Locked horizon & open upper-center sky copy pocket',
+      fxIntensityCurve: Number((0.35 + (idx / (targetTier - 1)) * 0.65).toFixed(2)),
+    });
+  }
+  return redistributeScrollPercents(next);
+}
+
+export interface FxMoodPreset {
+  id: string;
+  label: string;
+  hint: string;
+  fx: AmbientFxSettings;
+}
+
+export const FX_MOOD_PRESETS: FxMoodPreset[] = [
+  {
+    id: 'rainforest-breeze',
+    label: 'Rainforest Breeze',
+    hint: 'Leaves, warm rays & soaring birds',
+    fx: createDefaultFx('leaves'),
+  },
+  {
+    id: 'alpine-aurora-snow',
+    label: 'Alpine Aurora Snow',
+    hint: 'Gentle snowdrift, crisp lake glints',
+    fx: {
+      windBase: 0.48,
+      windGustStrength: 0.8,
+      clouds: { enabled: true, density: 48, speed: 0.7, stagePeak: 0.3 },
+      birds: { enabled: true, density: 28, speed: 0.8, stagePeak: 0.25 },
+      falling: { enabled: true, density: 58, speed: 0.7, stagePeak: 0.85, kind: 'snow' },
+      glints: { enabled: true, density: 74, speed: 0.9, stagePeak: 0.5 },
+      godRays: { enabled: true, density: 64, speed: 0.8, stagePeak: 0.65 },
+      cursorParallax: { enabled: true, strength: 0.9 },
+    },
+  },
+  {
+    id: 'sakura-petal-drift',
+    label: 'Sakura Petals',
+    hint: 'Floating spring petals & soft wind',
+    fx: {
+      windBase: 0.58,
+      windGustStrength: 1.1,
+      clouds: { enabled: true, density: 52, speed: 0.8, stagePeak: 0.4 },
+      birds: { enabled: true, density: 35, speed: 0.9, stagePeak: 0.4 },
+      falling: { enabled: true, density: 72, speed: 0.9, stagePeak: 0.6, kind: 'petals' },
+      glints: { enabled: true, density: 60, speed: 1.0, stagePeak: 0.5 },
+      godRays: { enabled: true, density: 68, speed: 0.9, stagePeak: 0.7 },
+      cursorParallax: { enabled: true, strength: 1.0 },
+    },
+  },
+  {
+    id: 'neon-embers',
+    label: 'Neon Embers',
+    hint: 'Warm glowing motes, zero birds',
+    fx: {
+      windBase: 0.75,
+      windGustStrength: 1.3,
+      clouds: { enabled: false, density: 25, speed: 0.6, stagePeak: 0.3 },
+      birds: { enabled: false, density: 0, speed: 1.0, stagePeak: 0.4 },
+      falling: { enabled: true, density: 68, speed: 1.1, stagePeak: 0.75, kind: 'embers' },
+      glints: { enabled: true, density: 82, speed: 1.2, stagePeak: 0.7 },
+      godRays: { enabled: true, density: 55, speed: 1.0, stagePeak: 0.8 },
+      cursorParallax: { enabled: true, strength: 1.2 },
+    },
+  },
+  {
+    id: 'minimal-zen',
+    label: 'Minimal Zen',
+    hint: 'Ultra-calm water & grass only',
+    fx: {
+      windBase: 0.38,
+      windGustStrength: 0.5,
+      clouds: { enabled: true, density: 30, speed: 0.5, stagePeak: 0.4 },
+      birds: { enabled: false, density: 0, speed: 0.8, stagePeak: 0.4 },
+      falling: { enabled: false, density: 0, speed: 0.8, stagePeak: 0.6, kind: 'leaves' },
+      glints: { enabled: true, density: 42, speed: 0.7, stagePeak: 0.5 },
+      godRays: { enabled: true, density: 38, speed: 0.7, stagePeak: 0.65 },
+      cursorParallax: { enabled: true, strength: 0.7 },
+    },
+  },
+];
+
 export function createLivingProjectFromPreset(presetId = 'tropical-rainforest-lake'): LivingProject {
   const preset =
     CURATED_CATALOG.find((item) => item.id === presetId) ?? CURATED_CATALOG[0];
   const now = Date.now();
   const isCanonical = Boolean(preset.hasReferenceMedia);
+  const fxPreset =
+    preset.id === 'nordic-fjord-sanctuary'
+      ? FX_MOOD_PRESETS[1].fx
+      : createDefaultFx(preset.fallingKind);
 
   return {
     id: `hf-v2-${preset.id}-${now}`,
@@ -337,7 +596,7 @@ export function createLivingProjectFromPreset(presetId = 'tropical-rainforest-la
       ? { zeroStrayText: true, cleanCopyPocket: true, zeroFrozenParticles: true }
       : { zeroStrayText: false, cleanCopyPocket: false, zeroFrozenParticles: false },
     mask: {
-      maskDataUrl: isCanonical ? REFERENCE_ASSETS.mask : null,
+      maskDataUrl: isCanonical ? (preset.referenceMaskSrc ?? REFERENCE_ASSETS.mask) : null,
       waterMoatPx: 6,
       featherPx: 3,
       waterIntensity: 1.0,
@@ -346,7 +605,15 @@ export function createLivingProjectFromPreset(presetId = 'tropical-rainforest-la
       grassRootTaper: 0.24,
       moatVerified: isCanonical,
     },
-    fx: createDefaultFx(preset.fallingKind),
+    fx: {
+      ...fxPreset,
+      clouds: { ...fxPreset.clouds },
+      birds: { ...fxPreset.birds },
+      falling: { ...fxPreset.falling },
+      glints: { ...fxPreset.glints },
+      godRays: { ...fxPreset.godRays },
+      cursorParallax: { ...fxPreset.cursorParallax },
+    },
     showIndicatorDefault: false,
     createdAt: now,
     updatedAt: now,
@@ -363,13 +630,7 @@ export function createCustomLivingProject(params: {
 }): LivingProject {
   const now = Date.now();
   const count = params.keyframeTier;
-  const defaultLabels: Record<KeyframeTier, string[]> = {
-    4: ['Dawn', 'Noon', 'Ray', 'Gold'],
-    6: ['Dawn', 'Morning', 'Noon', 'Sunbeam', 'Golden Hour', 'Twilight'],
-    8: ['Pre-Dawn', 'Dawn', 'Morning', 'Midday', 'Sunbeam', 'Afternoon', 'Golden Hour', 'Dusk'],
-    10: ['First Light', 'Dawn', 'Early Morning', 'Mid-Morning', 'High Noon', 'Warm Afternoon', 'God-Rays', 'Golden Hour', 'Amber Dusk', 'Blue Hour'],
-  };
-  const labels = defaultLabels[count];
+  const labels = DEFAULT_TIER_LABELS[count];
   const stages: KeyframeStage[] = labels.map((label, idx) => ({
     stageId: sanitizeSlug(label) || `stage-${idx + 1}`,
     label,

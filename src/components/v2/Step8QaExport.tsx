@@ -3,6 +3,7 @@ import {
   AlertTriangle,
   Archive,
   ArrowLeft,
+  BookmarkPlus,
   Check,
   Code2,
   Copy,
@@ -27,6 +28,7 @@ interface Step8QaExportProps {
   project: LivingProject;
   onUpdateProject: (patch: Partial<LivingProject>) => void;
   onPrevStep: () => void;
+  onSaveAsTemplate: () => void;
   onNotify: (msg: string) => void;
 }
 
@@ -34,12 +36,22 @@ export function Step8QaExport({
   project,
   onUpdateProject,
   onPrevStep,
+  onSaveAsTemplate,
   onNotify,
 }: Step8QaExportProps) {
   const [embedTarget, setEmbedTarget] = useState<LivingEmbedTarget>('html5');
   const [isExportingZip, setIsExportingZip] = useState(false);
   const [isExportingHtml, setIsExportingHtml] = useState(false);
   const [copiedSnippet, setCopiedSnippet] = useState(false);
+  const [savedAsTemplate, setSavedAsTemplate] = useState(false);
+
+  const loadedCount = project.stages.filter((s) => Boolean(s.imageSrc)).length;
+
+  const handleSaveTemplateClick = () => {
+    onSaveAsTemplate();
+    setSavedAsTemplate(true);
+    window.setTimeout(() => setSavedAsTemplate(false), 2600);
+  };
 
   const qaReport = useMemo(() => runLivingQaGate(project), [project]);
   const embedCode = useMemo(
@@ -122,14 +134,31 @@ export function Step8QaExport({
             Automated drift, moat, sticky-CSS, payload, and wordless accessibility checks before exporting split-asset ZIP or offline HTML.
           </p>
         </div>
-        <button
-          type="button"
-          onClick={onPrevStep}
-          className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 self-start sm:self-auto whitespace-nowrap"
-        >
-          <ArrowLeft className="w-3.5 h-3.5" />
-          <span>Back to Live Stage</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2 shrink-0 self-start sm:self-auto">
+          <button
+            type="button"
+            onClick={onPrevStep}
+            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 whitespace-nowrap"
+          >
+            <ArrowLeft className="w-3.5 h-3.5" />
+            <span>Back to Live Stage</span>
+          </button>
+          <button
+            type="button"
+            onClick={handleSaveTemplateClick}
+            disabled={loadedCount < 2}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-lg border border-blue-200 dark:border-blue-800 bg-blue-50 dark:bg-blue-950/50 hover:bg-blue-100 dark:hover:bg-blue-900/60 disabled:opacity-40 text-blue-700 dark:text-blue-300 whitespace-nowrap transition-colors"
+          >
+            {savedAsTemplate ? (
+              <Check className="w-3.5 h-3.5" />
+            ) : (
+              <BookmarkPlus className="w-3.5 h-3.5" />
+            )}
+            <span>
+              {savedAsTemplate ? 'Saved to Step 1 Templates' : 'Save as Reference Template'}
+            </span>
+          </button>
+        </div>
       </div>
 
       {/* Top Export Targets Row */}

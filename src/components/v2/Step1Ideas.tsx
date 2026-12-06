@@ -1,11 +1,13 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   ArrowRight,
+  Bookmark,
   Check,
   Copy,
   Loader2,
   Play,
   Sparkles,
+  Trash2,
   Wand2,
 } from 'lucide-react';
 import type {
@@ -14,12 +16,13 @@ import type {
   KeyframeTier,
   LivingProject,
   PlacementMode,
+  SavedReferenceTemplate,
   ScoutedIdea,
 } from '../../types/livingHyperframe';
 import {
   CURATED_CATALOG,
-  REFERENCE_ASSETS,
   createCustomLivingProject,
+  resizeProjectStages,
 } from '../../utils/livingCatalog';
 import {
   buildIdeaScoutBridgePrompt,
@@ -28,10 +31,13 @@ import {
 
 interface Step1IdeasProps {
   project: LivingProject;
+  savedTemplates: SavedReferenceTemplate[];
   aiMode: AiMode;
   directApiAvailable: boolean;
   onUpdateProject: (patch: Partial<LivingProject>) => void;
   onLoadPreset: (presetId: string) => void;
+  onLoadSavedTemplate: (template: SavedReferenceTemplate) => void;
+  onDeleteSavedTemplate: (templateId: string) => void;
   onCreateProject: (nextProject: LivingProject) => void;
   onSwitchToBridge: () => void;
   onNextStep: () => void;
@@ -60,16 +66,36 @@ const TIER_OPTIONS: { id: KeyframeTier; label: string; budget: string }[] = [
 
 export function Step1Ideas({
   project,
+  savedTemplates,
   aiMode,
   directApiAvailable,
   onUpdateProject,
   onLoadPreset,
+  onLoadSavedTemplate,
+  onDeleteSavedTemplate,
   onCreateProject,
   onSwitchToBridge,
   onNextStep,
   onJumpToLiveStage,
   onNotify,
 }: Step1IdeasProps) {
+  const canonicalReferences = useMemo(
+    () => CURATED_CATALOG.filter((p) => p.isCanonical),
+    []
+  );
+  const otherPresets = useMemo(
+    () => CURATED_CATALOG.filter((p) => !p.isCanonical),
+    []
+  );
+
+  const [selectedRefId, setSelectedRefId] = useState<string>(() => {
+    const activeCanonical = canonicalReferences.find((c) => c.id === project.presetId);
+    return activeCanonical ? activeCanonical.id : canonicalReferences[0].id;
+  });
+
+  const activeCanonical =
+    canonicalReferences.find((c) => c.id === selectedRefId) ?? canonicalReferences[0];
+
   const [nicheInput, setNicheInput] = useState(project.niche || 'Eco-retreat, wellness & editorial brand');
   const [customTitle, setCustomTitle] = useState('');
   const [customConcept, setCustomConcept] = useState('');
@@ -80,8 +106,6 @@ export function Step1Ideas({
   const [apiError, setApiError] = useState('');
   const [copiedPrompt, setCopiedPrompt] = useState(false);
 
-  const canonical = CURATED_CATALOG[0];
-  const otherPresets = CURATED_CATALOG.slice(1);
   const scoutPrompt = buildIdeaScoutBridgePrompt(
     nicheInput,
     project.placement,
@@ -188,6 +212,12 @@ export function Step1Ideas({
     onNextStep();
   };
 
+  const handleChangeKeyframeTier = (tier: KeyframeTier) => {
+    const resized = resizeProjectStages(project.stages, tier, project.title);
+    onUpdateProject({ keyframeTier: tier, stages: resized });
+    onNotify(`Updated scroll arc to ${tier} keyframes.`);
+  };
+
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6">
       {/* Header Row */}
@@ -200,7 +230,7 @@ export function Step1Ideas({
             Define Your Living Hyperframe Concept
           </h1>
           <p className="text-sm text-slate-600 dark:text-slate-400 mt-1 max-w-2xl">
-            Start from our verified locked-camera Tropical Rainforest Lake reference, pick a curated archetype, or scout 15 brand-tailored ideas.
+            Load one of our verified locked-camera reference sanctuaries, start from a saved template, pick a curated archetype, or create a custom concept.
           </p>
         </div>
 
@@ -282,7 +312,7 @@ export function Step1Ideas({
                 <button
                   key={opt.id}
                   type="button"
-                  onClick={() => onUpdateProject({ keyframeTier: opt.id })}
+                  onClick={() => handleChangeKeyframeTier(opt.id)}
                   className={`px-3 py-2 rounded-lg border text-left transition-colors ${
                     active
                       ? 'border-blue-600 bg-blue-50/70 dark:bg-blue-950/40 text-slate-900 dark:text-white'
@@ -300,22 +330,54 @@ export function Step1Ideas({
         </div>
       </section>
 
-      {/* Canonical Slot #1 Reference Project Card */}
+      {/* Verified Canonical References Showcase (Reference #1 + Reference #2) */}
       <section className="bg-white dark:bg-[#0E1525] border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
+        {/* Reference Switcher Header */}
+        <div className="px-4 sm:px-6 py-3 border-b border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/60 flex flex-wrap items-center justify-between gap-3">
+          <span className="text-[11px] font-mono font-semibold uppercase tracking-wider text-emerald-700 dark:text-emerald-400">
+            Verified Production References ({canonicalReferences.length} Ready to Audition)
+          </span>
+          <div
+            role="tablist"
+            aria-label="Verified reference projects"
+            className="inline-flex flex-wrap items-center gap-1 rounded-lg bg-slate-200/70 dark:bg-slate-950 p-0.5 border border-slate-200 dark:border-slate-800"
+          >
+            {canonicalReferences.map((ref, idx) => {
+              const isSelected = ref.id === activeCanonical.id;
+              return (
+                <button
+                  key={ref.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={isSelected}
+                  onClick={() => setSelectedRefId(ref.id)}
+                  className={`px-3 py-1 rounded-md text-xs font-medium transition-colors whitespace-nowrap ${
+                    isSelected
+                      ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-xs'
+                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                  }`}
+                >
+                  Ref #{idx + 1}: {ref.title}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
         <div className="grid grid-cols-1 lg:grid-cols-12">
           <div className="lg:col-span-6 p-5 sm:p-6 flex flex-col justify-between gap-4">
             <div>
               <div className="text-[11px] font-mono font-medium text-emerald-700 dark:text-emerald-400">
-                CANONICAL REFERENCE #1 · 4 VERIFIED WEBP KEYFRAMES + 3-CHANNEL RGB MASK
+                CANONICAL REFERENCE #{activeCanonical.canonicalIndex ?? 1} · {activeCanonical.stages.length} VERIFIED WEBP KEYFRAMES + 3-CHANNEL RGB MASK
               </div>
               <h2 className="font-display text-xl sm:text-2xl font-bold text-slate-900 dark:text-white mt-1.5">
-                {canonical.title}
+                {activeCanonical.title}
               </h2>
               <p className="text-xs font-mono text-slate-500 dark:text-slate-400 mt-1 tabular-nums">
-                Dawn (0%) → Noon (33%) → Ray (67%) → Gold (100%) · 400vh · ~702 KB ZIP
+                {activeCanonical.stages.map((s) => `${s.label} (${s.scrollPercent}%)`).join(' → ')} · {activeCanonical.scrollRunwayVh}vh
               </p>
               <p className="text-sm text-slate-600 dark:text-slate-300 mt-3 leading-relaxed">
-                {canonical.conceptSummary}
+                {activeCanonical.conceptSummary}
               </p>
             </div>
 
@@ -323,23 +385,25 @@ export function Step1Ideas({
               <button
                 type="button"
                 onClick={() => {
-                  onLoadPreset(canonical.id);
-                  onNotify('Loaded Reference #1: Tropical Rainforest Lake Sanctuary.');
+                  onLoadPreset(activeCanonical.id);
+                  onNotify(
+                    `Loaded Reference #${activeCanonical.canonicalIndex ?? 1}: ${activeCanonical.title}.`
+                  );
                 }}
                 className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold rounded-lg bg-slate-900 dark:bg-blue-600 hover:bg-slate-800 dark:hover:bg-blue-500 text-white transition-colors whitespace-nowrap shrink-0"
               >
                 <Check className="w-3.5 h-3.5" />
                 <span>
-                  {project.presetId === canonical.id
+                  {project.presetId === activeCanonical.id
                     ? 'Active Reference Loaded'
-                    : 'Load Reference Project'}
+                    : `Load Reference #${activeCanonical.canonicalIndex ?? 1}`}
                 </span>
               </button>
               <button
                 type="button"
                 onClick={() => {
-                  if (project.presetId !== canonical.id) {
-                    onLoadPreset(canonical.id);
+                  if (project.presetId !== activeCanonical.id) {
+                    onLoadPreset(activeCanonical.id);
                   }
                   onJumpToLiveStage();
                 }}
@@ -352,26 +416,117 @@ export function Step1Ideas({
           </div>
 
           <div className="lg:col-span-6 bg-slate-100 dark:bg-slate-950 p-3 sm:p-4 grid grid-cols-2 gap-2.5 border-t lg:border-t-0 lg:border-l border-slate-200 dark:border-slate-800">
-            {[
-              { label: 'KF1 · Dawn (0%)', src: REFERENCE_ASSETS.kf1 },
-              { label: 'KF2 · Noon (33%)', src: REFERENCE_ASSETS.kf2 },
-              { label: 'KF3 · Ray (67%)', src: REFERENCE_ASSETS.kf3 },
-              { label: 'KF4 · Gold (100%)', src: REFERENCE_ASSETS.kf4 },
-            ].map((kf) => (
-              <figure key={kf.label} className="relative rounded-lg overflow-hidden aspect-video bg-slate-900">
-                <img
-                  src={kf.src}
-                  alt={kf.label}
-                  className="w-full h-full object-cover"
-                />
+            {activeCanonical.stages.slice(0, 4).map((st, idx) => (
+              <figure
+                key={`${activeCanonical.id}-${st.stageId}`}
+                className="relative rounded-lg overflow-hidden aspect-video bg-slate-900"
+              >
+                {st.imageSrc && (
+                  <img
+                    src={st.imageSrc}
+                    alt={`KF${idx + 1} · ${st.label} (${st.scrollPercent}%)`}
+                    className="w-full h-full object-cover"
+                  />
+                )}
                 <figcaption className="absolute bottom-1.5 left-2 px-2 py-0.5 rounded bg-slate-950/75 text-[10px] font-mono text-white tabular-nums">
-                  {kf.label}
+                  KF{idx + 1} · {st.label} ({st.scrollPercent}%)
                 </figcaption>
               </figure>
             ))}
           </div>
         </div>
       </section>
+
+      {/* User-Saved Custom Reference Templates */}
+      {savedTemplates.length > 0 && (
+        <section className="bg-white dark:bg-[#0E1525] border border-slate-200 dark:border-slate-800 rounded-xl p-5 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Bookmark className="w-4 h-4 text-blue-600 dark:text-blue-400" />
+              <h2 className="font-display text-base font-bold text-slate-900 dark:text-white">
+                My Saved Reference Templates
+              </h2>
+            </div>
+            <span className="text-xs font-mono text-slate-500 dark:text-slate-400 tabular-nums">
+              {savedTemplates.length} saved
+            </span>
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+            {savedTemplates.map((tpl) => {
+              const isCurrent = project.presetId === tpl.id;
+              return (
+                <div
+                  key={tpl.id}
+                  className={`rounded-xl border overflow-hidden transition-colors ${
+                    isCurrent
+                      ? 'border-blue-600 bg-blue-50/30 dark:bg-blue-950/20'
+                      : 'border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-900/40'
+                  }`}
+                >
+                  <div className="grid grid-cols-4 gap-1 p-2 bg-slate-100 dark:bg-slate-950">
+                    {tpl.stages.slice(0, 4).map((st, idx) => (
+                      <div
+                        key={`${tpl.id}-kf-${idx}`}
+                        className="relative aspect-video rounded overflow-hidden bg-slate-900"
+                      >
+                        {st.imageSrc && (
+                          <img
+                            src={st.imageSrc}
+                            alt={`${tpl.title} KF${idx + 1}`}
+                            className="w-full h-full object-cover"
+                          />
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                  <div className="p-3.5 space-y-2.5">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <h3 className="text-sm font-bold text-slate-900 dark:text-white truncate">
+                          {tpl.title}
+                        </h3>
+                        <p className="text-[11px] font-mono text-slate-500 dark:text-slate-400 truncate mt-0.5">
+                          {tpl.subtitle}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => onDeleteSavedTemplate(tpl.id)}
+                        aria-label={`Delete saved template ${tpl.title}`}
+                        className="p-1.5 rounded-lg text-slate-400 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-950/40 shrink-0"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => onLoadSavedTemplate(tpl)}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-900 dark:bg-blue-600 hover:bg-slate-800 dark:hover:bg-blue-500 text-white text-xs font-semibold"
+                      >
+                        <Check className="w-3.5 h-3.5" />
+                        <span>{isCurrent ? 'Active Template' : 'Load Template'}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (!isCurrent) onLoadSavedTemplate(tpl);
+                          onJumpToLiveStage();
+                        }}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100 text-xs font-medium hover:bg-slate-50 dark:hover:bg-slate-800"
+                      >
+                        <Play className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
+                        <span>Audition Stage</span>
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      )}
 
       {/* Starter Archetypes + Custom Concept */}
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-6">

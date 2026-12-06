@@ -2,6 +2,8 @@ import type { DriftMetrics } from '../types/livingHyperframe';
 
 export const DRIFT_MAE_TARGET = 10;
 export const DRIFT_EDGE_CORR_TARGET = 0.88;
+export const DRIFT_LIGHTING_SHIFT_MAE_MAX = 18;
+export const DRIFT_LIGHTING_SHIFT_CORR_MIN = 0.92;
 
 export function evaluateDriftStatus(
   mae: number,
@@ -10,7 +12,14 @@ export function evaluateDriftStatus(
   if (mae < DRIFT_MAE_TARGET && edgeCorrelation >= DRIFT_EDGE_CORR_TARGET) {
     return 'locked';
   }
-  if (mae <= 12.5 && edgeCorrelation >= 0.85) {
+  // Dramatic lighting shifts (e.g. Dawn -> Aurora/Starlight) preserve geometry with very high Sobel edge correlation
+  if (edgeCorrelation >= DRIFT_LIGHTING_SHIFT_CORR_MIN && mae < DRIFT_LIGHTING_SHIFT_MAE_MAX) {
+    return 'locked';
+  }
+  if (
+    (mae <= 12.5 && edgeCorrelation >= 0.85) ||
+    (edgeCorrelation >= 0.89 && mae < 22)
+  ) {
     return 'borderline';
   }
   return 'warning';

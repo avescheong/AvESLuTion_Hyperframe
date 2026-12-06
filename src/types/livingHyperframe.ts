@@ -107,6 +107,26 @@ export interface LivingProject {
   createdAt: number;
 }
 
+export interface SavedReferenceTemplate {
+  id: string;
+  title: string;
+  subtitle: string;
+  conceptSummary: string;
+  niche: string;
+  placement: PlacementMode;
+  aspectRatio: AspectRatioMode;
+  keyframeTier: KeyframeTier;
+  scrollRunwayVh: number;
+  lerpFactor: number;
+  safeZoneRule: string;
+  compositionLockNotes: string;
+  stages: KeyframeStage[];
+  mask: MotionMaskSettings;
+  fx: AmbientFxSettings;
+  showIndicatorDefault: boolean;
+  savedAt: number;
+}
+
 export interface LivingQaCheck {
   id: 'camera-lock' | 'mask-moat' | 'sticky-css' | 'payload-budget' | 'wordless-a11y';
   title: string;

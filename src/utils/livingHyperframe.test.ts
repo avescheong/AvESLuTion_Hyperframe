@@ -2,9 +2,12 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   CURATED_CATALOG,
+  FX_MOOD_PRESETS,
   createCustomLivingProject,
   createLivingProjectFromPreset,
+  getReferenceMaskForPreset,
   redistributeScrollPercents,
+  resizeProjectStages,
 } from './livingCatalog';
 import {
   auditPromptHygiene,
@@ -31,7 +34,12 @@ import {
   generateLivingJs,
   runLivingQaGate,
 } from './livingExporter';
-import { parseProjectBackup, serializeProjectBackup } from './projectStorage';
+import {
+  buildTemplateFromProject,
+  createLivingProjectFromTemplate,
+  parseProjectBackup,
+  serializeProjectBackup,
+} from './projectStorage';
 
 test('Canonical Tropical Rainforest Lake preset loads with 4 verified stages and reference assets', () => {
   assert.equal(CURATED_CATALOG[0].id, 'tropical-rainforest-lake');
@@ -267,3 +275,77 @@ test('Production Split Export, 5 Pre-Flight QA Gates, and generated JS syntax pa
     assert.equal(restored.project.stages.length, 4);
   }
 });
+
+test('Canonical Reference #2 (Nordic Fjord Sanctuary) loads with Nordic WebP assets, Nordic mask, snow FX, and 5/5 QA pass', () => {
+  const canonicals = CURATED_CATALOG.filter((p) => p.isCanonical);
+  assert.equal(canonicals.length, 2);
+  assert.equal(canonicals[1].id, 'nordic-fjord-sanctuary');
+
+  const nordic = createLivingProjectFromPreset('nordic-fjord-sanctuary');
+  assert.equal(nordic.stages.length, 4);
+  assert.deepEqual(
+    nordic.stages.map((s) => s.label),
+    ['Dawn', 'Sunlit', 'Alpenglow', 'Aurora']
+  );
+  assert.ok(nordic.stages.every((s) => s.imageSrc?.includes('nordic_kf')));
+  assert.ok(nordic.mask.maskDataUrl?.includes('nordic_motion_mask'));
+  assert.equal(getReferenceMaskForPreset('nordic-fjord-sanctuary'), nordic.mask.maskDataUrl);
+  assert.equal(nordic.fx.falling.kind, 'snow');
+  assert.ok(FX_MOOD_PRESETS.length >= 5);
+
+  const qa = runLivingQaGate(nordic);
+  assert.equal(qa.readyToShip, true);
+  assert.equal(qa.passCount, 5);
+  assert.equal(qa.totalCount, 5);
+});
+
+test('evaluateDriftStatus passes dramatic lighting shifts with high Sobel edge lock while flagging geometry drift', () => {
+  // Dramatic Dawn -> Aurora lighting shift with rock-solid edge correlation
+  assert.equal(evaluateDriftStatus(13.08, 0.947), 'locked');
+  // Moderate color shift with strong structure
+  assert.equal(evaluateDriftStatus(19.5, 0.905), 'borderline');
+  // Genuine geometric camera shift
+  assert.equal(evaluateDriftStatus(14.2, 0.79), 'warning');
+  assert.equal(evaluateDriftStatus(6.0, 0.81), 'warning');
+});
+
+test('resizeProjectStages preserves uploaded frames when growing or shrinking keyframe tiers', () => {
+  const nordic = createLivingProjectFromPreset('nordic-fjord-sanctuary');
+  const grown = resizeProjectStages(nordic.stages, 8, nordic.title);
+  assert.equal(grown.length, 8);
+  assert.equal(grown[0].imageSrc, nordic.stages[0].imageSrc);
+  assert.equal(grown[3].imageSrc, nordic.stages[3].imageSrc);
+  assert.equal(grown[0].scrollPercent, 0);
+  assert.equal(grown[7].scrollPercent, 100);
+
+  const shrunk = resizeProjectStages(grown, 4, nordic.title);
+  assert.equal(shrunk.length, 4);
+  assert.deepEqual(
+    shrunk.map((s) => s.scrollPercent),
+    [0, 33, 67, 100]
+  );
+  assert.equal(shrunk[3].imageSrc, nordic.stages[3].imageSrc);
+});
+
+test('SavedReferenceTemplate builder and loader round-trip a completed custom project cleanly', () => {
+  const nordic = createLivingProjectFromPreset('nordic-fjord-sanctuary');
+  nordic.title = 'Custom Fjord Sanctuary';
+  const tpl = buildTemplateFromProject(nordic);
+  assert.equal(tpl.title, 'Custom Fjord Sanctuary');
+  assert.ok(tpl.subtitle.includes('Dawn → Sunlit → Alpenglow → Aurora'));
+  assert.equal(tpl.stages.length, 4);
+  assert.equal(tpl.fx.falling.kind, 'snow');
+
+  const reloaded = createLivingProjectFromTemplate(tpl);
+  assert.equal(reloaded.title, 'Custom Fjord Sanctuary');
+  assert.equal(reloaded.presetId, tpl.id);
+  assert.equal(reloaded.stages.length, 4);
+  assert.equal(reloaded.kf1Gate.zeroStrayText, true);
+  assert.equal(reloaded.mask.maskDataUrl, nordic.mask.maskDataUrl);
+  assert.equal(reloaded.fx.falling.kind, 'snow');
+
+  const qa = runLivingQaGate(reloaded);
+  assert.equal(qa.readyToShip, true);
+  assert.equal(qa.passCount, 5);
+});
+

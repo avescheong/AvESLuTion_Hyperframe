@@ -6,16 +6,22 @@ import type {
   GuidedStepId,
   LivingProject,
   MotionMaskSettings,
+  SavedReferenceTemplate,
   StudioMode,
   ThemeMode,
 } from '../../types/livingHyperframe';
 import { createLivingProjectFromPreset } from '../../utils/livingCatalog';
 import { computeStepCompletion } from '../../utils/livingExporter';
 import {
+  buildTemplateFromProject,
+  createLivingProjectFromTemplate,
+  deleteSavedTemplate,
   deleteStoredProject,
   getLastActiveProjectId,
+  listSavedTemplates,
   listStoredProjects,
   parseProjectBackup,
+  saveReferenceTemplate,
   saveStoredProject,
   serializeProjectBackup,
 } from '../../utils/projectStorage';
@@ -73,6 +79,7 @@ export function LivingHyperframeStudio({
   const [projects, setProjects] = useState<LivingProject[]>(() => [
     createLivingProjectFromPreset('tropical-rainforest-lake'),
   ]);
+  const [savedTemplates, setSavedTemplates] = useState<SavedReferenceTemplate[]>([]);
   const [activeProjectId, setActiveProjectId] = useState<string>(() => projects[0].id);
   const [hydratedDb, setHydratedDb] = useState(false);
   const [toast, setToast] = useState('');
@@ -127,10 +134,10 @@ export function LivingHyperframeStudio({
     };
   }, []);
 
-  // Hydrate projects from IndexedDB on mount
+  // Hydrate projects & saved reference templates from IndexedDB on mount
   useEffect(() => {
     let cancelled = false;
-    listStoredProjects().then((stored) => {
+    Promise.all([listStoredProjects(), listSavedTemplates()]).then(([stored, templates]) => {
       if (cancelled) return;
       if (stored.length > 0) {
         setProjects(stored);
@@ -143,6 +150,7 @@ export function LivingHyperframeStudio({
         setActiveProjectId(canonical.id);
         saveStoredProject(canonical);
       }
+      setSavedTemplates(templates);
       setHydratedDb(true);
     });
     return () => {
@@ -278,6 +286,34 @@ export function LivingHyperframeStudio({
     [activeProjectId, notify, projects]
   );
 
+  const handleSaveAsTemplate = useCallback(
+    (source: LivingProject) => {
+      const tpl = buildTemplateFromProject(source);
+      setSavedTemplates((prev) => [tpl, ...prev.filter((t) => t.id !== tpl.id)]);
+      saveReferenceTemplate(tpl);
+      notify(`Saved "${source.title}" to Step 1 Reference Templates.`);
+    },
+    [notify]
+  );
+
+  const handleLoadSavedTemplate = useCallback(
+    (template: SavedReferenceTemplate) => {
+      const fresh = createLivingProjectFromTemplate(template);
+      handleCreateProject(fresh);
+      notify(`Loaded saved reference template "${template.title}".`);
+    },
+    [handleCreateProject, notify]
+  );
+
+  const handleDeleteSavedTemplate = useCallback(
+    (templateId: string) => {
+      setSavedTemplates((prev) => prev.filter((t) => t.id !== templateId));
+      deleteSavedTemplate(templateId);
+      notify('Removed saved reference template.');
+    },
+    [notify]
+  );
+
   const goToStep = (step: GuidedStepId) => {
     setActiveStep(step);
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -310,10 +346,13 @@ export function LivingHyperframeStudio({
           {activeStep === 1 && (
             <Step1Ideas
               project={activeProject}
+              savedTemplates={savedTemplates}
               aiMode={aiMode}
               directApiAvailable={directApiAvailable}
               onUpdateProject={handleUpdateProject}
               onLoadPreset={handleLoadPreset}
+              onLoadSavedTemplate={handleLoadSavedTemplate}
+              onDeleteSavedTemplate={handleDeleteSavedTemplate}
               onCreateProject={handleCreateProject}
               onSwitchToBridge={() => setAiMode('bridge')}
               onNextStep={() => goToStep(2)}
@@ -364,6 +403,7 @@ export function LivingHyperframeStudio({
               onUpdateFx={handleUpdateFx}
               onPrevStep={() => goToStep(5)}
               onNextStep={() => goToStep(7)}
+              onNotify={notify}
             />
           )}
           {activeStep === 7 && (
@@ -378,6 +418,7 @@ export function LivingHyperframeStudio({
               project={activeProject}
               onUpdateProject={handleUpdateProject}
               onPrevStep={() => goToStep(7)}
+              onSaveAsTemplate={() => handleSaveAsTemplate(activeProject)}
               onNotify={notify}
             />
           )}
@@ -399,6 +440,7 @@ export function LivingHyperframeStudio({
           goToStep(1);
           notify('Created new project from Reference #1.');
         }}
+        onSaveAsTemplate={handleSaveAsTemplate}
         onDuplicateProject={handleDuplicateProject}
         onDeleteProject={handleDeleteProject}
         onExportBackup={handleSaveWork}
@@ -409,14 +451,14 @@ export function LivingHyperframeStudio({
         <div
           role="status"
           aria-live="polite"
-          className="fixed bottom-5 right-5 z-50 max-w-sm bg-slate-900 dark:bg-slate-800 text-white text-xs font-medium px-4 py-3 rounded-lg shadow-lg border border-slate-700 flex items-center gap-3"
+          className="fixed top-[106px] left-1/2 -translate-x-1/2 z-50 max-w-md w-[calc(100vw-2rem)] sm:w-auto bg-slate-900 dark:bg-slate-800 text-white text-xs font-medium px-4 py-2 rounded-lg shadow-lg border border-slate-700 flex items-center gap-3"
         >
           <span className="leading-snug">{toast}</span>
           <button
             type="button"
             onClick={() => setToast('')}
             aria-label="Dismiss notification"
-            className="p-0.5 text-slate-400 hover:text-white rounded"
+            className="p-0.5 text-slate-400 hover:text-white rounded shrink-0"
           >
             <X className="w-3.5 h-3.5" />
           </button>

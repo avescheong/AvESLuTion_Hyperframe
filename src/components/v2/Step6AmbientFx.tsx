@@ -16,12 +16,14 @@ import type {
   LivingProject,
 } from '../../types/livingHyperframe';
 import { LivingHyperframeRenderer } from '../../utils/livingRenderer';
+import { FX_MOOD_PRESETS, type FxMoodPreset } from '../../utils/livingCatalog';
 
 interface Step6AmbientFxProps {
   project: LivingProject;
   onUpdateFx: (patch: Partial<AmbientFxSettings>) => void;
   onPrevStep: () => void;
   onNextStep: () => void;
+  onNotify?: (msg: string) => void;
 }
 
 const FALLING_KINDS: { id: FallingElementKind; label: string }[] = [
@@ -36,8 +38,25 @@ export function Step6AmbientFx({
   onUpdateFx,
   onPrevStep,
   onNextStep,
+  onNotify,
 }: Step6AmbientFxProps) {
   const [previewProgress, setPreviewProgress] = useState(0.67);
+  const [activeMoodId, setActiveMoodId] = useState<string | null>(null);
+
+  const handleApplyMoodPreset = (preset: FxMoodPreset) => {
+    onUpdateFx({
+      windBase: preset.fx.windBase,
+      windGustStrength: preset.fx.windGustStrength,
+      clouds: { ...preset.fx.clouds },
+      birds: { ...preset.fx.birds },
+      falling: { ...preset.fx.falling },
+      glints: { ...preset.fx.glints },
+      godRays: { ...preset.fx.godRays },
+      cursorParallax: { ...preset.fx.cursorParallax },
+    });
+    setActiveMoodId(preset.id);
+    onNotify?.(`Applied "${preset.label}" atmosphere mood preset.`);
+  };
   const glCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const fxCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const rendererRef = useRef<LivingHyperframeRenderer | null>(null);
@@ -118,6 +137,40 @@ export function Step6AmbientFx({
           </button>
         </div>
       </div>
+
+      {/* 1-Click Atmosphere Mood Presets */}
+      <section className="bg-white dark:bg-[#0E1525] border border-slate-200 dark:border-slate-800 rounded-xl p-3.5 sm:p-4">
+        <div className="flex flex-wrap items-center justify-between gap-2 mb-2.5">
+          <span className="text-[11px] font-mono uppercase tracking-wider font-semibold text-slate-500 dark:text-slate-400">
+            1-Click Atmosphere Mood Presets
+          </span>
+          <span className="text-[11px] text-slate-500 dark:text-slate-400">
+            Instant starting mixes across all 6 aerial layers &amp; unified wind
+          </span>
+        </div>
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2">
+          {FX_MOOD_PRESETS.map((preset) => {
+            const isSelected = activeMoodId === preset.id;
+            return (
+              <button
+                key={preset.id}
+                type="button"
+                onClick={() => handleApplyMoodPreset(preset)}
+                className={`text-left px-3 py-2 rounded-lg border transition-colors ${
+                  isSelected
+                    ? 'border-blue-600 bg-blue-50/70 dark:bg-blue-950/40 text-slate-900 dark:text-white'
+                    : 'border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-900/50 hover:border-slate-300 dark:hover:border-slate-700 text-slate-800 dark:text-slate-200'
+                }`}
+              >
+                <div className="text-xs font-semibold truncate">{preset.label}</div>
+                <div className="text-[10px] text-slate-500 dark:text-slate-400 truncate mt-0.5">
+                  {preset.hint}
+                </div>
+              </button>
+            );
+          })}
+        </div>
+      </section>
 
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
         {/* Left: Live WebGL + 2D FX Stage */}
