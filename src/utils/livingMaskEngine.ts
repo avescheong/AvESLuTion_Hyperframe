@@ -296,3 +296,110 @@ export async function autoSegmentMaskFromImage(
   ctx.putImageData(outImg, 0, 0);
   return canvas.toDataURL('image/png');
 }
+
+/**
+ * Clamps normalized [0..1, 0..1] foreground occlusion polygon vertices safely.
+ */
+export function normalizeOcclusionPolygon(
+  points: Array<[number, number]>
+): Array<[number, number]> {
+  if (!Array.isArray(points)) return [];
+  const out: Array<[number, number]> = [];
+  for (const pt of points) {
+    if (!Array.isArray(pt) || pt.length < 2) continue;
+    const x = Number(pt[0]);
+    const y = Number(pt[1]);
+    if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
+    out.push([Math.max(0, Math.min(1, x)), Math.max(0, Math.min(1, y))]);
+  }
+  return out;
+}
+
+/**
+ * Standard ray-casting point-in-polygon check in normalized [0..1] space.
+ */
+export function pointInPolygon(
+  px: number,
+  py: number,
+  polygon: Array<[number, number]>
+): boolean {
+  if (!polygon || polygon.length < 3) return false;
+  let inside = false;
+  for (let i = 0, j = polygon.length - 1; i < polygon.length; j = i++) {
+    const xi = polygon[i][0];
+    const yi = polygon[i][1];
+    const xj = polygon[j][0];
+    const yj = polygon[j][1];
+    const intersect =
+      yi > py !== yj > py &&
+      px < ((xj - xi) * (py - yi)) / (yj - yi + 1e-12) + xi;
+    if (intersect) inside = !inside;
+  }
+  return inside;
+}
+
+/**
+ * Piecewise-linear interpolation of per-stage emitter collision radius across progress [0..1].
+ */
+export function interpolateStageRadius(
+  radiiByStage: number[],
+  progress: number
+): number {
+  if (!Array.isArray(radiiByStage) || radiiByStage.length === 0) return 0.2;
+  const clamped = Math.max(0, Math.min(1, Number.isFinite(progress) ? progress : 0));
+  if (radiiByStage.length === 1) return Math.max(0.02, radiiByStage[0]);
+  const scaled = clamped * (radiiByStage.length - 1);
+  const idx0 = Math.min(radiiByStage.length - 1, Math.floor(scaled));
+  const idx1 = Math.min(radiiByStage.length - 1, idx0 + 1);
+  const localT = scaled - idx0;
+  const r0 = radiiByStage[idx0] ?? 0.2;
+  const r1 = radiiByStage[idx1] ?? r0;
+  return Math.max(0.02, r0 + (r1 - r0) * localT);
+}
+
+/**
+ * Punches out the foreground subject occlusion silhouette from an offscreen VFX canvas
+ * using `destination-out` + `blur(featherPx)` with ZERO visible outline stroke.
+ */
+export function applyOcclusionMaskToCanvas(
+  fxCtx: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+  polygon: Array<[number, number]>,
+  featherPx = 2.5,
+  brushOverlay?: HTMLCanvasElement | HTMLImageElement | null
+): void {
+  const hasPoly = Array.isArray(polygon) && polygon.length >= 3;
+  const hasBrush = Boolean(brushOverlay);
+  if (!hasPoly && !hasBrush) return;
+
+  const blurVal = Math.max(0, Math.min(12, Number.isFinite(featherPx) ? featherPx : 2.5));
+  fxCtx.save();
+  fxCtx.globalCompositeOperation = 'destination-out';
+  if (blurVal > 0 && 'filter' in fxCtx) {
+    fxCtx.filter = `blur(${blurVal.toFixed(1)}px)`;
+  }
+  fxCtx.fillStyle = '#000000';
+
+  if (hasPoly) {
+    fxCtx.beginPath();
+    polygon.forEach(([nx, ny], idx) => {
+      const x = nx * width;
+      const y = ny * height;
+      if (idx === 0) fxCtx.moveTo(x, y);
+      else fxCtx.lineTo(x, y);
+    });
+    fxCtx.closePath();
+    fxCtx.fill(); // Fill ONLY — NEVER stroke() so zero colored outline appears around the subject
+  }
+
+  if (brushOverlay) {
+    fxCtx.drawImage(brushOverlay, 0, 0, width, height);
+  }
+
+  if ('filter' in fxCtx) {
+    fxCtx.filter = 'none';
+  }
+  fxCtx.restore();
+}
+

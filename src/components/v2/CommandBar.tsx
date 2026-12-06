@@ -18,12 +18,12 @@ import type {
 export const PIPELINE_STEPS: { id: GuidedStepId; shortLabel: string; title: string }[] = [
   { id: 1, shortLabel: '1. Ideas', title: 'Concept & Idea Scout' },
   { id: 2, shortLabel: '2. KF Plan', title: 'Scroll Arc & Blueprint' },
-  { id: 3, shortLabel: '3. Prompts', title: 'Anchor-Locked Prompts' },
-  { id: 4, shortLabel: '4. Keyframes', title: 'KF1 Gate & Drift Audit' },
-  { id: 5, shortLabel: '5. Masks', title: 'RGB Motion Mask Studio' },
-  { id: 6, shortLabel: '6. Ambient FX', title: '60 FPS Living Atmosphere' },
-  { id: 7, shortLabel: '7. Live Stage', title: 'Interactive Scroll Stage' },
-  { id: 8, shortLabel: '8. QA & Export', title: '5 QA Gates & Packager' },
+  { id: 3, shortLabel: '3. Prompt Studio', title: 'Gemini Image Prompt Studio & Return-Upload' },
+  { id: 4, shortLabel: '4. Keyframes', title: 'Dual-Aspect KF1 Gate & Drift Audit' },
+  { id: 5, shortLabel: '5. Masks', title: 'RGB Motion, 2.5D Occlusion & Spatial Emitter' },
+  { id: 6, shortLabel: '6. Ambient FX', title: '60 FPS Living Atmosphere, Sprites & Energy VFX' },
+  { id: 7, shortLabel: '7. Live Stage', title: 'Tactile Dual-Aspect Scroll Stage' },
+  { id: 8, shortLabel: '8. QA & Export', title: 'Dual-Aspect QA & Packager' },
 ];
 
 interface CommandBarProps {
@@ -79,14 +79,14 @@ export function CommandBar({
               className="w-7 h-7 rounded-md shrink-0"
             />
             <span className="sm:hidden font-display text-xs font-bold tracking-tight text-slate-900 dark:text-slate-100 whitespace-nowrap">
-              HF v2
+              HF v3
             </span>
             <span className="hidden sm:flex flex-col leading-none">
               <span className="font-display text-sm font-bold tracking-tight text-slate-900 dark:text-slate-100 whitespace-nowrap">
                 AvESLuTion Hyperframe
               </span>
               <span className="text-[10px] font-mono font-medium text-blue-600 dark:text-blue-400 whitespace-nowrap mt-0.5">
-                v2.0 Living Studio
+                v3.0 Dual-Aspect Studio
               </span>
             </span>
           </button>

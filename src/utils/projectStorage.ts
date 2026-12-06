@@ -110,10 +110,44 @@ export async function deleteStoredProject(id: string): Promise<void> {
 export function buildTemplateFromProject(project: LivingProject): SavedReferenceTemplate {
   const now = Date.now();
   const arc = project.stages.map((s) => s.label).join(' → ');
+  const clonedAspectSets = project.aspectSets
+    ? {
+        '16:9': {
+          ...project.aspectSets['16:9'],
+          stages: project.aspectSets['16:9'].stages.map((st) => ({ ...st })),
+          emitter: {
+            ...project.aspectSets['16:9'].emitter,
+            radiiByStage: [...project.aspectSets['16:9'].emitter.radiiByStage],
+          },
+          occlusionPolygon: project.aspectSets['16:9'].occlusionPolygon.map(
+            (pt) => [pt[0], pt[1]] as [number, number]
+          ),
+          strikeNodes: project.aspectSets['16:9'].strikeNodes.map((n) => ({ ...n })),
+        },
+        '9:16': {
+          ...project.aspectSets['9:16'],
+          stages: project.aspectSets['9:16'].stages.map((st) => ({ ...st })),
+          emitter: {
+            ...project.aspectSets['9:16'].emitter,
+            radiiByStage: [...project.aspectSets['9:16'].emitter.radiiByStage],
+          },
+          occlusionPolygon: project.aspectSets['9:16'].occlusionPolygon.map(
+            (pt) => [pt[0], pt[1]] as [number, number]
+          ),
+          strikeNodes: project.aspectSets['9:16'].strikeNodes.map((n) => ({ ...n })),
+        },
+      }
+    : undefined;
+
   return {
     id: `tpl-${sanitizeSlug(project.title) || 'reference'}-${now}`,
     title: project.title,
     subtitle: `${arc} · ${project.scrollRunwayVh}vh · Saved Reference`,
+    progressionMode: project.progressionMode,
+    activeAspectSet: project.activeAspectSet,
+    aspectSets: clonedAspectSets,
+    outpaintReferenceSrc: project.outpaintReferenceSrc ?? null,
+    tactile: project.tactile ? { ...project.tactile } : undefined,
     conceptSummary: project.conceptSummary,
     niche: project.niche,
     placement: project.placement,
@@ -133,6 +167,24 @@ export function buildTemplateFromProject(project: LivingProject): SavedReference
       glints: { ...project.fx.glints },
       godRays: { ...project.fx.godRays },
       cursorParallax: { ...project.fx.cursorParallax },
+      spriteEmitter: project.fx.spriteEmitter
+        ? {
+            ...project.fx.spriteEmitter,
+            sprites: project.fx.spriteEmitter.sprites.map((sp) => ({ ...sp })),
+          }
+        : undefined,
+      energyPack: project.fx.energyPack
+        ? {
+            ...project.fx.energyPack,
+            dielectricBolts: { ...project.fx.energyPack.dielectricBolts },
+            crawlingArcs: { ...project.fx.energyPack.crawlingArcs },
+            thermalSparks: { ...project.fx.energyPack.thermalSparks },
+            anamorphicFlare: { ...project.fx.energyPack.anamorphicFlare },
+            diamondStarFlares: { ...project.fx.energyPack.diamondStarFlares },
+            volumetricNebula: { ...project.fx.energyPack.volumetricNebula },
+            orbitalTracers: { ...project.fx.energyPack.orbitalTracers },
+          }
+        : undefined,
     },
     showIndicatorDefault: project.showIndicatorDefault,
     savedAt: now,
@@ -142,11 +194,45 @@ export function buildTemplateFromProject(project: LivingProject): SavedReference
 export function createLivingProjectFromTemplate(template: SavedReferenceTemplate): LivingProject {
   const now = Date.now();
   const hasAllImages = template.stages.every((s) => Boolean(s.imageSrc));
+  const clonedAspectSets = template.aspectSets
+    ? {
+        '16:9': {
+          ...template.aspectSets['16:9'],
+          stages: template.aspectSets['16:9'].stages.map((st) => ({ ...st })),
+          emitter: {
+            ...template.aspectSets['16:9'].emitter,
+            radiiByStage: [...template.aspectSets['16:9'].emitter.radiiByStage],
+          },
+          occlusionPolygon: template.aspectSets['16:9'].occlusionPolygon.map(
+            (pt) => [pt[0], pt[1]] as [number, number]
+          ),
+          strikeNodes: template.aspectSets['16:9'].strikeNodes.map((n) => ({ ...n })),
+        },
+        '9:16': {
+          ...template.aspectSets['9:16'],
+          stages: template.aspectSets['9:16'].stages.map((st) => ({ ...st })),
+          emitter: {
+            ...template.aspectSets['9:16'].emitter,
+            radiiByStage: [...template.aspectSets['9:16'].emitter.radiiByStage],
+          },
+          occlusionPolygon: template.aspectSets['9:16'].occlusionPolygon.map(
+            (pt) => [pt[0], pt[1]] as [number, number]
+          ),
+          strikeNodes: template.aspectSets['9:16'].strikeNodes.map((n) => ({ ...n })),
+        },
+      }
+    : undefined;
+
   return {
     id: `hf-v2-tpl-${sanitizeSlug(template.title) || 'ref'}-${now}`,
     title: template.title,
     slug: sanitizeSlug(template.title) || 'saved-reference',
     presetId: template.id,
+    progressionMode: template.progressionMode,
+    activeAspectSet: template.activeAspectSet,
+    aspectSets: clonedAspectSets,
+    outpaintReferenceSrc: template.outpaintReferenceSrc ?? null,
+    tactile: template.tactile ? { ...template.tactile } : undefined,
     conceptSummary: template.conceptSummary,
     niche: template.niche,
     placement: template.placement,
@@ -169,6 +255,24 @@ export function createLivingProjectFromTemplate(template: SavedReferenceTemplate
       glints: { ...template.fx.glints },
       godRays: { ...template.fx.godRays },
       cursorParallax: { ...template.fx.cursorParallax },
+      spriteEmitter: template.fx.spriteEmitter
+        ? {
+            ...template.fx.spriteEmitter,
+            sprites: template.fx.spriteEmitter.sprites.map((sp) => ({ ...sp })),
+          }
+        : undefined,
+      energyPack: template.fx.energyPack
+        ? {
+            ...template.fx.energyPack,
+            dielectricBolts: { ...template.fx.energyPack.dielectricBolts },
+            crawlingArcs: { ...template.fx.energyPack.crawlingArcs },
+            thermalSparks: { ...template.fx.energyPack.thermalSparks },
+            anamorphicFlare: { ...template.fx.energyPack.anamorphicFlare },
+            diamondStarFlares: { ...template.fx.energyPack.diamondStarFlares },
+            volumetricNebula: { ...template.fx.energyPack.volumetricNebula },
+            orbitalTracers: { ...template.fx.energyPack.orbitalTracers },
+          }
+        : undefined,
     },
     showIndicatorDefault: template.showIndicatorDefault,
     createdAt: now,

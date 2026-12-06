@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import type { LivingProject, MotionMaskSettings } from '../../types/livingHyperframe';
 import { getReferenceMaskForPreset } from '../../utils/livingCatalog';
+import { getProjectProgressionMode } from '../../utils/livingPromptCompiler';
 import {
   MASK_HEIGHT,
   MASK_WIDTH,
@@ -22,12 +23,15 @@ import {
   measureMaskMoatOverlap,
   refineExistingMaskRgba,
 } from '../../utils/livingMaskEngine';
+import { Step5OcclusionEmitterStudio } from './Step5OcclusionEmitterStudio';
 
 type BrushChannel = 'water' | 'grass' | 'canopy' | 'erase';
+type MaskStudioTab = 'rgb-motion' | 'occlusion-25d' | 'spatial-emitter';
 
 interface Step5MasksProps {
   project: LivingProject;
   onUpdateMask: (patch: Partial<MotionMaskSettings>) => void;
+  onUpdateProject?: (patch: Partial<LivingProject>) => void;
   onPrevStep: () => void;
   onNextStep: () => void;
   onNotify: (msg: string) => void;
@@ -36,10 +40,16 @@ interface Step5MasksProps {
 export function Step5Masks({
   project,
   onUpdateMask,
+  onUpdateProject,
   onPrevStep,
   onNextStep,
   onNotify,
 }: Step5MasksProps) {
+  const [studioTab, setStudioTab] = useState<MaskStudioTab>(() =>
+    getProjectProgressionMode(project) === 'lighting-only'
+      ? 'rgb-motion'
+      : 'occlusion-25d'
+  );
   const [brush, setBrush] = useState<BrushChannel>('water');
   const [brushSize, setBrushSize] = useState(14);
   const [overlayOpacity, setOverlayOpacity] = useState(0.62);
@@ -443,7 +453,45 @@ export function Step5Masks({
         </div>
       </div>
 
-      <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
+      {/* Step 5 Mode Switcher: Nature RGB Motion vs 2.5D Occlusion vs Spatial Emitter */}
+      <div
+        role="tablist"
+        aria-label="Mask and spatial geometry studios"
+        className="flex flex-wrap gap-1.5 bg-white dark:bg-[#0E1525] border border-slate-200 dark:border-slate-800 rounded-xl p-2"
+      >
+        {(
+          [
+            ['rgb-motion', 'Nature RGB Motion Mask (R/G/B)'],
+            ['occlusion-25d', '2.5D Foreground Occlusion Mask'],
+            ['spatial-emitter', 'Spatial Emitter, Collision Rings & Strike Nodes'],
+          ] as const
+        ).map(([tabId, tabLabel]) => (
+          <button
+            key={tabId}
+            type="button"
+            role="tab"
+            aria-selected={studioTab === tabId}
+            onClick={() => setStudioTab(tabId)}
+            className={`px-3.5 py-2 rounded-lg text-xs font-semibold transition-colors ${
+              studioTab === tabId
+                ? 'bg-slate-900 dark:bg-blue-600 text-white'
+                : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+            }`}
+          >
+            {tabLabel}
+          </button>
+        ))}
+      </div>
+
+      {studioTab !== 'rgb-motion' && onUpdateProject ? (
+        <Step5OcclusionEmitterStudio
+          project={project}
+          mode={studioTab === 'occlusion-25d' ? 'occlusion' : 'emitter'}
+          onUpdateProject={onUpdateProject}
+          onNotify={onNotify}
+        />
+      ) : (
+        <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
         {/* Main Interactive Mask Canvas */}
         <section className="xl:col-span-8 bg-white dark:bg-[#0E1525] border border-slate-200 dark:border-slate-800 rounded-xl p-4 space-y-3">
           {/* Brush Toolbar */}
@@ -717,6 +765,7 @@ export function Step5Masks({
           </div>
         </aside>
       </div>
+      )}
     </div>
   );
 }

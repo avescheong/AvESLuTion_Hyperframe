@@ -16,6 +16,7 @@ import type {
   KeyframeTier,
   LivingProject,
   PlacementMode,
+  ProgressionMode,
   SavedReferenceTemplate,
   ScoutedIdea,
 } from '../../types/livingHyperframe';
@@ -41,6 +42,7 @@ interface Step1IdeasProps {
   onCreateProject: (nextProject: LivingProject) => void;
   onSwitchToBridge: () => void;
   onNextStep: () => void;
+  onJumpToPromptStudio: () => void;
   onJumpToLiveStage: () => void;
   onNotify: (msg: string) => void;
 }
@@ -76,6 +78,7 @@ export function Step1Ideas({
   onCreateProject,
   onSwitchToBridge,
   onNextStep,
+  onJumpToPromptStudio,
   onJumpToLiveStage,
   onNotify,
 }: Step1IdeasProps) {
@@ -99,6 +102,9 @@ export function Step1Ideas({
   const [nicheInput, setNicheInput] = useState(project.niche || 'Eco-retreat, wellness & editorial brand');
   const [customTitle, setCustomTitle] = useState('');
   const [customConcept, setCustomConcept] = useState('');
+  const [customMode, setCustomMode] = useState<ProgressionMode>(
+    project.progressionMode ?? 'lighting-only'
+  );
   const [bridgeJsonInput, setBridgeJsonInput] = useState('');
   const [bridgeError, setBridgeError] = useState('');
   const [scoutedIdeas, setScoutedIdeas] = useState<ScoutedIdea[]>([]);
@@ -180,9 +186,10 @@ export function Step1Ideas({
       placement: project.placement,
       aspectRatio: project.aspectRatio,
       keyframeTier: project.keyframeTier,
+      progressionMode: customMode,
     });
     onCreateProject(created);
-    onNotify(`Created "${created.title}" (${created.stages.length} KFs).`);
+    onNotify(`Created "${created.title}" (${created.stages.length} KFs · ${customMode}).`);
     onNextStep();
   };
 
@@ -234,7 +241,15 @@ export function Step1Ideas({
           </p>
         </div>
 
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={onJumpToPromptStudio}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-lg border border-blue-200 dark:border-blue-800 bg-blue-50/70 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300 hover:bg-blue-100/80 dark:hover:bg-blue-950/70 transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
+          >
+            <Sparkles className="w-3.5 h-3.5" />
+            <span>Open Image Prompt Studio</span>
+          </button>
           <button
             type="button"
             onClick={onNextStep}
@@ -626,14 +641,68 @@ export function Step1Ideas({
                 className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-600"
               />
             </div>
-            <button
-              type="submit"
-              disabled={!customTitle.trim()}
-              className="w-full inline-flex items-center justify-center gap-2 py-2 px-4 rounded-lg bg-slate-900 dark:bg-blue-600 hover:bg-slate-800 dark:hover:bg-blue-500 disabled:opacity-40 text-white text-xs font-semibold transition-colors"
-            >
-              <Wand2 className="w-3.5 h-3.5" />
-              <span>Create Custom Blueprint ({project.keyframeTier} KFs)</span>
-            </button>
+            <div>
+              <p className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                Progression Mode
+              </p>
+              <div className="grid grid-cols-3 gap-1.5">
+                {(
+                  [
+                    ['lighting-only', 'Lighting-Only'],
+                    ['additive-layers', 'Additive VFX'],
+                    ['subject-outpaint', 'Outpaint Ref'],
+                  ] as const
+                ).map(([modeId, modeLabel]) => (
+                  <button
+                    key={modeId}
+                    type="button"
+                    onClick={() => setCustomMode(modeId)}
+                    className={`px-2 py-1.5 rounded-lg border text-[11px] font-medium transition-colors ${
+                      customMode === modeId
+                        ? 'border-blue-600 bg-blue-50/70 dark:bg-blue-950/40 text-slate-900 dark:text-white'
+                        : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800'
+                    }`}
+                  >
+                    {modeLabel}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div className="flex flex-col sm:flex-row gap-2">
+              <button
+                type="submit"
+                disabled={!customTitle.trim()}
+                className="flex-1 inline-flex items-center justify-center gap-2 py-2 px-4 rounded-lg bg-slate-900 dark:bg-blue-600 hover:bg-slate-800 dark:hover:bg-blue-500 disabled:opacity-40 text-white text-xs font-semibold transition-colors"
+              >
+                <Wand2 className="w-3.5 h-3.5" />
+                <span>Create Blueprint ({project.keyframeTier} KFs)</span>
+              </button>
+              <button
+                type="button"
+                disabled={!customTitle.trim()}
+                onClick={() => {
+                  if (!customTitle.trim()) return;
+                  const created = createCustomLivingProject({
+                    title: customTitle,
+                    conceptSummary:
+                      customConcept.trim() ||
+                      `Locked-camera living scroll hyperframe for ${customTitle.trim()}.`,
+                    niche: nicheInput,
+                    placement: project.placement,
+                    aspectRatio: project.aspectRatio,
+                    keyframeTier: project.keyframeTier,
+                    progressionMode: customMode,
+                  });
+                  onCreateProject(created);
+                  onNotify(`Opened Prompt Studio for "${created.title}".`);
+                  onJumpToPromptStudio();
+                }}
+                className="inline-flex items-center justify-center gap-1.5 py-2 px-3 rounded-lg border border-blue-200 dark:border-blue-800 bg-blue-50/70 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300 hover:bg-blue-100/80 disabled:opacity-40 text-xs font-semibold whitespace-nowrap transition-colors"
+              >
+                <Sparkles className="w-3.5 h-3.5" />
+                <span>Generate Prompts</span>
+              </button>
+            </div>
           </form>
         </section>
       </div>

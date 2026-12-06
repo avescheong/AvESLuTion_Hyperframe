@@ -10,6 +10,7 @@ const __dirname = path.dirname(__filename);
 
 const PORT = Number(process.env.PORT || 3000);
 const GEMINI_MODEL = 'gemini-4-hydrogen';
+const GEMINI_IMAGE_MODEL = process.env.GEMINI_IMAGE_MODEL?.trim() || 'gemini-3.1-flash-lite-image';
 
 function getGeminiClient(): GoogleGenAI | null {
   const apiKey = process.env.GEMINI_API_KEY?.trim();
@@ -35,15 +36,29 @@ function clampKeyframeCount(value: unknown): number {
   return Math.max(4, Math.min(10, Math.round(n)));
 }
 
+function parseSafeImageDataUrl(
+  value: unknown
+): { mimeType: string; data: string } | null {
+  if (typeof value !== 'string') return null;
+  const trimmed = value.trim();
+  const match = /^data:(image\/(?:png|jpeg|jpg|webp));base64,([A-Za-z0-9+/=]+)$/.exec(trimmed);
+  if (!match) return null;
+  // Cap inline reference payload (~12 MB raw base64)
+  if (match[2].length > 16_000_000) return null;
+  const mimeType = match[1] === 'image/jpg' ? 'image/jpeg' : match[1];
+  return { mimeType, data: match[2] };
+}
+
 async function startServer() {
   const app = express();
-  app.use(express.json({ limit: '1mb' }));
+  app.use(express.json({ limit: '24mb' }));
 
   app.get('/api/gemini/status', (_req, res) => {
     const available = Boolean(process.env.GEMINI_API_KEY?.trim());
     res.json({
       available,
       model: GEMINI_MODEL,
+      imageModel: GEMINI_IMAGE_MODEL,
     });
   });
 
@@ -135,16 +150,22 @@ Each concept MUST keep the camera 100% locked across stages (changing lighting, 
     const placement = clampString(req.body?.placement, 60, 'Top Hero Scroll Backdrop');
     const aspectRatio = clampString(req.body?.aspectRatio, 40, '16:9 Desktop');
     const keyframeCount = clampKeyframeCount(req.body?.keyframeCount);
+    const progressionMode = clampString(req.body?.progressionMode, 32, 'lighting-only');
 
     try {
+      const modeDirective =
+        progressionMode === 'lighting-only'
+          ? '- Change ONLY lighting, sky atmosphere, and reflections; never include people, text, static birds, or frozen falling leaves.'
+          : '- Foreground character or product subjects stay 100% locked across stages while pure geometric/VFX layers progressively ignite step by step. Strictly text-free pure sacred geometry (zero letters, zero rune alphabets, zero frozen flying debris).';
+
       const response = await ai.models.generateContent({
         model: GEMINI_MODEL,
-        contents: `Design a locked-camera Living Hyperframe Blueprint for: "${concept}".
-Placement: ${placement}. Aspect ratio: ${aspectRatio}. Exactly ${keyframeCount} ordered scroll stages from 0% to 100%.
+        contents: `Design a locked-camera Living Hyperframe v3.0 Blueprint for: "${concept}".
+Progression mode: ${progressionMode}. Placement: ${placement}. Aspect ratio: ${aspectRatio}. Exactly ${keyframeCount} ordered scroll stages from 0% to 100%.
 Rules:
-- Camera angle, horizon, shoreline, and foreground framing stay 100% locked across every stage.
-- Reserve an open upper-center sky/copy pocket for website typography.
-- Never include text, watermarks, static birds, or frozen floating leaves in the keyframe art.`,
+- Camera angle, horizon, subject silhouette, and framing stay 100% locked across every stage.
+- Reserve an open negative-space copy pocket for website typography.
+${modeDirective}`,
         config: {
           responseMimeType: 'application/json',
           responseSchema: {
@@ -192,6 +213,109 @@ Rules:
       res.json(parsed);
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Gemini blueprint request failed.';
+      res.status(502).json({ error: msg });
+    }
+  });
+
+  app.post('/api/gemini/generate-keyframe', async (req, res) => {
+    const ai = getGeminiClient();
+    if (!ai) {
+      res.status(503).json({
+        error:
+          'Direct API keyframe generation requires a paid GEMINI_API_KEY configured in server Settings > Secrets. Use Gemini Bridge mode to copy sequential KF(n-1) → KF(n) prompts and upload plates directly.',
+      });
+      return;
+    }
+
+    const rawMode = clampString(req.body?.mode, 32, 'additive-layer');
+    const allowedModes = new Set(['outpaint-anchor', 'additive-layer', 'reroll-fix']);
+    if (!allowedModes.has(rawMode)) {
+      res.status(400).json({
+        error: 'Invalid mode. Expected outpaint-anchor, additive-layer, or reroll-fix.',
+      });
+      return;
+    }
+
+    const prompt = clampString(req.body?.prompt, 4000);
+    if (!prompt) {
+      res.status(400).json({ error: 'Keyframe prompt is required.' });
+      return;
+    }
+
+    const rawAspect = clampString(req.body?.aspectRatio, 16, '16:9');
+    const aspectRatio = rawAspect === '9:16' ? '9:16' : '16:9';
+
+    const refImage = parseSafeImageDataUrl(req.body?.referenceImageDataUrl);
+    if (req.body?.referenceImageDataUrl && !refImage) {
+      res.status(400).json({
+        error: 'Invalid referenceImageDataUrl. Must be a base64 PNG, JPEG, or WebP data URL.',
+      });
+      return;
+    }
+
+    const modePrefix =
+      rawMode === 'outpaint-anchor'
+        ? `OUTPAINT ANCHOR (${aspectRatio}): Preserve the uploaded subject reference's exact angle, face, posture, and edge crop while extending the scene cleanly to ${aspectRatio}.`
+        : rawMode === 'reroll-fix'
+          ? `DRIFT CORRECTION RE-ROLL (${aspectRatio}): Lock every static silhouette, horizon, and existing geometric layer to the reference image with pixel-strict alignment (MAE < 10/255).`
+          : `SEQUENTIAL ADDITIVE CHAIN (${aspectRatio}): Preserve 100% of the reference frame's locked subject, framing, and already-lit layers while adding only this stage's new pure-geometry layer.`;
+
+    const parts: Array<
+      { text: string } | { inlineData: { data: string; mimeType: string } }
+    > = [];
+    if (refImage) {
+      parts.push({
+        inlineData: {
+          data: refImage.data,
+          mimeType: refImage.mimeType,
+        },
+      });
+    }
+    parts.push({ text: `${modePrefix}\n\n${prompt}` });
+
+    try {
+      const response = await ai.models.generateContent({
+        model: GEMINI_IMAGE_MODEL,
+        contents: { parts },
+        config: {
+          imageConfig: {
+            aspectRatio,
+          },
+        },
+      });
+
+      let imageDataUrl = '';
+      let mimeType = 'image/png';
+      let textNote = '';
+
+      for (const part of response.candidates?.[0]?.content?.parts ?? []) {
+        if (part.inlineData?.data && !imageDataUrl) {
+          mimeType = part.inlineData.mimeType || 'image/png';
+          imageDataUrl = `data:${mimeType};base64,${part.inlineData.data}`;
+        } else if (part.text) {
+          textNote += (textNote ? '\n' : '') + part.text;
+        }
+      }
+
+      if (!imageDataUrl) {
+        res.status(502).json({
+          error:
+            textNote ||
+            'Gemini image model did not return an image part. Ensure a billing-enabled API key is selected in Settings > Secrets or use Gemini Bridge mode.',
+        });
+        return;
+      }
+
+      res.json({
+        imageDataUrl,
+        mimeType,
+        aspectRatio,
+        mode: rawMode,
+        model: GEMINI_IMAGE_MODEL,
+        textNote: textNote || undefined,
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Keyframe generation failed.';
       res.status(502).json({ error: msg });
     }
   });

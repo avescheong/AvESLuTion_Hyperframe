@@ -1,11 +1,17 @@
 import type {
   AmbientFxSettings,
+  AspectKeyframeSet,
   AspectRatioMode,
+  EnergyVfxPackConfig,
   FallingElementKind,
   KeyframeStage,
   KeyframeTier,
   LivingProject,
+  NativeAspectKey,
   PlacementMode,
+  ProgressionMode,
+  SpriteEmitterConfig,
+  TactileRuntimeSettings,
 } from '../types/livingHyperframe';
 import { sanitizeSlug } from './hyperframeMath';
 
@@ -43,6 +49,7 @@ export interface CuratedPreset {
   id: string;
   isCanonical?: boolean;
   canonicalIndex?: number;
+  progressionMode?: ProgressionMode;
   title: string;
   subtitle: string;
   niche: string;
@@ -60,16 +67,162 @@ export interface CuratedPreset {
   hasReferenceMedia?: boolean;
 }
 
-export function createDefaultFx(fallingKind: FallingElementKind = 'leaves'): AmbientFxSettings {
+export function createDefaultSpriteEmitter(enabled = false): SpriteEmitterConfig {
+  return {
+    enabled,
+    sprites: [],
+    count: 10,
+    driftSpeed: 0.9,
+    gravityPull: 1.0,
+    rimWarming: true,
+    shatterOnPerimeter: true,
+    fragmentCount: 7,
+    dustPlumes: true,
+    impactRipples: true,
+    rimColorHex: '#38e8ff',
+  };
+}
+
+export function createDefaultEnergyVfxPack(enabled = false): EnergyVfxPackConfig {
+  return {
+    enabled,
+    primaryColor: '#38e8ff',
+    secondaryColor: '#ff9436',
+    dielectricBolts: { enabled: true, intensity: 0.78 },
+    crawlingArcs: { enabled: true, intensity: 0.74 },
+    thermalSparks: { enabled: true, intensity: 0.82, forking: true },
+    anamorphicFlare: { enabled: true, intensity: 0.68 },
+    diamondStarFlares: { enabled: true, intensity: 0.72 },
+    volumetricNebula: { enabled: true, intensity: 0.6 },
+    orbitalTracers: { enabled: true, intensity: 0.7 },
+  };
+}
+
+export function createDefaultTactileSettings(isVfxGenre = false): TactileRuntimeSettings {
+  return {
+    gravityChargeVortex: isVfxGenre,
+    beforeAfterWipe: isVfxGenre,
+    webAudioSynth: isVfxGenre,
+  };
+}
+
+export function createDefaultRadiiByStage(stageCount: number, aspect: NativeAspectKey): number[] {
+  const n = Math.max(2, stageCount);
+  const start = aspect === '9:16' ? 0.11 : 0.09;
+  const end = aspect === '9:16' ? 0.34 : 0.28;
+  return Array.from({ length: n }, (_, i) =>
+    Number((start + (i / (n - 1)) * (end - start)).toFixed(3))
+  );
+}
+
+export function createDefaultAspectSet(
+  aspect: NativeAspectKey,
+  stages: KeyframeStage[]
+): AspectKeyframeSet {
+  const cloned = stages.map((st) => ({ ...st }));
+  return {
+    aspect,
+    stages: cloned,
+    emitter: {
+      x: aspect === '16:9' ? 0.42 : 0.5,
+      y: aspect === '16:9' ? 0.48 : 0.44,
+      radiiByStage: createDefaultRadiiByStage(cloned.length, aspect),
+    },
+    occlusionPolygon: [],
+    occlusionFeatherPx: 2.5,
+    occlusionBrushDataUrl: null,
+    strikeNodes:
+      aspect === '16:9'
+        ? [
+            { x: 0.16, y: 0.32 },
+            { x: 0.18, y: 0.72 },
+            { x: 0.68, y: 0.26 },
+          ]
+        : [
+            { x: 0.16, y: 0.24 },
+            { x: 0.84, y: 0.28 },
+            { x: 0.22, y: 0.68 },
+          ],
+    objectPositionX: aspect === '16:9' ? 1.0 : 0.5,
+  };
+}
+
+export function ensureDualAspectSets(project: LivingProject): {
+  '16:9': AspectKeyframeSet;
+  '9:16': AspectKeyframeSet;
+} {
+  const base16 = project.aspectSets?.['16:9']
+    ? {
+        ...project.aspectSets['16:9'],
+        stages: project.aspectSets['16:9'].stages.map((s) => ({ ...s })),
+        emitter: {
+          ...project.aspectSets['16:9'].emitter,
+          radiiByStage: [...project.aspectSets['16:9'].emitter.radiiByStage],
+        },
+        occlusionPolygon: project.aspectSets['16:9'].occlusionPolygon.map(
+          ([x, y]) => [x, y] as [number, number]
+        ),
+        strikeNodes: project.aspectSets['16:9'].strikeNodes.map((n) => ({ ...n })),
+      }
+    : createDefaultAspectSet('16:9', project.stages);
+
+  const base9 = project.aspectSets?.['9:16']
+    ? {
+        ...project.aspectSets['9:16'],
+        stages: project.aspectSets['9:16'].stages.map((s) => ({ ...s })),
+        emitter: {
+          ...project.aspectSets['9:16'].emitter,
+          radiiByStage: [...project.aspectSets['9:16'].emitter.radiiByStage],
+        },
+        occlusionPolygon: project.aspectSets['9:16'].occlusionPolygon.map(
+          ([x, y]) => [x, y] as [number, number]
+        ),
+        strikeNodes: project.aspectSets['9:16'].strikeNodes.map((n) => ({ ...n })),
+      }
+    : createDefaultAspectSet(
+        '9:16',
+        project.stages.map((st) => ({
+          ...st,
+          imageSrc: undefined,
+          imageBytes: undefined,
+          imageWidth: undefined,
+          imageHeight: undefined,
+          drift: undefined,
+        }))
+      );
+
+  // Keep radii length synced to stage count
+  if (base16.emitter.radiiByStage.length !== base16.stages.length) {
+    base16.emitter.radiiByStage = createDefaultRadiiByStage(base16.stages.length, '16:9');
+  }
+  if (base9.emitter.radiiByStage.length !== base9.stages.length) {
+    base9.emitter.radiiByStage = createDefaultRadiiByStage(base9.stages.length, '9:16');
+  }
+
+  return { '16:9': base16, '9:16': base9 };
+}
+
+export function createDefaultFx(
+  fallingKind: FallingElementKind = 'leaves',
+  enableVfxPack = false
+): AmbientFxSettings {
   return {
     windBase: 0.65,
     windGustStrength: 1.0,
-    clouds: { enabled: true, density: 64, speed: 1.0, stagePeak: 0.35 },
-    birds: { enabled: true, density: 56, speed: 1.0, stagePeak: 0.45 },
-    falling: { enabled: true, density: 62, speed: 1.0, stagePeak: 0.65, kind: fallingKind },
-    glints: { enabled: true, density: 68, speed: 1.0, stagePeak: 0.55 },
-    godRays: { enabled: true, density: 72, speed: 1.0, stagePeak: 0.72 },
+    clouds: { enabled: !enableVfxPack, density: 64, speed: 1.0, stagePeak: 0.35 },
+    birds: { enabled: !enableVfxPack, density: 56, speed: 1.0, stagePeak: 0.45 },
+    falling: {
+      enabled: !enableVfxPack,
+      density: 62,
+      speed: 1.0,
+      stagePeak: 0.65,
+      kind: fallingKind,
+    },
+    glints: { enabled: !enableVfxPack, density: 68, speed: 1.0, stagePeak: 0.55 },
+    godRays: { enabled: !enableVfxPack, density: 72, speed: 1.0, stagePeak: 0.72 },
     cursorParallax: { enabled: true, strength: 1.0 },
+    spriteEmitter: createDefaultSpriteEmitter(enableVfxPack),
+    energyPack: createDefaultEnergyVfxPack(enableVfxPack),
   };
 }
 
@@ -426,6 +579,63 @@ export const CURATED_CATALOG: CuratedPreset[] = [
       { stageId: 'midnight-calm', label: 'After Rain', scrollPercent: 100, lightingMood: 'Crystal-clear post-storm midnight shimmer', skyPalette: '#0A1021 → #233C59', focalAnchor: 'Deep mirror reflections', fxIntensityCurve: 0.85 },
     ],
   },
+  {
+    id: 'scifi-rune-portal-v3',
+    progressionMode: 'additive-layers',
+    title: 'Sci-Fi Sacred Rune Portal',
+    subtitle: 'Dormant → Core Ring → Hexagram → Full Portal · v3 Dual-Aspect VFX',
+    niche: 'Sci-fi IP launch, AI studio hero, gaming flagship & character VFX',
+    placement: 'top-hero',
+    aspectRatio: 'responsive',
+    keyframeTier: 4,
+    scrollRunwayVh: 400,
+    thumbnailSrc: NORDIC_REFERENCE_ASSETS.kf4,
+    fallingKind: 'embers',
+    safeZoneRule:
+      'Clean dark cosmic negative space in the upper-left / upper-center for high-contrast editorial typography while the foreground character/subject anchors the right edge (16:9) or bottom-center (9:16).',
+    compositionLockNotes:
+      '100% locked tripod framing on the foreground subject silhouette and dark atmospheric cavern/void. Each sequential stage KF(n-1) -> KF(n) adds one strictly text-free pure sacred geometry ring layer behind the foreground subject.',
+    conceptSummary:
+      'Progressive 4-stage pure-geometry sci-fi rune portal igniting behind a locked foreground subject, paired with 2.5D foreground occlusion, shattering volcanic space rock sprites, dielectric plasma bolts, and hold-to-charge gravity vortex.',
+    stages: [
+      {
+        stageId: 'dormant',
+        label: 'Dormant',
+        scrollPercent: 0,
+        lightingMood: 'Dormant obsidian cosmic void behind locked foreground subject with subtle cold rim light and zero active rings',
+        skyPalette: '#050811 → #0D1B2E · Dormant dark chamber',
+        focalAnchor: 'Locked foreground subject silhouette & dormant central void',
+        fxIntensityCurve: 0.12,
+      },
+      {
+        stageId: 'core-ring',
+        label: 'Core Ring',
+        scrollPercent: 33,
+        lightingMood: 'Layer 1 ignites: luminous cyan pure-geometry concentric inner core ring glowing behind the locked subject',
+        skyPalette: '#071426 → #2CE6FF · Cyan inner core ignition',
+        focalAnchor: 'Layer 1 concentric geometric core ring behind foreground subject',
+        fxIntensityCurve: 0.45,
+      },
+      {
+        stageId: 'hexagram',
+        label: 'Hexagram',
+        scrollPercent: 67,
+        lightingMood: 'Layer 2 expands around Layer 1: interlocking pure-geometry sacred hexagram and star-lattice lines with warm amber rim bounce on the subject',
+        skyPalette: '#081830 → #38E8FF + #FF9A3C · Sacred hexagram lattice',
+        focalAnchor: 'Layer 2 sacred geometry hexagram framing Layer 1 core',
+        fxIntensityCurve: 0.78,
+      },
+      {
+        stageId: 'full-portal',
+        label: 'Full Portal',
+        scrollPercent: 100,
+        lightingMood: 'Layer 3 completes the portal: full outer geometric containment ring, radial harmonic spokes, and intense cyan-amber rim illumination',
+        skyPalette: '#0A1C3A → #5BF0FF + #FFB14A · Full portal discharge',
+        focalAnchor: 'Full 3-layer geometric portal radiating behind occluded subject',
+        fxIntensityCurve: 1.0,
+      },
+    ],
+  },
 ];
 
 export function getReferenceMaskForPreset(presetId?: string): string | null {
@@ -572,16 +782,66 @@ export function createLivingProjectFromPreset(presetId = 'tropical-rainforest-la
     CURATED_CATALOG.find((item) => item.id === presetId) ?? CURATED_CATALOG[0];
   const now = Date.now();
   const isCanonical = Boolean(preset.hasReferenceMedia);
+  const progressionMode: ProgressionMode = preset.progressionMode ?? 'lighting-only';
+  const isVfxGenre = progressionMode !== 'lighting-only';
   const fxPreset =
     preset.id === 'nordic-fjord-sanctuary'
       ? FX_MOOD_PRESETS[1].fx
-      : createDefaultFx(preset.fallingKind);
+      : createDefaultFx(preset.fallingKind, isVfxGenre);
+
+  const stages = preset.stages.map((st) => ({ ...st }));
+  const set16 = createDefaultAspectSet('16:9', stages);
+  const set9 = createDefaultAspectSet(
+    '9:16',
+    stages.map((st) => ({
+      ...st,
+      imageSrc: undefined,
+      imageBytes: undefined,
+      imageWidth: undefined,
+      imageHeight: undefined,
+      drift: undefined,
+    }))
+  );
+
+  if (isVfxGenre) {
+    // Starter right-anchored half-body humanoid silhouette for 16:9 and bottom-center silhouette for 9:16
+    set16.occlusionPolygon = [
+      [0.64, 1.0],
+      [0.67, 0.72],
+      [0.72, 0.56],
+      [0.74, 0.34],
+      [0.80, 0.25],
+      [0.87, 0.27],
+      [0.91, 0.42],
+      [0.96, 0.62],
+      [1.0, 1.0],
+    ];
+    set9.occlusionPolygon = [
+      [0.24, 1.0],
+      [0.28, 0.78],
+      [0.37, 0.64],
+      [0.42, 0.49],
+      [0.50, 0.44],
+      [0.58, 0.49],
+      [0.64, 0.64],
+      [0.73, 0.78],
+      [0.78, 1.0],
+    ];
+  }
 
   return {
     id: `hf-v2-${preset.id}-${now}`,
     title: preset.title,
     slug: sanitizeSlug(preset.title),
     presetId: preset.id,
+    progressionMode,
+    activeAspectSet: '16:9',
+    aspectSets: {
+      '16:9': set16,
+      '9:16': set9,
+    },
+    outpaintReferenceSrc: null,
+    tactile: createDefaultTactileSettings(isVfxGenre),
     conceptSummary: preset.conceptSummary,
     niche: preset.niche,
     placement: preset.placement,
@@ -591,7 +851,7 @@ export function createLivingProjectFromPreset(presetId = 'tropical-rainforest-la
     lerpFactor: 0.13,
     safeZoneRule: preset.safeZoneRule,
     compositionLockNotes: preset.compositionLockNotes,
-    stages: preset.stages.map((st) => ({ ...st })),
+    stages,
     kf1Gate: isCanonical
       ? { zeroStrayText: true, cleanCopyPocket: true, zeroFrozenParticles: true }
       : { zeroStrayText: false, cleanCopyPocket: false, zeroFrozenParticles: false },
@@ -599,11 +859,11 @@ export function createLivingProjectFromPreset(presetId = 'tropical-rainforest-la
       maskDataUrl: isCanonical ? (preset.referenceMaskSrc ?? REFERENCE_ASSETS.mask) : null,
       waterMoatPx: 6,
       featherPx: 3,
-      waterIntensity: 1.0,
-      grassIntensity: 1.0,
-      canopyIntensity: 1.0,
+      waterIntensity: isVfxGenre ? 0 : 1.0,
+      grassIntensity: isVfxGenre ? 0 : 1.0,
+      canopyIntensity: isVfxGenre ? 0 : 1.0,
       grassRootTaper: 0.24,
-      moatVerified: isCanonical,
+      moatVerified: isCanonical || isVfxGenre,
     },
     fx: {
       ...fxPreset,
@@ -613,6 +873,21 @@ export function createLivingProjectFromPreset(presetId = 'tropical-rainforest-la
       glints: { ...fxPreset.glints },
       godRays: { ...fxPreset.godRays },
       cursorParallax: { ...fxPreset.cursorParallax },
+      spriteEmitter: fxPreset.spriteEmitter
+        ? { ...fxPreset.spriteEmitter, sprites: [...fxPreset.spriteEmitter.sprites] }
+        : createDefaultSpriteEmitter(isVfxGenre),
+      energyPack: fxPreset.energyPack
+        ? {
+            ...fxPreset.energyPack,
+            dielectricBolts: { ...fxPreset.energyPack.dielectricBolts },
+            crawlingArcs: { ...fxPreset.energyPack.crawlingArcs },
+            thermalSparks: { ...fxPreset.energyPack.thermalSparks },
+            anamorphicFlare: { ...fxPreset.energyPack.anamorphicFlare },
+            diamondStarFlares: { ...fxPreset.energyPack.diamondStarFlares },
+            volumetricNebula: { ...fxPreset.energyPack.volumetricNebula },
+            orbitalTracers: { ...fxPreset.energyPack.orbitalTracers },
+          }
+        : createDefaultEnergyVfxPack(isVfxGenre),
     },
     showIndicatorDefault: false,
     createdAt: now,
@@ -627,24 +902,56 @@ export function createCustomLivingProject(params: {
   placement: PlacementMode;
   aspectRatio: AspectRatioMode;
   keyframeTier: KeyframeTier;
+  progressionMode?: ProgressionMode;
 }): LivingProject {
   const now = Date.now();
   const count = params.keyframeTier;
-  const labels = DEFAULT_TIER_LABELS[count];
+  const progressionMode: ProgressionMode = params.progressionMode ?? 'lighting-only';
+  const isVfxGenre = progressionMode !== 'lighting-only';
+  const labels =
+    isVfxGenre && count === 4
+      ? ['Dormant', 'Core Ring', 'Hexagram', 'Full Portal']
+      : DEFAULT_TIER_LABELS[count];
   const stages: KeyframeStage[] = labels.map((label, idx) => ({
     stageId: sanitizeSlug(label) || `stage-${idx + 1}`,
     label,
     scrollPercent: Math.round((idx / (count - 1)) * 100),
-    lightingMood: `${label} atmosphere for ${params.title}`,
-    skyPalette: idx < count / 2 ? '#2B9AD8 → #D6F0FF' : '#2D7FB8 → #FFC77D',
-    focalAnchor: 'Locked horizon & open upper-center sky copy pocket',
-    fxIntensityCurve: Number((0.35 + (idx / (count - 1)) * 0.65).toFixed(2)),
+    lightingMood: isVfxGenre
+      ? idx === 0
+        ? `Dormant locked base plate for ${params.title} with zero active rings`
+        : `Layer ${idx} progressive pure-geometry activation (${label}) for ${params.title}`
+      : `${label} atmosphere for ${params.title}`,
+    skyPalette: isVfxGenre
+      ? idx === 0
+        ? '#050811 → #0D1B2E'
+        : '#081830 → #38E8FF + #FF9A3C'
+      : idx < count / 2
+        ? '#2B9AD8 → #D6F0FF'
+        : '#2D7FB8 → #FFC77D',
+    focalAnchor: isVfxGenre
+      ? 'Locked foreground subject & central pure-geometry emitter portal'
+      : 'Locked horizon & open upper-center sky copy pocket',
+    fxIntensityCurve: Number((0.15 + (idx / (count - 1)) * 0.85).toFixed(2)),
   }));
+
+  const set16 = createDefaultAspectSet('16:9', stages);
+  const set9 = createDefaultAspectSet(
+    '9:16',
+    stages.map((st) => ({ ...st }))
+  );
 
   return {
     id: `hf-v2-custom-${now}`,
     title: params.title.trim() || 'Untitled Living Hyperframe',
     slug: sanitizeSlug(params.title || 'untitled-hyperframe'),
+    progressionMode,
+    activeAspectSet: params.aspectRatio === '9:16' ? '9:16' : '16:9',
+    aspectSets: {
+      '16:9': set16,
+      '9:16': set9,
+    },
+    outpaintReferenceSrc: null,
+    tactile: createDefaultTactileSettings(isVfxGenre),
     conceptSummary: params.conceptSummary.trim() || 'Locked-camera scroll-reactive website backdrop.',
     niche: params.niche.trim() || 'Editorial website hero',
     placement: params.placement,
@@ -652,10 +959,12 @@ export function createCustomLivingProject(params: {
     keyframeTier: params.keyframeTier,
     scrollRunwayVh: 400,
     lerpFactor: 0.13,
-    safeZoneRule:
-      'Upper-center 50% open sky / clean negative space for crisp website headline contrast.',
-    compositionLockNotes:
-      '100% locked tripod framing, identical horizon line, symmetrical edge framing, and static architectural/terrain silhouettes across all stages.',
+    safeZoneRule: isVfxGenre
+      ? 'Clean dark negative space in the upper-left / upper-center for headline legibility while the foreground subject anchors the right edge (16:9) or lower-center (9:16).'
+      : 'Upper-center 50% open sky / clean negative space for crisp website headline contrast.',
+    compositionLockNotes: isVfxGenre
+      ? '100% locked tripod framing on the foreground subject and background geometry. Strictly text-free pure sacred geometry across all progressive layers.'
+      : '100% locked tripod framing, identical horizon line, symmetrical edge framing, and static architectural/terrain silhouettes across all stages.',
     stages,
     kf1Gate: {
       zeroStrayText: false,
@@ -666,13 +975,13 @@ export function createCustomLivingProject(params: {
       maskDataUrl: null,
       waterMoatPx: 6,
       featherPx: 3,
-      waterIntensity: 1.0,
-      grassIntensity: 1.0,
-      canopyIntensity: 1.0,
+      waterIntensity: isVfxGenre ? 0 : 1.0,
+      grassIntensity: isVfxGenre ? 0 : 1.0,
+      canopyIntensity: isVfxGenre ? 0 : 1.0,
       grassRootTaper: 0.24,
-      moatVerified: false,
+      moatVerified: isVfxGenre,
     },
-    fx: createDefaultFx('leaves'),
+    fx: createDefaultFx(isVfxGenre ? 'embers' : 'leaves', isVfxGenre),
     showIndicatorDefault: false,
     createdAt: now,
     updatedAt: now,

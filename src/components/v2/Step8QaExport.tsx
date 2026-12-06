@@ -6,17 +6,25 @@ import {
   BookmarkPlus,
   Check,
   Code2,
+  Columns2,
   Copy,
   FileCode2,
   Loader2,
+  Monitor,
+  PackageCheck,
   ShieldAlert,
   ShieldCheck,
+  Smartphone,
+  Volume2,
   Wrench,
+  Zap,
 } from 'lucide-react';
 import type { LivingProject, LivingQaCheck } from '../../types/livingHyperframe';
+import { ensureDualAspectSets } from '../../utils/livingCatalog';
 import {
   buildProductionSplitZip,
   buildSelfContainedOfflineHtml,
+  buildStandalonePreviewZip,
   generateLivingEmbedSnippet,
   runLivingQaGate,
   type LivingEmbedTarget,
@@ -41,11 +49,31 @@ export function Step8QaExport({
 }: Step8QaExportProps) {
   const [embedTarget, setEmbedTarget] = useState<LivingEmbedTarget>('html5');
   const [isExportingZip, setIsExportingZip] = useState(false);
+  const [isExportingStandaloneZip, setIsExportingStandaloneZip] = useState(false);
   const [isExportingHtml, setIsExportingHtml] = useState(false);
   const [copiedSnippet, setCopiedSnippet] = useState(false);
   const [savedAsTemplate, setSavedAsTemplate] = useState(false);
 
-  const loadedCount = project.stages.filter((s) => Boolean(s.imageSrc)).length;
+  const aspectSets = useMemo(() => ensureDualAspectSets(project), [project]);
+  const desktopStages = aspectSets['16:9'].stages;
+  const mobileStages = aspectSets['9:16'].stages;
+  const desktopLoadedCount = desktopStages.filter((s) => Boolean(s.imageSrc)).length;
+  const mobileLoadedCount = mobileStages.filter((s) => Boolean(s.imageSrc)).length;
+
+  const tactile = project.tactile ?? {
+    gravityChargeVortex: true,
+    beforeAfterWipe: true,
+    webAudioSynth: true,
+  };
+
+  const handleToggleTactile = (key: keyof typeof tactile) => {
+    onUpdateProject({
+      tactile: {
+        ...tactile,
+        [key]: !tactile[key],
+      },
+    });
+  };
 
   const handleSaveTemplateClick = () => {
     onSaveAsTemplate();
@@ -84,14 +112,30 @@ export function Step8QaExport({
     try {
       const zipBytes = await buildProductionSplitZip(project);
       const blob = new Blob([new Uint8Array(zipBytes)], { type: 'application/zip' });
-      triggerFileDownload(`${project.slug}-living-hyperframe-v2.zip`, blob);
+      triggerFileDownload(`${project.slug}-hyperframe-v3-netlify.zip`, blob);
       onNotify(
-        `Exported Production Split-Asset ZIP (${formatBytes(zipBytes.byteLength)}) with WebP keyframes, RGB mask & Netlify config.`
+        `Exported Lean Split-Asset Netlify ZIP (${formatBytes(zipBytes.byteLength)}) with index.html (${formatBytes(qaReport.splitHtmlBytes)}).`
       );
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'ZIP packaging failed.');
     } finally {
       setIsExportingZip(false);
+    }
+  };
+
+  const handleDownloadStandaloneZip = async () => {
+    setIsExportingStandaloneZip(true);
+    try {
+      const zipBytes = await buildStandalonePreviewZip(project);
+      const blob = new Blob([new Uint8Array(zipBytes)], { type: 'application/zip' });
+      triggerFileDownload(`${project.slug}-standalone-preview-v3.zip`, blob);
+      onNotify(
+        `Exported Standalone Preview ZIP (${formatBytes(zipBytes.byteLength)}) safe for sharing over cloud drives.`
+      );
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Standalone ZIP export failed.');
+    } finally {
+      setIsExportingStandaloneZip(false);
     }
   };
 
@@ -125,13 +169,13 @@ export function Step8QaExport({
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
         <div>
           <p className="text-xs font-mono uppercase tracking-wider text-blue-600 dark:text-blue-400">
-            Step 8 of 8 · 5 Pre-Flight QA Gates &amp; Production Website Packager
+            Step 8 of 8 · Dual-Aspect Multi-Stage Visual QA &amp; v3.0 Export Packager
           </p>
           <h1 className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-slate-900 dark:text-white mt-1">
-            Verify &amp; Ship Production Bundle
+            Verify &amp; Ship Unified 16:9 | 9:16 Bundle
           </h1>
           <p className="text-sm text-slate-600 dark:text-slate-400 mt-1">
-            Automated drift, moat, sticky-CSS, payload, and wordless accessibility checks before exporting split-asset ZIP or offline HTML.
+            Inspect side-by-side 16:9 and 9:16 multi-stage alignment, toggle tactile runtime modules, and export Netlify split-asset or standalone ZIPs.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2 shrink-0 self-start sm:self-auto">
@@ -146,7 +190,7 @@ export function Step8QaExport({
           <button
             type="button"
             onClick={handleSaveTemplateClick}
-            disabled={loadedCount < 2}
+            disabled={desktopLoadedCount < 2}
             className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-lg border border-blue-200 dark:border-blue-800 bg-blue-50 dark:bg-blue-950/50 hover:bg-blue-100 dark:hover:bg-blue-900/60 disabled:opacity-40 text-blue-700 dark:text-blue-300 whitespace-nowrap transition-colors"
           >
             {savedAsTemplate ? (
@@ -161,18 +205,184 @@ export function Step8QaExport({
         </div>
       </div>
 
+      {/* Dual-Aspect Multi-Stage Visual QA Snapshot Strip (16:9 & 9:16 side-by-side) */}
+      <section className="bg-white dark:bg-[#0E1525] border border-slate-200 dark:border-slate-800 rounded-xl p-5 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 className="font-display text-base font-bold text-slate-900 dark:text-white">
+              Dual-Aspect Multi-Stage Visual QA Strip (KF1–KF{desktopStages.length})
+            </h2>
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              Side-by-side audit of native 16:9 Desktop and 9:16 Mobile plate chains, camera-lock MAE scores, emitter centers, and 2.5D occlusion geometry.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2 text-[11px] font-mono">
+            <span className="px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200">
+              16:9: {desktopLoadedCount}/{desktopStages.length} plates · {aspectSets['16:9'].occlusionPolygon.length}v mask
+            </span>
+            <span className="px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200">
+              9:16: {mobileLoadedCount}/{mobileStages.length} plates · {aspectSets['9:16'].occlusionPolygon.length}v mask
+            </span>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+          {/* 16:9 Desktop Strip */}
+          <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60 p-3 space-y-2.5">
+            <div className="flex items-center justify-between text-xs font-semibold text-slate-800 dark:text-slate-200">
+              <span className="inline-flex items-center gap-1.5">
+                <Monitor className="w-3.5 h-3.5 text-blue-500" />
+                <span>16:9 Desktop Chain</span>
+              </span>
+              <span className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
+                Emitter ({Math.round(aspectSets['16:9'].emitter.x * 100)}%, {Math.round(aspectSets['16:9'].emitter.y * 100)}%)
+              </span>
+            </div>
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+              {desktopStages.slice(0, 4).map((st, idx) => (
+                <div
+                  key={`qa-16-${idx}`}
+                  className="rounded-md overflow-hidden border border-slate-200 dark:border-slate-800 bg-slate-900"
+                >
+                  <div className="aspect-video bg-slate-950 relative">
+                    {st.imageSrc ? (
+                      <img
+                        src={st.imageSrc}
+                        alt={`16:9 KF${idx + 1} ${st.label}`}
+                        className="w-full h-full object-cover"
+                      />
+                    ) : (
+                      <div className="w-full h-full flex items-center justify-center text-[10px] font-mono text-slate-500">
+                        Missing KF{idx + 1}
+                      </div>
+                    )}
+                    <span className="absolute top-1 left-1 px-1 py-0.2 rounded bg-slate-950/80 text-[9px] font-mono text-white">
+                      KF{idx + 1}
+                    </span>
+                  </div>
+                  <div className="px-1.5 py-1 flex items-center justify-between text-[10px] font-mono text-slate-300">
+                    <span className="truncate">{st.label}</span>
+                    <span className="text-emerald-400 shrink-0">
+                      {idx === 0 ? 'LOCK' : st.drift ? `${st.drift.mae.toFixed(1)}` : '—'}
+                    </span>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          {/* 9:16 Mobile Strip */}
+          <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60 p-3 space-y-2.5">
+            <div className="flex items-center justify-between text-xs font-semibold text-slate-800 dark:text-slate-200">
+              <span className="inline-flex items-center gap-1.5">
+                <Smartphone className="w-3.5 h-3.5 text-cyan-500" />
+                <span>9:16 Mobile Chain</span>
+              </span>
+              <span className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
+                {mobileLoadedCount > 0 ? 'Native 9:16 Plates' : 'Auto Smart-Crop Fallback'}
+              </span>
+            </div>
+            <div className="grid grid-cols-4 gap-2">
+              {mobileStages.slice(0, 4).map((st, idx) => {
+                const fallbackSrc = desktopStages[idx]?.imageSrc;
+                const displaySrc = st.imageSrc || fallbackSrc;
+                return (
+                  <div
+                    key={`qa-9-${idx}`}
+                    className="rounded-md overflow-hidden border border-slate-200 dark:border-slate-800 bg-slate-900"
+                  >
+                    <div className="aspect-[9/16] max-h-28 w-full bg-slate-950 relative">
+                      {displaySrc ? (
+                        <img
+                          src={displaySrc}
+                          alt={`9:16 KF${idx + 1} ${st.label}`}
+                          className="w-full h-full object-cover"
+                        />
+                      ) : (
+                        <div className="w-full h-full flex items-center justify-center text-[10px] font-mono text-slate-500">
+                          KF{idx + 1}
+                        </div>
+                      )}
+                      <span className="absolute top-1 left-1 px-1 rounded bg-slate-950/80 text-[9px] font-mono text-white">
+                        {st.imageSrc ? `9:16` : `CROP`}
+                      </span>
+                    </div>
+                    <div className="px-1.5 py-1 flex items-center justify-between text-[10px] font-mono text-slate-300">
+                      <span className="truncate">{st.label}</span>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* Tactile Runtime Modules Configuration */}
+      <section className="bg-white dark:bg-[#0E1525] border border-slate-200 dark:border-slate-800 rounded-xl p-4 flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-800 dark:text-slate-200">
+            Optional Tactile Export Modules
+          </h2>
+          <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+            Bundled into both Production Split-Asset ZIP and Standalone Preview packages (audio always starts muted).
+          </p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => handleToggleTactile('gravityChargeVortex')}
+            aria-pressed={tactile.gravityChargeVortex}
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium border ${
+              tactile.gravityChargeVortex
+                ? 'border-blue-500 bg-blue-50 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300'
+                : 'border-slate-200 dark:border-slate-700 text-slate-500'
+            }`}
+          >
+            <Zap className="w-3.5 h-3.5" />
+            <span>Gravity Charge Vortex</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => handleToggleTactile('beforeAfterWipe')}
+            aria-pressed={tactile.beforeAfterWipe}
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium border ${
+              tactile.beforeAfterWipe
+                ? 'border-cyan-500 bg-cyan-50 dark:bg-cyan-950/40 text-cyan-700 dark:text-cyan-300'
+                : 'border-slate-200 dark:border-slate-700 text-slate-500'
+            }`}
+          >
+            <Columns2 className="w-3.5 h-3.5" />
+            <span>Before / After VFX Wipe</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => handleToggleTactile('webAudioSynth')}
+            aria-pressed={tactile.webAudioSynth}
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium border ${
+              tactile.webAudioSynth
+                ? 'border-emerald-500 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300'
+                : 'border-slate-200 dark:border-slate-700 text-slate-500'
+            }`}
+          >
+            <Volume2 className="w-3.5 h-3.5" />
+            <span>Web Audio Synth (Muted Default)</span>
+          </button>
+        </div>
+      </section>
+
       {/* Top Export Targets Row */}
       <section className="grid grid-cols-1 lg:grid-cols-12 gap-4">
-        <div className="lg:col-span-6 bg-white dark:bg-[#0E1525] border border-slate-200 dark:border-slate-800 rounded-xl p-5 flex flex-col justify-between gap-4">
+        <div className="lg:col-span-5 bg-white dark:bg-[#0E1525] border border-slate-200 dark:border-slate-800 rounded-xl p-5 flex flex-col justify-between gap-4">
           <div>
             <div className="text-[11px] font-mono font-semibold text-blue-600 dark:text-blue-400">
-              RECOMMENDED PRODUCTION TARGET · SPLIT ASSETS
+              RECOMMENDED PRODUCTION TARGET · NETLIFY SPLIT ASSETS
             </div>
             <h2 className="font-display text-lg font-bold text-slate-900 dark:text-white mt-1">
-              Production Split-Asset Bundle (.zip)
+              Lean Split-Asset Netlify Bundle (.zip)
             </h2>
             <p className="text-xs text-slate-600 dark:text-slate-300 mt-1.5 leading-relaxed">
-              Includes <code className="font-mono">index.html</code> ({formatBytes(qaReport.splitHtmlBytes)}), <code className="font-mono">hyperframe.css</code>, <code className="font-mono">hyperframe.js</code>, <code className="font-mono">assets/kf1..kf{project.stages.length}.webp</code>, <code className="font-mono">assets/motion_mask.png</code>, <code className="font-mono">netlify.toml</code>, <code className="font-mono">_redirects</code>, and <code className="font-mono">INTEGRATION_README.md</code>.
+              Ships tiny <code className="font-mono">index.html</code> ({formatBytes(qaReport.splitHtmlBytes)} &lt; 100 KB), <code className="font-mono">hyperframe.css</code>, <code className="font-mono">hyperframe.js</code>, dual-aspect WebP plates, custom sprites, <code className="font-mono">netlify.toml</code>, and <code className="font-mono">_redirects</code>.
             </p>
           </div>
           <div className="flex items-center justify-between gap-3 pt-1">
@@ -190,24 +400,24 @@ export function Step8QaExport({
               ) : (
                 <Archive className="w-4 h-4" />
               )}
-              <span>{isExportingZip ? 'Packaging ZIP...' : 'Download Production .zip'}</span>
+              <span>{isExportingZip ? 'Packaging ZIP...' : 'Download Netlify .zip'}</span>
             </button>
           </div>
         </div>
 
-        <div className="lg:col-span-6 bg-white dark:bg-[#0E1525] border border-slate-200 dark:border-slate-800 rounded-xl p-5 flex flex-col justify-between gap-4">
+        <div className="lg:col-span-7 bg-white dark:bg-[#0E1525] border border-slate-200 dark:border-slate-800 rounded-xl p-5 flex flex-col justify-between gap-4">
           <div>
             <div className="text-[11px] font-mono font-semibold text-emerald-600 dark:text-emerald-400">
-              ZERO-HOSTING CLIENT REVIEW · SINGLE FILE
+              ZERO-HOSTING CLIENT REVIEW · STANDALONE PREVIEW
             </div>
             <h2 className="font-display text-lg font-bold text-slate-900 dark:text-white mt-1">
-              Self-Contained Offline Preview (.html)
+              Standalone Preview (.zip or .html)
             </h2>
             <p className="text-xs text-slate-600 dark:text-slate-300 mt-1.5 leading-relaxed">
-              Inlines CSS, WebGL multi-channel mask engine, 60 FPS aerial FX, and all WebP keyframes + RGB mask as base64 Data URLs. Double-click offline with zero web server required.
+              Inlines the unified 16:9 | 9:16 WebGL + 2.5D Occlusion + Sprite Shatter + Energy VFX runtime and all WebP frames as base64 Data URLs. Download as a zipped preview so cloud drives never strip inline scripts, or directly as <code className="font-mono">.html</code>.
             </p>
           </div>
-          <div className="flex items-center justify-between gap-3 pt-1">
+          <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
             <label className="inline-flex items-center gap-2 text-xs text-slate-600 dark:text-slate-300 cursor-pointer">
               <input
                 type="checkbox"
@@ -219,19 +429,34 @@ export function Step8QaExport({
               />
               <span>Wordless Default (data-show-indicator=&quot;false&quot;)</span>
             </label>
-            <button
-              type="button"
-              onClick={handleDownloadOfflineHtml}
-              disabled={isExportingHtml || !qaReport.readyToShip}
-              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-slate-900 dark:bg-slate-800 hover:bg-slate-800 dark:hover:bg-slate-700 disabled:opacity-40 text-white text-xs font-semibold whitespace-nowrap transition-colors"
-            >
-              {isExportingHtml ? (
-                <Loader2 className="w-4 h-4 animate-spin" />
-              ) : (
-                <FileCode2 className="w-4 h-4" />
-              )}
-              <span>{isExportingHtml ? 'Inlining Assets...' : 'Download Offline .html'}</span>
-            </button>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={handleDownloadStandaloneZip}
+                disabled={isExportingStandaloneZip || !qaReport.readyToShip}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-40 text-white text-xs font-semibold whitespace-nowrap transition-colors"
+              >
+                {isExportingStandaloneZip ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <PackageCheck className="w-4 h-4" />
+                )}
+                <span>{isExportingStandaloneZip ? 'Zipping...' : 'Standalone .zip'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleDownloadOfflineHtml}
+                disabled={isExportingHtml || !qaReport.readyToShip}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-lg bg-slate-900 dark:bg-slate-800 hover:bg-slate-800 dark:hover:bg-slate-700 disabled:opacity-40 text-white text-xs font-semibold whitespace-nowrap transition-colors"
+              >
+                {isExportingHtml ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <FileCode2 className="w-4 h-4" />
+                )}
+                <span>{isExportingHtml ? 'Inlining...' : 'Offline .html'}</span>
+              </button>
+            </div>
           </div>
         </div>
       </section>
@@ -244,7 +469,7 @@ export function Step8QaExport({
               5 Automated Pre-Flight QA Gates
             </h2>
             <p className="text-xs text-slate-500 dark:text-slate-400">
-              Verified programmatically against your live project keyframes, RGB mask, CSS, and JS output.
+              Verified programmatically against your live keyframes, occlusion/RGB masks, CSS, ResizeObserver aspect switcher, and JS output.
             </p>
           </div>
           <span

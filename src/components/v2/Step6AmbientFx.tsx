@@ -16,7 +16,15 @@ import type {
   LivingProject,
 } from '../../types/livingHyperframe';
 import { LivingHyperframeRenderer } from '../../utils/livingRenderer';
-import { FX_MOOD_PRESETS, type FxMoodPreset } from '../../utils/livingCatalog';
+import {
+  FX_MOOD_PRESETS,
+  createDefaultEnergyVfxPack,
+  createDefaultSpriteEmitter,
+  ensureDualAspectSets,
+  type FxMoodPreset,
+} from '../../utils/livingCatalog';
+import { generateProceduralRockSprites } from '../../utils/spriteCutout';
+import { Step6VfxControls } from './Step6VfxControls';
 
 interface Step6AmbientFxProps {
   project: LivingProject;
@@ -42,6 +50,15 @@ export function Step6AmbientFx({
 }: Step6AmbientFxProps) {
   const [previewProgress, setPreviewProgress] = useState(0.67);
   const [activeMoodId, setActiveMoodId] = useState<string | null>(null);
+  const [fxTab, setFxTab] = useState<'nature' | 'sprites' | 'energy'>(() =>
+    project.fx.energyPack?.enabled || project.progressionMode !== 'lighting-only'
+      ? 'energy'
+      : 'nature'
+  );
+
+  const dualSets = useMemo(() => ensureDualAspectSets(project), [project]);
+  const activeAspect = project.activeAspectSet ?? '16:9';
+  const activeAspectSet = dualSets[activeAspect];
 
   const handleApplyMoodPreset = (preset: FxMoodPreset) => {
     onUpdateFx({
@@ -53,17 +70,42 @@ export function Step6AmbientFx({
       glints: { ...preset.fx.glints },
       godRays: { ...preset.fx.godRays },
       cursorParallax: { ...preset.fx.cursorParallax },
+      spriteEmitter: createDefaultSpriteEmitter(false),
+      energyPack: createDefaultEnergyVfxPack(false),
     });
     setActiveMoodId(preset.id);
+    setFxTab('nature');
     onNotify?.(`Applied "${preset.label}" atmosphere mood preset.`);
   };
+
+  const handleApplyScifiVfxPreset = () => {
+    const existingSprites = project.fx.spriteEmitter?.sprites ?? [];
+    const sprites =
+      existingSprites.length > 0 ? existingSprites : generateProceduralRockSprites();
+    onUpdateFx({
+      clouds: { ...project.fx.clouds, enabled: false },
+      birds: { ...project.fx.birds, enabled: false },
+      falling: { ...project.fx.falling, enabled: false },
+      glints: { ...project.fx.glints, enabled: false },
+      godRays: { ...project.fx.godRays, enabled: false },
+      spriteEmitter: {
+        ...createDefaultSpriteEmitter(true),
+        sprites,
+      },
+      energyPack: createDefaultEnergyVfxPack(true),
+    });
+    setActiveMoodId('scifi-rune-portal');
+    setFxTab('energy');
+    onNotify?.('Activated Sci-Fi Rune Portal VFX Pack + Shattering Volcanic Rock Sprites.');
+  };
+
   const glCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const fxCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const rendererRef = useRef<LivingHyperframeRenderer | null>(null);
 
   const keyframeSources = useMemo(
-    () => project.stages.map((s) => s.imageSrc || ''),
-    [project.stages]
+    () => activeAspectSet.stages.map((s) => s.imageSrc || ''),
+    [activeAspectSet.stages]
   );
 
   // Mount WebGL + 2D FX renderer once
@@ -78,6 +120,7 @@ export function Step6AmbientFx({
       maskSettings: project.mask,
       fxSettings: project.fx,
       progress: previewProgress,
+      aspectSet: activeAspectSet,
     });
     rendererRef.current = renderer;
 
@@ -98,8 +141,9 @@ export function Step6AmbientFx({
       maskSettings: project.mask,
       fxSettings: project.fx,
       progress: previewProgress,
+      aspectSet: activeAspectSet,
     });
-  }, [keyframeSources, previewProgress, project.fx, project.mask]);
+  }, [activeAspectSet, keyframeSources, previewProgress, project.fx, project.mask]);
 
   const stageCount = Math.max(1, project.stages.length - 1);
 
@@ -148,7 +192,7 @@ export function Step6AmbientFx({
             Instant starting mixes across all 6 aerial layers &amp; unified wind
           </span>
         </div>
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2">
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2">
           {FX_MOOD_PRESETS.map((preset) => {
             const isSelected = activeMoodId === preset.id;
             return (
@@ -169,6 +213,20 @@ export function Step6AmbientFx({
               </button>
             );
           })}
+          <button
+            type="button"
+            onClick={handleApplyScifiVfxPreset}
+            className={`text-left px-3 py-2 rounded-lg border transition-colors ${
+              activeMoodId === 'scifi-rune-portal'
+                ? 'border-cyan-500 bg-cyan-50/70 dark:bg-cyan-950/40 text-slate-900 dark:text-white'
+                : 'border-cyan-200 dark:border-cyan-900/60 bg-cyan-50/40 dark:bg-cyan-950/20 hover:border-cyan-400 text-slate-800 dark:text-slate-200'
+            }`}
+          >
+            <div className="text-xs font-semibold truncate">Sci-Fi Rune Portal</div>
+            <div className="text-[10px] text-cyan-700 dark:text-cyan-300 truncate mt-0.5">
+              Plasma bolts + rock shatter
+            </div>
+          </button>
         </div>
       </section>
 
@@ -284,10 +342,48 @@ export function Step6AmbientFx({
           </div>
         </section>
 
-        {/* Right: 6 Modular Toggleable FX Layers */}
+        {/* Right: Modular FX Panel Switcher (Nature / Sprite Shatter / Energy VFX) */}
         <aside className="xl:col-span-5 space-y-3">
-          {/* 1. Clouds */}
-          <div className="bg-white dark:bg-[#0E1525] border border-slate-200 dark:border-slate-800 rounded-xl p-4 space-y-2.5">
+          <div
+            role="tablist"
+            aria-label="FX engine packs"
+            className="grid grid-cols-3 gap-1 bg-white dark:bg-[#0E1525] border border-slate-200 dark:border-slate-800 rounded-xl p-1.5"
+          >
+            {(
+              [
+                ['nature', 'Nature (6)'],
+                ['sprites', 'Sprite Shatter'],
+                ['energy', 'Energy VFX (7)'],
+              ] as const
+            ).map(([tabId, label]) => (
+              <button
+                key={tabId}
+                type="button"
+                role="tab"
+                aria-selected={fxTab === tabId}
+                onClick={() => setFxTab(tabId)}
+                className={`py-1.5 px-2 rounded-lg text-xs font-semibold transition-colors ${
+                  fxTab === tabId
+                    ? 'bg-slate-900 dark:bg-blue-600 text-white'
+                    : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+
+          {fxTab !== 'nature' ? (
+            <Step6VfxControls
+              fx={project.fx}
+              panel={fxTab}
+              onUpdateFx={onUpdateFx}
+              onNotify={onNotify}
+            />
+          ) : (
+            <>
+              {/* 1. Clouds */}
+              <div className="bg-white dark:bg-[#0E1525] border border-slate-200 dark:border-slate-800 rounded-xl p-4 space-y-2.5">
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2">
                 <Cloud className="w-4 h-4 text-sky-600 dark:text-sky-400" />
@@ -644,6 +740,8 @@ export function Step6AmbientFx({
               </span>
             </div>
           </div>
+            </>
+          )}
         </aside>
       </div>
     </div>

@@ -1,4 +1,15 @@
-import type { AmbientFxSettings, MotionMaskSettings } from '../types/livingHyperframe';
+import type {
+  AmbientFxSettings,
+  AspectKeyframeSet,
+  MotionMaskSettings,
+} from '../types/livingHyperframe';
+import {
+  createVfxSimulationState,
+  renderVfxEngineToCanvas,
+  stepVfxSimulation,
+  triggerSupernovaShatterWave,
+  type VfxSimulationState,
+} from './vfxPhysics';
 
 export function getUnifiedWindGust(
   t: number,
@@ -171,16 +182,24 @@ export interface LivingRendererConfig {
   fxSettings: AmbientFxSettings;
   progress: number;
   reducedMotion?: boolean;
+  aspectSet?: AspectKeyframeSet;
+  chargeLevel?: number;
+  onShatterEvent?: () => void;
+  onBoltEvent?: () => void;
 }
 
 /**
- * Reusable WebGL Multi-Channel Mask Shader + 60 FPS 2D Aerial FX controller
+ * Reusable WebGL Multi-Channel Mask Shader + 60 FPS 2D Aerial, Sprite Shatter & Energy VFX controller
  * mounted once on preview canvases (Steps 6 & 7). Supports 2..10 keyframes smoothly.
  */
 export class LivingHyperframeRenderer {
   private glCanvas: HTMLCanvasElement;
   private fxCanvas: HTMLCanvasElement;
   private fxCtx: CanvasRenderingContext2D | null;
+  private vfxOffscreen: HTMLCanvasElement | null = null;
+  private vfxState: VfxSimulationState;
+  private spriteImages: Array<HTMLImageElement | null> = [];
+  private loadedSpriteUrls: string[] = [];
   private gl: WebGLRenderingContext | null = null;
   private prog: WebGLProgram | null = null;
   private locs: Record<string, WebGLUniformLocation | null> = {};
@@ -216,11 +235,18 @@ export class LivingHyperframeRenderer {
     this.fxCanvas = fxCanvas;
     this.fxCtx = fxCanvas.getContext('2d');
     this.config = initialConfig;
+    this.vfxState = createVfxSimulationState(
+      initialConfig.fxSettings.spriteEmitter?.count ?? 10,
+      initialConfig.fxSettings.spriteEmitter?.sprites.length ?? 4,
+      initialConfig.aspectSet?.emitter.x ?? 0.5,
+      initialConfig.aspectSet?.emitter.y ?? 0.48
+    );
 
     this.initEntities();
     this.initWebGL();
     this.resize();
     this.syncAssets(initialConfig.keyframeSources, initialConfig.maskSource);
+    this.syncSpriteImages();
     this.lastNow = performance.now();
     this.rafId = requestAnimationFrame(this.loop);
   }
@@ -437,6 +463,7 @@ export class LivingHyperframeRenderer {
         if (this.destroyed || this.loadedSrcs[idx] !== src) return;
         this.images[idx] = img;
         this.uploadTex(this.kfTextures[idx], img);
+        if (idx === 0) this.resize();
       };
       img.src = src;
     });
@@ -471,9 +498,46 @@ export class LivingHyperframeRenderer {
     }
   }
 
+  private syncSpriteImages() {
+    const sprites = this.config.fxSettings.spriteEmitter?.sprites ?? [];
+    const urls = sprites.map((s) => s.dataUrl);
+    if (
+      urls.length === this.loadedSpriteUrls.length &&
+      urls.every((u, i) => u === this.loadedSpriteUrls[i])
+    ) {
+      return;
+    }
+    this.loadedSpriteUrls = urls;
+    this.spriteImages = urls.map((url) => {
+      if (!url || typeof Image === 'undefined') return null;
+      const img = new Image();
+      img.crossOrigin = 'anonymous';
+      img.src = url;
+      return img;
+    });
+  }
+
   public updateConfig(next: LivingRendererConfig) {
     this.config = next;
     this.syncAssets(next.keyframeSources, next.maskSource);
+    this.syncSpriteImages();
+  }
+
+  public triggerSupernovaWave() {
+    const aspectSet = this.config.aspectSet;
+    const spriteCfg = this.config.fxSettings.spriteEmitter;
+    if (!aspectSet || !spriteCfg) return;
+    triggerSupernovaShatterWave(
+      this.vfxState,
+      aspectSet,
+      spriteCfg,
+      this.config.fxSettings.energyPack?.primaryColor || '#7af0ff'
+    );
+    this.config.onShatterEvent?.();
+  }
+
+  public setChargeLevel(level: number) {
+    this.config = { ...this.config, chargeLevel: clamp(level, 0, 1) };
   }
 
   public setPointerNormalized(nx: number) {
@@ -496,10 +560,12 @@ export class LivingHyperframeRenderer {
     }
 
     const firstImg = this.images.find(Boolean);
+    const fallbackAspect = this.config.aspectSet?.aspect === '9:16' ? 9 / 16 : 16 / 9;
     const imgAspect = firstImg
       ? firstImg.naturalWidth / Math.max(1, firstImg.naturalHeight)
-      : 16 / 9;
+      : fallbackAspect;
     const viewAspect = w / h;
+    const posX = clamp(this.config.aspectSet?.objectPositionX ?? 0.5, 0, 1);
     let dw: number;
     let dh: number;
     let dx: number;
@@ -513,7 +579,7 @@ export class LivingHyperframeRenderer {
     } else {
       dh = ch;
       dw = ch * imgAspect;
-      dx = (cw - dw) * 0.5;
+      dx = (cw - dw) * posX;
       dy = 0;
     }
 
@@ -909,6 +975,43 @@ export class LivingHyperframeRenderer {
           ctx.stroke();
         }
         ctx.restore();
+      }
+    }
+
+    // 7. v3.0 Sprite Pack Shatter Physics & Energy VFX Pack (2.5D Foreground Occluded)
+    const spriteCfg = fx.spriteEmitter;
+    const energyCfg = fx.energyPack;
+    if ((spriteCfg?.enabled || energyCfg?.enabled) && this.config.aspectSet) {
+      if (!this.vfxOffscreen && typeof document !== 'undefined') {
+        this.vfxOffscreen = document.createElement('canvas');
+      }
+      if (this.vfxOffscreen && spriteCfg && energyCfg) {
+        const res = stepVfxSimulation(
+          this.vfxState,
+          dt,
+          progress,
+          this.config.aspectSet,
+          spriteCfg,
+          energyCfg,
+          this.config.chargeLevel ?? 0
+        );
+        if (res.shatteredThisTick > 0) this.config.onShatterEvent?.();
+        if (res.boltSpawnedThisTick) this.config.onBoltEvent?.();
+        renderVfxEngineToCanvas(
+          ctx,
+          this.vfxOffscreen,
+          this.fxCanvas.width,
+          this.fxCanvas.height,
+          t,
+          progress,
+          this.vfxState,
+          this.config.aspectSet,
+          spriteCfg,
+          energyCfg,
+          this.spriteImages,
+          res.activeRadius,
+          this.config.chargeLevel ?? 0
+        );
       }
     }
   }

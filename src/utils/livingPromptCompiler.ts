@@ -4,7 +4,9 @@ import type {
   KeyframeStage,
   KeyframeTier,
   LivingProject,
+  NativeAspectKey,
   PlacementMode,
+  ProgressionMode,
   ScoutedIdea,
 } from '../types/livingHyperframe';
 import { sanitizeSlug } from './hyperframeMath';
@@ -83,19 +85,69 @@ export function stripUnsafePromptPhrases(prompt: string): string {
     .trim();
 }
 
-export function compileMasterAnchorPrompt(project: LivingProject): string {
+export function getProjectProgressionMode(project: LivingProject): ProgressionMode {
+  return project.progressionMode ?? 'lighting-only';
+}
+
+export function compileMasterAnchorPrompt(
+  project: LivingProject,
+  targetAspect?: NativeAspectKey
+): string {
   const kf1 = project.stages[0];
   if (!kf1) return '';
   if (kf1.customPrompt && kf1.customPrompt.trim().length > 0) {
     return kf1.customPrompt.trim();
   }
 
+  const mode = getProjectProgressionMode(project);
+  const resolvedAspect =
+    targetAspect ??
+    (project.aspectRatio === '9:16'
+      ? '9:16'
+      : project.aspectRatio === '16:9'
+        ? '16:9'
+        : project.activeAspectSet ?? '16:9');
+
   const aspectLabel =
-    project.aspectRatio === '9:16'
-      ? 'vertical 9:16 mobile hero'
-      : project.aspectRatio === 'responsive'
+    resolvedAspect === '9:16'
+      ? 'vertical 9:16 portrait composition'
+      : project.aspectRatio === 'responsive' && !targetAspect
         ? 'wide 16:9 composition with centered safe focal framing for 9:16 crop'
         : 'wide-angle 16:9';
+
+  if (mode === 'subject-outpaint') {
+    const framingNote =
+      resolvedAspect === '16:9'
+        ? 'Outpaint smoothly leftward/outward to native 16:9 (1376x768) while keeping the foreground subject anchored cleanly on the edge with identical face, glasses, posture, lighting angle, and edge crop.'
+        : 'Outpaint smoothly upward/downward to native 9:16 vertical framing while keeping the foreground subject identical in angle, expression, clothing, and sharpness.';
+    return [
+      `Attach the uploaded subject angle reference image. Native ${aspectLabel} hero plate for "${project.title}".`,
+      framingNote,
+      project.conceptSummary,
+      `Stage 1 (${kf1.label} · ${kf1.scrollPercent}%): ${kf1.lightingMood}.`,
+      `Color palette: ${kf1.skyPalette}. Focal anchor: ${kf1.focalAnchor}.`,
+      `Safe-zone rule: ${project.safeZoneRule}`,
+      `Geometry lock: ${project.compositionLockNotes}`,
+      `Strictly text-free pure geometry — zero written rune alphabets, zero letters, zero digits, zero watermarks, zero logos, and zero frozen mid-air debris or loose particles (animated live at 60 FPS).`,
+    ]
+      .filter(Boolean)
+      .join(' ');
+  }
+
+  if (mode === 'additive-layers') {
+    return [
+      `Native ${aspectLabel} cinematic VFX artwork for "${project.title}".`,
+      project.conceptSummary,
+      `Stage 1 Base Plate (${kf1.label} · ${kf1.scrollPercent}%): ${kf1.lightingMood}.`,
+      `Color & atmosphere palette: ${kf1.skyPalette}.`,
+      `Focal composition anchor: ${kf1.focalAnchor}.`,
+      `Safe-zone rule: ${project.safeZoneRule}`,
+      `Geometry lock: ${project.compositionLockNotes}`,
+      `Foreground character or product subjects are allowed and must stay 100% locked in pose, silhouette, and scale across all stages. Strictly text-free pure sacred geometry — zero written rune alphabets, zero letters, zero numbers, zero watermarks, zero logos, and zero frozen mid-air particles or flying debris (shattering sprites and plasma VFX are simulated live at 60 FPS).`,
+    ]
+      .filter(Boolean)
+      .join(' ');
+  }
 
   return [
     `Wide ${aspectLabel} editorial environment artwork for "${project.title}".`,
@@ -111,14 +163,32 @@ export function compileMasterAnchorPrompt(project: LivingProject): string {
     .join(' ');
 }
 
-export function compileLockedCameraPrompt(project: LivingProject, stageIndex: number): string {
+export function compileLockedCameraPrompt(
+  project: LivingProject,
+  stageIndex: number,
+  targetAspect?: NativeAspectKey
+): string {
   const stage = project.stages[stageIndex];
   if (!stage) return '';
   if (stageIndex === 0) {
-    return compileMasterAnchorPrompt(project);
+    return compileMasterAnchorPrompt(project, targetAspect);
   }
   if (stage.customPrompt && stage.customPrompt.trim().length > 0) {
     return stage.customPrompt.trim();
+  }
+
+  const mode = getProjectProgressionMode(project);
+
+  if (mode === 'additive-layers' || mode === 'subject-outpaint') {
+    const prevStage = project.stages[stageIndex - 1];
+    const prevRefLabel = `KF${stageIndex} (${prevStage?.label || `Stage ${stageIndex}`})`;
+    return [
+      `Attach ${prevRefLabel} as the direct sequential reference image.`,
+      `Keep the exact camera angle, framing, foreground subject pose/face/edges, background silhouette, and EVERY geometric layer already illuminated in ${prevRefLabel} 100% locked and pixel-aligned (MAE < 10/255).`,
+      `Progressively ADD ONLY Layer ${stageIndex} for Stage ${stageIndex + 1} — "${stage.label}" (${stage.scrollPercent}% scroll): ${stage.lightingMood}.`,
+      `Target emission & bounce palette: ${stage.skyPalette}. Emphasize ${stage.focalAnchor}.`,
+      `Enforce Pure Sacred Geometry Rule: strictly text-free pure geometric shapes, concentric rings, and harmonic lines — zero written rune alphabets, zero letters, zero digits, zero watermarks, and zero frozen mid-air flying sparks or rocks.`,
+    ].join(' ');
   }
 
   return [
@@ -130,12 +200,22 @@ export function compileLockedCameraPrompt(project: LivingProject, stageIndex: nu
   ].join(' ');
 }
 
-export function compileAllPromptsMarkdown(project: LivingProject): string {
+export function compileAllPromptsMarkdown(
+  project: LivingProject,
+  targetAspect?: NativeAspectKey
+): string {
+  const mode = getProjectProgressionMode(project);
+  const chainLabel =
+    mode === 'lighting-only'
+      ? 'KF1 Anchor Lock'
+      : 'Sequential KF(n-1) → KF(n) Progressive Additive Chain';
+
   const lines: string[] = [
-    `# ${project.title} — 2-Stage Anchor-Locked Prompt Pack`,
+    `# ${project.title} — ${chainLabel} Prompt Pack`,
     ``,
+    `- **Progression Mode:** ${mode}`,
     `- **Placement:** ${project.placement}`,
-    `- **Aspect Ratio:** ${project.aspectRatio}`,
+    `- **Target Aspect:** ${targetAspect || project.aspectRatio}`,
     `- **Stages:** ${project.stages.length} (${project.stages.map((s) => `${s.label} ${s.scrollPercent}%`).join(' → ')})`,
     `- **Safe-Zone Rule:** ${project.safeZoneRule}`,
     `- **Composition Lock:** ${project.compositionLockNotes}`,
@@ -147,11 +227,15 @@ export function compileAllPromptsMarkdown(project: LivingProject): string {
   project.stages.forEach((stage, idx) => {
     const heading =
       idx === 0
-        ? `## Stage A — KF1 Master Anchor: ${stage.label} (${stage.scrollPercent}%)`
-        : `## Stage B — KF${idx + 1} Locked-Camera Chain: ${stage.label} (${stage.scrollPercent}%)`;
+        ? mode === 'subject-outpaint'
+          ? `## Stage A — KF1 Reference-Anchored Subject Outpaint: ${stage.label} (${stage.scrollPercent}%)`
+          : `## Stage A — KF1 Master Anchor: ${stage.label} (${stage.scrollPercent}%)`
+        : mode === 'lighting-only'
+          ? `## Stage B — KF${idx + 1} Locked-Camera Chain: ${stage.label} (${stage.scrollPercent}%)`
+          : `## Stage B — KF${idx + 1} Sequential Additive Layer (Attach KF${idx}): ${stage.label} (${stage.scrollPercent}%)`;
     lines.push(heading);
     lines.push('');
-    lines.push(compileLockedCameraPrompt(project, idx));
+    lines.push(compileLockedCameraPrompt(project, idx, targetAspect));
     lines.push('');
   });
 
@@ -165,11 +249,67 @@ export function buildRerollPrompt(
 ): string {
   const stage = project.stages[stageIndex];
   if (!stage) return '';
+  const mode = getProjectProgressionMode(project);
   const base = compileLockedCameraPrompt(project, stageIndex);
   const driftNote = drift
     ? `Previous render drifted (Static MAE ${drift.mae.toFixed(2)}/255, Edge Lock ${drift.edgeCorrelation.toFixed(3)}).`
     : 'Previous render showed geometry drift.';
-  return `RE-ROLL CORRECTION — ${driftNote} Use KF1 as a pixel-strict structural anchor. Do NOT shift the horizon, tree silhouettes, shoreline curves, or foreground grass positions by even 1%. Re-render ONLY lighting and atmospheric color changes.\n\n${base}`;
+  const anchorRef =
+    mode === 'lighting-only' || stageIndex <= 1 ? 'KF1' : `KF${stageIndex}`;
+  const lockDirective =
+    mode === 'lighting-only'
+      ? `Do NOT shift the horizon, tree silhouettes, shoreline curves, or foreground grass positions by even 1%. Re-render ONLY lighting and atmospheric color changes.`
+      : `Do NOT shift the foreground subject silhouette, facial features, edge crop, or existing geometric rings by even 1%. Add ONLY this stage's pure geometric layer with zero text or letters.`;
+  return `RE-ROLL CORRECTION — ${driftNote} Use ${anchorRef} as a pixel-strict structural anchor. ${lockDirective}\n\n${base}`;
+}
+
+export function compileSubjectReferencePrompt(
+  project: LivingProject,
+  subjectHint?: string,
+  targetAspect: NativeAspectKey = '16:9'
+): string {
+  const aspectText =
+    targetAspect === '9:16'
+      ? 'vertical 9:16 portrait composition'
+      : 'cinematic wide 16:9 composition';
+  const focus =
+    subjectHint?.trim() ||
+    project.conceptSummary ||
+    `Hero subject and atmospheric environment for "${project.title}"`;
+  return [
+    `Create a crisp, high-resolution ${aspectText} concept & master subject reference plate for "${project.title}".`,
+    focus,
+    `Safe-zone rule: ${project.safeZoneRule}`,
+    `Framing & lock guidance: ${project.compositionLockNotes}`,
+    `Photorealistic cinematic lighting, razor-sharp silhouette edges for clean foreground masking, zero text, zero letters, zero logos, zero watermarks, and zero frozen mid-air particles.`,
+  ]
+    .filter(Boolean)
+    .join(' ');
+}
+
+export function compileSpriteCutoutPrompt(
+  spriteSubject: string,
+  variantIndex: number,
+  backdrop: 'pure-black' | 'pure-white' = 'pure-black',
+  projectTitle?: string
+): string {
+  const subject = spriteSubject.trim() || 'jagged volcanic obsidian space rock asteroid fragment';
+  const bgSpec =
+    backdrop === 'pure-black'
+      ? 'isolated centered on a 100% solid pure pitch-black (#000000) studio backdrop with zero cast shadows, zero haze, and crisp silhouette edges for clean alpha cutout'
+      : 'isolated centered on a 100% solid pure white (#FFFFFF) studio backdrop with zero cast shadows, zero floor plane, and crisp silhouette edges for clean alpha cutout';
+  const angles = [
+    'three-quarter front angle with rugged facets and subtle micro-cracks',
+    'tilted diagonal silhouette with sharp fractured ridge and weathered surface',
+    'compact irregular angular chunk viewed slightly from below with strong rim detail',
+    'elongated jagged shard silhouette rotated 35 degrees with crystalline striations',
+  ];
+  const angleNote = angles[variantIndex % angles.length];
+  return [
+    `Single standalone photorealistic VFX sprite asset (Variant #${variantIndex + 1}) for ${projectTitle || 'AvEsLuTion Hyperframe'}: ${subject},`,
+    `${angleNote}, ${bgSpec}.`,
+    `Square 1:1 studio product macro shot, dramatic rim lighting, razor-sharp edges, full object inside frame with 15% clean padding around all sides. Strictly one single object only, zero text, zero labels, zero watermark.`,
+  ].join(' ');
 }
 
 export function buildIdeaScoutBridgePrompt(
@@ -178,14 +318,14 @@ export function buildIdeaScoutBridgePrompt(
   aspectRatio: AspectRatioMode,
   keyframeTier: KeyframeTier
 ): string {
-  return `You are an expert art director for AvESLuTion Hyperframe v2.0 (scroll-driven locked-camera living website backdrops).
-Generate 15 original Living Hyperframe concepts for this website niche/brand vibe: "${niche || 'editorial nature & studio flagship'}".
+  return `You are an expert art director for AvESLuTion Hyperframe v3.0 (universal multi-genre scroll-driven locked-camera VFX & living website backdrops).
+Generate 15 original Hyperframe concepts for this website niche/brand vibe: "${niche || 'editorial nature, sci-fi VFX & flagship hardware'}".
 Placement: ${placement} | Aspect Ratio: ${aspectRatio} | Keyframe Tier: ${keyframeTier} stages.
 
 Rules:
-- Camera must stay 100% locked across stages (only lighting, sky atmosphere, mist, and reflections change).
-- Reserve a clean open upper-center sky/copy pocket for website typography.
-- Never include frozen birds or floating leaves in static frames (animated separately at 60 FPS).
+- Camera must stay 100% locked across stages (either lighting/atmosphere progression OR progressive element-by-element additive geometric layers behind an occluded foreground subject).
+- Reserve a clean open copy pocket for website typography.
+- Never include text, written alphabets, frozen birds, or frozen mid-air particles in static frames (animated separately at 60 FPS).
 
 Return ONLY valid JSON matching this exact structure:
 {
@@ -194,23 +334,28 @@ Return ONLY valid JSON matching this exact structure:
       "title": "Short memorable scene title",
       "tagline": "One-line mood hook",
       "arcSummary": "2-sentence visual arc from 0% to 100% scroll",
-      "lightingProgression": ["Dawn", "Noon", "Ray", "Gold"],
-      "recommendedMotionZones": "Water (R), Foreground foliage (G), Overhanging canopy (B)",
-      "ambientFxPreset": "leaves | petals | snow | embers"
+      "lightingProgression": ["Dormant", "Core Ring", "Hexagram", "Full Portal"],
+      "recommendedMotionZones": "Foreground Occlusion Mask + Spatial Emitter + Shattering Sprites (or Water/Grass/Canopy RGB)",
+      "ambientFxPreset": "leaves | petals | snow | embers | scifi-vfx"
     }
   ]
 }`;
 }
 
 export function buildBlueprintBridgePrompt(project: LivingProject): string {
-  return `Design a locked-camera Living Hyperframe Blueprint for "${project.title}".
+  const mode = getProjectProgressionMode(project);
+  const modeRules =
+    mode === 'lighting-only'
+      ? `- Keep camera angle, horizon, silhouettes, and foreground framing 100% locked across every stage.\n- Change ONLY lighting, atmosphere, and reflections.\n- Strictly zero text, zero watermarks, zero static birds, zero frozen falling leaves.`
+      : `- Keep camera angle, foreground subject pose/silhouette, and background framing 100% locked across every stage.\n- Progressively ignite pure geometric / VFX layers one beat at a time (KF1 Dormant -> KF2 Layer 1 -> KF3 Layer 2 -> KF4 Full Activation).\n- Strictly text-free pure geometry (zero rune letters/alphabets, zero watermarks, zero frozen mid-air debris).`;
+
+  return `Design a locked-camera Living Hyperframe v3.0 Blueprint for "${project.title}" (Mode: ${mode}).
 Concept: ${project.conceptSummary}
 Placement: ${project.placement} | Aspect Ratio: ${project.aspectRatio} | Stages: ${project.keyframeTier} (ordered from 0% to 100%).
 
 Rules:
-- Keep camera angle, horizon, silhouettes, and foreground framing 100% locked across every stage.
-- Define a crisp Safe-Zone Sky/Copy Pocket for website hero typography.
-- Strictly zero text, zero watermarks, zero static birds, zero frozen falling leaves.
+${modeRules}
+- Define a crisp Safe-Zone Copy Pocket for website hero typography.
 
 Return ONLY valid JSON:
 {
@@ -219,13 +364,13 @@ Return ONLY valid JSON:
   "compositionLockNotes": "Locked camera framing & static anchor list",
   "stages": [
     {
-      "stageId": "dawn",
-      "label": "Dawn",
+      "stageId": "${mode === 'lighting-only' ? 'dawn' : 'dormant'}",
+      "label": "${mode === 'lighting-only' ? 'Dawn' : 'Dormant'}",
       "scrollPercent": 0,
-      "lightingMood": "Detailed lighting and reflection atmosphere",
+      "lightingMood": "Detailed lighting or progressive geometric layer activation description",
       "skyPalette": "#HEX1 -> #HEX2",
       "focalAnchor": "Key visual anchor",
-      "fxIntensityCurve": 0.35
+      "fxIntensityCurve": 0.25
     }
   ]
 }`;

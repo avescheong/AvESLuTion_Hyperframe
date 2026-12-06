@@ -11,10 +11,16 @@ import {
   Sparkles,
   Trash2,
 } from 'lucide-react';
-import type { AiMode, KeyframeStage, LivingProject } from '../../types/livingHyperframe';
+import type {
+  AiMode,
+  KeyframeStage,
+  LivingProject,
+  ProgressionMode,
+} from '../../types/livingHyperframe';
 import { redistributeScrollPercents } from '../../utils/livingCatalog';
 import {
   buildBlueprintBridgePrompt,
+  getProjectProgressionMode,
   parseBlueprintJson,
 } from '../../utils/livingPromptCompiler';
 import { sanitizeSlug } from '../../utils/hyperframeMath';
@@ -41,7 +47,72 @@ export function Step2KfPlan({
   const [copiedPrompt, setCopiedPrompt] = useState(false);
   const [isGenerating, setIsGenerating] = useState(false);
 
+  const progressionMode = getProjectProgressionMode(project);
   const blueprintPrompt = buildBlueprintBridgePrompt(project);
+
+  const handleSetProgressionMode = (mode: ProgressionMode) => {
+    onUpdateProject({ progressionMode: mode });
+    const label =
+      mode === 'lighting-only'
+        ? 'Lighting-Only (Nature)'
+        : mode === 'additive-layers'
+          ? 'Additive Layers (Sci-Fi / VFX)'
+          : 'Subject Outpaint (Ref-Anchored)';
+    onNotify(`Switched progression mode to ${label}.`);
+  };
+
+  const handleApplyProgressiveStarter = () => {
+    const nextStages: KeyframeStage[] = [
+      {
+        stageId: 'dormant',
+        label: 'Dormant',
+        scrollPercent: 0,
+        lightingMood:
+          'Deep volcanic twilight with unlit dormant geometry behind the locked foreground subject; subtle cool rim light only',
+        skyPalette: '#0B1020 → #1B2740',
+        focalAnchor: 'Locked foreground silhouette + dark negative space behind shoulders',
+        fxIntensityCurve: 0.15,
+      },
+      {
+        stageId: 'core-ring',
+        label: 'Core Ring',
+        scrollPercent: 33,
+        lightingMood:
+          'Ignite ONLY Layer 1: a razor-sharp luminous inner sacred concentric ring glowing electric cyan behind the subject',
+        skyPalette: '#0C172E → #1ED6FF',
+        focalAnchor: 'Inner cyan energy ring + crisp rim bounce on subject edges',
+        fxIntensityCurve: 0.48,
+      },
+      {
+        stageId: 'hexagram',
+        label: 'Hexagram',
+        scrollPercent: 66,
+        lightingMood:
+          'Keep Layer 1 identical and ignite Layer 2: interlocking pure geometric hexagram vectors and secondary outer ring with violet-cyan glow',
+        skyPalette: '#111635 → #59E0FF → #A78BFA',
+        focalAnchor: 'Interlocking text-free sacred hexagram + elevated bounce light',
+        fxIntensityCurve: 0.78,
+      },
+      {
+        stageId: 'full-portal',
+        label: 'Full Portal',
+        scrollPercent: 100,
+        lightingMood:
+          'Keep Layers 1-2 identical and ignite Layer 3: full outer arcane mandala rings, radiant core corona, and dramatic cyan-magenta rim illumination',
+        skyPalette: '#0A0F29 → #7AF0FF → #C084FC',
+        focalAnchor: 'Full activated text-free portal array behind occluded foreground subject',
+        fxIntensityCurve: 1.0,
+      },
+    ];
+    onUpdateProject({
+      progressionMode: progressionMode === 'lighting-only' ? 'additive-layers' : progressionMode,
+      keyframeTier: 4,
+      stages: nextStages,
+      compositionLockNotes:
+        'Foreground subject pose, facial features, edge crop, and background silhouettes 100% locked across all stages; strictly text-free pure sacred geometry.',
+    });
+    onNotify('Applied 4-Stage Progressive Additive VFX Arc (Dormant → Core Ring → Hexagram → Full Portal).');
+  };
 
   const updateStage = (idx: number, patch: Partial<KeyframeStage>) => {
     const next = project.stages.map((st, i) => (i === idx ? { ...st, ...patch } : st));
@@ -112,6 +183,7 @@ export function Step2KfPlan({
           placement: project.placement,
           aspectRatio: project.aspectRatio,
           keyframeCount: project.keyframeTier,
+          progressionMode,
         }),
       });
       const payload = await resp.json();
@@ -166,11 +238,86 @@ export function Step2KfPlan({
             onClick={onNextStep}
             className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold rounded-lg bg-blue-600 hover:bg-blue-700 text-white whitespace-nowrap"
           >
-            <span>Compile 3. Prompts</span>
+            <span>Open 3. Prompt Studio</span>
             <ArrowRight className="w-3.5 h-3.5" />
           </button>
         </div>
       </div>
+
+      {/* Progression Mode Selector (v3.0 Multi-Genre Engine) */}
+      <section className="bg-white dark:bg-[#0E1525] border border-slate-200 dark:border-slate-800 rounded-xl p-5 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="font-display text-base font-bold text-slate-900 dark:text-white">
+              Progression Architecture
+            </h2>
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              Choose whether keyframes shift lighting only (Nature), ignite additive pure-geometry layers sequentially (Sci-Fi / VFX), or outpaint from a locked subject photo.
+            </p>
+          </div>
+          {progressionMode !== 'lighting-only' && (
+            <button
+              type="button"
+              onClick={handleApplyProgressiveStarter}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg border border-blue-200 dark:border-blue-800 bg-blue-50/70 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300 hover:bg-blue-100/80 whitespace-nowrap"
+            >
+              <Sparkles className="w-3.5 h-3.5" />
+              <span>Load 4-Layer Rune Portal Arc</span>
+            </button>
+          )}
+        </div>
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+          {(
+            [
+              {
+                id: 'lighting-only' as const,
+                title: 'Lighting-Only (Nature)',
+                badge: 'KF1 → KF(n)',
+                desc: 'Atmosphere, sky color & reflections evolve while silhouettes stay 100% locked.',
+              },
+              {
+                id: 'additive-layers' as const,
+                title: 'Additive Layers (Sci-Fi / VFX)',
+                badge: 'KF(n-1) → KF(n)',
+                desc: 'Progressively ignite element-by-element text-free sacred geometry behind a locked subject.',
+              },
+              {
+                id: 'subject-outpaint' as const,
+                title: 'Subject Outpaint (Ref-Anchored)',
+                badge: 'REF → 16:9 / 9:16',
+                desc: 'Anchor a hero character or product reference, then outpaint native 16:9 & 9:16 progressive chains.',
+              },
+            ]
+          ).map((item) => {
+            const active = progressionMode === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                aria-pressed={active}
+                onClick={() => handleSetProgressionMode(item.id)}
+                className={`text-left p-3.5 rounded-xl border transition-colors ${
+                  active
+                    ? 'border-blue-600 bg-blue-50/70 dark:bg-blue-950/40'
+                    : 'border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-bold text-slate-900 dark:text-white">
+                    {item.title}
+                  </span>
+                  <span className="text-[10px] font-mono text-blue-600 dark:text-blue-400">
+                    {item.badge}
+                  </span>
+                </div>
+                <p className="text-[11px] text-slate-600 dark:text-slate-400 mt-1 leading-relaxed">
+                  {item.desc}
+                </p>
+              </button>
+            );
+          })}
+        </div>
+      </section>
 
       {/* Scroll Runway & Composition Lock Rules */}
       <section className="bg-white dark:bg-[#0E1525] border border-slate-200 dark:border-slate-800 rounded-xl p-5 grid grid-cols-1 lg:grid-cols-12 gap-5">

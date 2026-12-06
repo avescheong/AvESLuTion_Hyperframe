@@ -10,7 +10,10 @@ import type {
   StudioMode,
   ThemeMode,
 } from '../../types/livingHyperframe';
-import { createLivingProjectFromPreset } from '../../utils/livingCatalog';
+import {
+  createLivingProjectFromPreset,
+  ensureDualAspectSets,
+} from '../../utils/livingCatalog';
 import { computeStepCompletion } from '../../utils/livingExporter';
 import {
   buildTemplateFromProject,
@@ -177,11 +180,34 @@ export function LivingHyperframeStudio({
   const handleUpdateProject = useCallback(
     (patch: Partial<LivingProject>) => {
       setProjects((prev) =>
-        prev.map((proj) =>
-          proj.id === activeProject.id
-            ? { ...proj, ...patch, updatedAt: Date.now() }
-            : proj
-        )
+        prev.map((proj) => {
+          if (proj.id !== activeProject.id) return proj;
+          const merged: LivingProject = { ...proj, ...patch, updatedAt: Date.now() };
+          // Keep active aspect set synchronized when stages change without explicit aspectSets patch
+          if (patch.stages && !patch.aspectSets) {
+            const sets = ensureDualAspectSets(merged);
+            const activeKey = merged.activeAspectSet ?? (merged.aspectRatio === '9:16' ? '9:16' : '16:9');
+            const otherKey = activeKey === '16:9' ? '9:16' : '16:9';
+            const otherStages = patch.stages.map((st, idx) => {
+              const prevOther = sets[otherKey].stages[idx];
+              return {
+                ...st,
+                imageSrc: prevOther?.imageSrc,
+                imageBytes: prevOther?.imageBytes,
+                imageWidth: prevOther?.imageWidth,
+                imageHeight: prevOther?.imageHeight,
+                drift: prevOther?.drift,
+                driftOverride: prevOther?.driftOverride,
+              };
+            });
+            merged.aspectSets = {
+              ...sets,
+              [activeKey]: { ...sets[activeKey], stages: patch.stages },
+              [otherKey]: { ...sets[otherKey], stages: otherStages },
+            };
+          }
+          return merged;
+        })
       );
     },
     [activeProject.id]
@@ -356,6 +382,7 @@ export function LivingHyperframeStudio({
               onCreateProject={handleCreateProject}
               onSwitchToBridge={() => setAiMode('bridge')}
               onNextStep={() => goToStep(2)}
+              onJumpToPromptStudio={() => goToStep(3)}
               onJumpToLiveStage={() => goToStep(7)}
               onNotify={notify}
             />
@@ -374,6 +401,7 @@ export function LivingHyperframeStudio({
             <Step3Prompts
               project={activeProject}
               onUpdateProject={handleUpdateProject}
+              onUpdateFx={handleUpdateFx}
               onPrevStep={() => goToStep(2)}
               onNextStep={() => goToStep(4)}
               onNotify={notify}
@@ -385,6 +413,7 @@ export function LivingHyperframeStudio({
               onUpdateProject={handleUpdateProject}
               onPrevStep={() => goToStep(3)}
               onNextStep={() => goToStep(5)}
+              onJumpToPromptStudio={() => goToStep(3)}
               onNotify={notify}
             />
           )}
@@ -392,6 +421,7 @@ export function LivingHyperframeStudio({
             <Step5Masks
               project={activeProject}
               onUpdateMask={handleUpdateMask}
+              onUpdateProject={handleUpdateProject}
               onPrevStep={() => goToStep(4)}
               onNextStep={() => goToStep(6)}
               onNotify={notify}
@@ -409,6 +439,7 @@ export function LivingHyperframeStudio({
           {activeStep === 7 && (
             <Step7LiveStage
               project={activeProject}
+              onUpdateProject={handleUpdateProject}
               onPrevStep={() => goToStep(6)}
               onNextStep={() => goToStep(8)}
             />
@@ -451,7 +482,7 @@ export function LivingHyperframeStudio({
         <div
           role="status"
           aria-live="polite"
-          className="fixed top-[106px] left-1/2 -translate-x-1/2 z-50 max-w-md w-[calc(100vw-2rem)] sm:w-auto bg-slate-900 dark:bg-slate-800 text-white text-xs font-medium px-4 py-2 rounded-lg shadow-lg border border-slate-700 flex items-center gap-3"
+          className="fixed bottom-5 right-5 z-50 max-w-md w-[calc(100vw-2rem)] sm:w-auto bg-slate-900 dark:bg-slate-800 text-white text-xs font-medium px-4 py-2.5 rounded-lg shadow-lg border border-slate-700 flex items-center gap-3"
         >
           <span className="leading-snug">{toast}</span>
           <button

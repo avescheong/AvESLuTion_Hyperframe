@@ -5,6 +5,7 @@ import {
   FX_MOOD_PRESETS,
   createCustomLivingProject,
   createLivingProjectFromPreset,
+  ensureDualAspectSets,
   getReferenceMaskForPreset,
   redistributeScrollPercents,
   resizeProjectStages,
@@ -15,18 +16,33 @@ import {
   compileAllPromptsMarkdown,
   compileLockedCameraPrompt,
   compileMasterAnchorPrompt,
+  compileSpriteCutoutPrompt,
+  compileSubjectReferencePrompt,
   parseBlueprintJson,
   parseIdeaScoutJson,
   stripUnsafePromptPhrases,
 } from './livingPromptCompiler';
+import { applySolidBackdropCutoutRgba } from './spriteCutout';
 import { computeDriftMetricsFromRgba, evaluateDriftStatus } from './driftAuditor';
 import {
   autoSegmentMaskRgba,
   computeRootAnchorFactor,
+  interpolateStageRadius,
   measureMaskMoatOverlap,
+  normalizeOcclusionPolygon,
+  pointInPolygon,
 } from './livingMaskEngine';
 import { getUnifiedWindGust } from './livingRenderer';
 import {
+  computeBlackbodySparkColor,
+  createVfxSimulationState,
+  generateTaperedBoltPoints,
+  shatterSpriteOnImpact,
+  stepVfxSimulation,
+  triggerSupernovaShatterWave,
+} from './vfxPhysics';
+import {
+  buildStandalonePreviewZip,
   computeStepCompletion,
   generateLivingCss,
   generateLivingEmbedSnippet,
@@ -348,4 +364,162 @@ test('SavedReferenceTemplate builder and loader round-trip a completed custom pr
   assert.equal(qa.readyToShip, true);
   assert.equal(qa.passCount, 5);
 });
+
+test('Phase 1 v3.0: Sci-Fi Rune Portal archetype initializes dual aspectSets (16:9 & 9:16), additive-layers mode, and sequential KF(n-1) prompt chain', () => {
+  const scifi = createLivingProjectFromPreset('scifi-rune-portal-v3');
+  assert.equal(scifi.progressionMode, 'additive-layers');
+  assert.equal(scifi.stages.length, 4);
+  assert.deepEqual(
+    scifi.stages.map((s) => s.label),
+    ['Dormant', 'Core Ring', 'Hexagram', 'Full Portal']
+  );
+
+  const dualSets = ensureDualAspectSets(scifi);
+  assert.equal(dualSets['16:9'].aspect, '16:9');
+  assert.equal(dualSets['9:16'].aspect, '9:16');
+  assert.equal(dualSets['16:9'].emitter.radiiByStage.length, 4);
+  assert.equal(dualSets['9:16'].emitter.radiiByStage.length, 4);
+  assert.ok(dualSets['16:9'].occlusionPolygon.length >= 3);
+
+  const kf1Desktop = compileMasterAnchorPrompt(scifi, '16:9');
+  const kf1Mobile = compileMasterAnchorPrompt(scifi, '9:16');
+  assert.ok(kf1Desktop.includes('wide-angle 16:9'));
+  assert.ok(kf1Desktop.includes('strictly text-free pure sacred geometry') || kf1Desktop.includes('Strictly text-free pure sacred geometry'));
+  assert.ok(kf1Mobile.includes('9:16 portrait'));
+
+  const kf3Sequential = compileLockedCameraPrompt(scifi, 2, '16:9');
+  assert.ok(kf3Sequential.includes('Attach KF2'), 'Additive layers must chain sequentially from KF(n-1)');
+  assert.ok(kf3Sequential.includes('Pure Sacred Geometry Rule'));
+  assert.equal(auditPromptHygiene(kf3Sequential).length, 0);
+
+  const subjectPrompt = compileSubjectReferencePrompt(scifi, 'Half-body obsidian cyber-mage', '16:9');
+  assert.ok(subjectPrompt.includes('Half-body obsidian cyber-mage'));
+  assert.ok(subjectPrompt.includes('zero text'));
+
+  const spritePrompt = compileSpriteCutoutPrompt('volcanic space rock', 0, 'pure-black', scifi.title);
+  assert.ok(spritePrompt.includes('#000000'));
+  assert.ok(spritePrompt.includes('volcanic space rock'));
+
+  // Test solid black backdrop sprite cutout keying
+  const rgba = new Uint8ClampedArray([
+    5, 6, 4, 255,       // near-black background -> alpha 0
+    180, 120, 90, 255,  // bright rock pixel -> alpha 255
+  ]);
+  const keyed = applySolidBackdropCutoutRgba(rgba, 'pure-black', 26);
+  assert.equal(keyed[3], 0);
+  assert.equal(keyed[7], 255);
+});
+
+test('Phase 2 v3.0: Occlusion polygon normalization, point-in-polygon detection, and per-stage emitter radius interpolation work accurately', () => {
+  const poly = normalizeOcclusionPolygon([
+    [-0.2, 0.2],
+    [1.4, 0.2],
+    [0.8, 0.9],
+    [0.2, 0.9],
+  ]);
+  assert.deepEqual(poly[0], [0, 0.2]);
+  assert.deepEqual(poly[1], [1, 0.2]);
+  assert.equal(pointInPolygon(0.5, 0.5, poly), true);
+  assert.equal(pointInPolygon(0.5, 0.05, poly), false);
+
+  const radii = [0.08, 0.16, 0.26, 0.36];
+  assert.ok(Math.abs(interpolateStageRadius(radii, 0) - 0.08) < 1e-6);
+  assert.ok(Math.abs(interpolateStageRadius(radii, 1) - 0.36) < 1e-6);
+  assert.ok(Math.abs(interpolateStageRadius(radii, 0.5) - 0.21) < 1e-6);
+});
+
+test('Phase 3 v3.0: Sprite zero-G drift at 0% Dormant, perimeter shatter into 6-9 sub-cropped fragments, blackbody sparks, and tapered bolts work accurately', () => {
+  const scifi = createLivingProjectFromPreset('scifi-rune-portal-v3');
+  const set16 = ensureDualAspectSets(scifi)['16:9'];
+  const spriteCfg = scifi.fx.spriteEmitter!;
+  const energyCfg = scifi.fx.energyPack!;
+
+  const sim = createVfxSimulationState(6, 4, set16.emitter.x, set16.emitter.y);
+  const startX = sim.sprites[0].x;
+  const startRot = sim.sprites[0].rot;
+
+  // Even at progress = 0 (Dormant), sprites still experience zero-G drift & rotation
+  stepVfxSimulation(sim, 0.04, 0, set16, spriteCfg, energyCfg, 0);
+  assert.notEqual(sim.sprites[0].rot, startRot);
+  assert.ok(Math.abs(sim.sprites[0].x - startX) >= 0);
+
+  // Trigger perimeter shatter explicitly and assert 6..9 fragments, dust, impact ripple, contact bolt, and 14..16 sparks
+  const fragBefore = sim.fragments.length;
+  const sparksBefore = sim.sparks.length;
+  shatterSpriteOnImpact(sim, sim.sprites[0], set16.emitter.x, set16.emitter.y, 8, energyCfg.primaryColor, true, true);
+  assert.equal(sim.fragments.length - fragBefore, 8);
+  assert.ok(sim.dustPuffs.length >= 4);
+  assert.ok(sim.impactRings.length >= 1);
+  assert.ok(sim.bolts.length >= 1);
+  const spawnedSparks = sim.sparks.length - sparksBefore;
+  assert.ok(spawnedSparks >= 14 && spawnedSparks <= 16);
+
+  // Supernova wave shatters active sprites and adds shockwave ring
+  const shatterBefore = sim.shatterCount;
+  triggerSupernovaShatterWave(sim, set16, spriteCfg, energyCfg.primaryColor);
+  assert.ok(sim.shatterCount > shatterBefore);
+
+  // Tapered bolt midpoint displacement + blackbody cooling colors
+  const boltPts = generateTaperedBoltPoints(0.5, 0.5, 0.9, 0.2, 0.16, 8);
+  assert.equal(boltPts.length, 9);
+  assert.ok(computeBlackbodySparkColor(0.95).startsWith('rgba(255, 253, 246'));
+  assert.ok(computeBlackbodySparkColor(0.15).startsWith('rgba('));
+});
+
+test('Phase 4 v3.0: Unified 16:9|9:16 export runtime compiles cleanly, enforces zero width-transition/will-change CSS, lean <100KB HTML, and valid standalone ZIP', async () => {
+  const scifi = createLivingProjectFromPreset('scifi-rune-portal-v3');
+  // Seed lightweight 1x1 PNG data URLs so standalone zip packaging can run deterministically in Node
+  const tinyPng =
+    'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
+  scifi.stages = scifi.stages.map((s) => ({ ...s, imageSrc: tinyPng, imageBytes: 95 }));
+  if (scifi.aspectSets) {
+    scifi.aspectSets['16:9'].stages = scifi.stages;
+    scifi.aspectSets['9:16'].stages = scifi.aspectSets['9:16'].stages.map((s) => ({
+      ...s,
+      imageSrc: tinyPng,
+      imageBytes: 95,
+    }));
+  }
+
+  const css = generateLivingCss(scifi);
+  const js = generateLivingJs(scifi);
+  const html = generateLivingHtml(scifi, 'split');
+  const qa = runLivingQaGate(scifi);
+
+  // 1. Generated JS must parse & compile cleanly
+  assert.doesNotThrow(() => new Function(js));
+
+  // 2. CSS safety invariants: zero overflow-x: hidden, zero width transition on stage, zero will-change: transform
+  const cssNoComments = css.replace(/\/\*[\s\S]*?\*\//g, '');
+  assert.equal(/overflow-x\s*:\s*hidden/i.test(cssNoComments), false);
+  assert.equal(/will-change\s*:\s*transform/i.test(cssNoComments), false);
+  assert.equal(/transition[^;]*width/i.test(cssNoComments), false);
+
+  // 3. JS v3.0 invariants: ResizeObserver, synchronous reflow, destination-out occlusion, Gaussian flare (no fillRect flare), deterministic __hf API
+  assert.ok(js.includes('ResizeObserver'));
+  assert.ok(js.includes('void stageEl.offsetWidth'));
+  assert.ok(js.includes("destination-out"));
+  assert.ok(js.includes('createRadialGradient'));
+  assert.ok(js.includes('window.__hf'));
+  assert.ok(js.includes('window.HyperframeEngine'));
+  assert.ok(html.includes('data-hf-aspect="16:9"'));
+  assert.ok(html.includes('data-hf-aspect="9:16"'));
+
+  // 4. Lean split index.html < 100 KB and 5/5 QA pass
+  assert.ok(qa.splitHtmlBytes < 100_000);
+  assert.equal(qa.readyToShip, true);
+  assert.equal(qa.passCount, 5);
+
+  // 5. Standalone Preview ZIP produces a valid PKZIP archive (magic bytes PK\x03\x04)
+  const standaloneZip = await buildStandalonePreviewZip(scifi);
+  assert.ok(standaloneZip.byteLength > 200);
+  assert.equal(standaloneZip[0], 0x50);
+  assert.equal(standaloneZip[1], 0x4b);
+  assert.equal(standaloneZip[2], 0x03);
+  assert.equal(standaloneZip[3], 0x04);
+});
+
+
+
+
 

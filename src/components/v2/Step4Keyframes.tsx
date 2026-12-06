@@ -11,17 +11,29 @@ import {
   Grid3x3,
   Loader2,
   Lock,
+  Monitor,
   RefreshCw,
   ShieldCheck,
+  Smartphone,
+  Sparkles,
   Upload,
 } from 'lucide-react';
-import type { Kf1VisualGate, LivingProject } from '../../types/livingHyperframe';
+import type {
+  Kf1VisualGate,
+  LivingProject,
+  NativeAspectKey,
+} from '../../types/livingHyperframe';
 import {
   auditKeyframePairInBrowser,
   normalizeImageToWebp,
   sliceContactSheetGrid,
 } from '../../utils/driftAuditor';
-import { buildRerollPrompt } from '../../utils/livingPromptCompiler';
+import { ensureDualAspectSets } from '../../utils/livingCatalog';
+import {
+  buildRerollPrompt,
+  compileLockedCameraPrompt,
+  getProjectProgressionMode,
+} from '../../utils/livingPromptCompiler';
 import { formatBytes } from '../../utils/hyperframeMath';
 
 interface Step4KeyframesProps {
@@ -29,6 +41,7 @@ interface Step4KeyframesProps {
   onUpdateProject: (patch: Partial<LivingProject>) => void;
   onPrevStep: () => void;
   onNextStep: () => void;
+  onJumpToPromptStudio: () => void;
   onNotify: (msg: string) => void;
 }
 
@@ -37,6 +50,7 @@ export function Step4Keyframes({
   onUpdateProject,
   onPrevStep,
   onNextStep,
+  onJumpToPromptStudio,
   onNotify,
 }: Step4KeyframesProps) {
   const [focusedSlot, setFocusedSlot] = useState<number>(0);
@@ -45,8 +59,18 @@ export function Step4Keyframes({
   const [isSlicing, setIsSlicing] = useState(false);
   const [isBatchUploading, setIsBatchUploading] = useState(false);
   const [copiedRerollIdx, setCopiedRerollIdx] = useState<number | null>(null);
+  const [copiedStagePromptIdx, setCopiedStagePromptIdx] = useState<number | null>(null);
 
-  const kf1 = project.stages[0];
+  const dualSets = ensureDualAspectSets(project);
+  const activeAspect: NativeAspectKey = project.activeAspectSet ?? (project.aspectRatio === '9:16' ? '9:16' : '16:9');
+  const activeSet = dualSets[activeAspect];
+  const activeStages = activeSet.stages;
+  const progressionMode = getProjectProgressionMode(project);
+
+  const count16x9 = dualSets['16:9'].stages.filter((s) => Boolean(s.imageSrc)).length;
+  const count9x16 = dualSets['9:16'].stages.filter((s) => Boolean(s.imageSrc)).length;
+
+  const kf1 = activeStages[0];
   const kf1GatePassed =
     Boolean(kf1?.imageSrc) &&
     project.kf1Gate.zeroStrayText &&
@@ -54,12 +78,43 @@ export function Step4Keyframes({
     project.kf1Gate.zeroFrozenParticles;
 
   const targetDims =
-    project.aspectRatio === '9:16'
+    activeAspect === '9:16'
       ? { w: 720, h: 1280 }
-      : { w: 1280, h: 720 };
+      : { w: 1376, h: 768 };
+
+  const commitActiveSetStages = useCallback(
+    (nextStages: typeof activeStages, extraPatch: Partial<LivingProject> = {}) => {
+      const sets = ensureDualAspectSets(project);
+      onUpdateProject({
+        ...extraPatch,
+        activeAspectSet: activeAspect,
+        stages: nextStages,
+        aspectSets: {
+          ...sets,
+          [activeAspect]: {
+            ...sets[activeAspect],
+            stages: nextStages,
+          },
+        },
+      });
+    },
+    [activeAspect, onUpdateProject, project]
+  );
+
+  const handleSwitchAspectSet = (nextAspect: NativeAspectKey) => {
+    if (nextAspect === activeAspect) return;
+    const sets = ensureDualAspectSets(project);
+    onUpdateProject({
+      activeAspectSet: nextAspect,
+      stages: sets[nextAspect].stages,
+      aspectSets: sets,
+    });
+    setFocusedSlot(0);
+    onNotify(`Switched Step 4 Keyframe Set to native ${nextAspect}.`);
+  };
 
   const runFullDriftAudit = useCallback(
-    async (stagesOverride = project.stages) => {
+    async (stagesOverride = activeStages) => {
       const anchor = stagesOverride[0]?.imageSrc;
       if (!anchor) return;
       setIsAuditing(true);
@@ -91,19 +146,19 @@ export function Step4Keyframes({
             }
           })
         );
-        onUpdateProject({ stages: updated });
+        commitActiveSetStages(updated);
       } finally {
         setIsAuditing(false);
       }
     },
-    [onUpdateProject, project.mask.maskDataUrl, project.stages]
+    [activeStages, commitActiveSetStages, project.mask.maskDataUrl]
   );
 
   const handleIngestSlotFile = useCallback(
     async (slotIdx: number, file: File | Blob) => {
       try {
-        const encoded = await normalizeImageToWebp(file, targetDims.w, targetDims.h, 0.86);
-        const nextStages = project.stages.map((st, i) =>
+        const encoded = await normalizeImageToWebp(file, targetDims.w, targetDims.h, 0.93);
+        const nextStages = activeStages.map((st, i) =>
           i === slotIdx
             ? {
                 ...st,
@@ -137,15 +192,15 @@ export function Step4Keyframes({
           };
         }
 
-        onUpdateProject({ stages: nextStages });
+        commitActiveSetStages(nextStages);
         onNotify(
-          `Encoded KF${slotIdx + 1} (${encoded.width}×${encoded.height} WebP · ${formatBytes(encoded.bytes)}).`
+          `Encoded ${activeAspect} KF${slotIdx + 1} (${encoded.width}×${encoded.height} WebP 0.93 · ${formatBytes(encoded.bytes)}).`
         );
       } catch (err) {
         onNotify(err instanceof Error ? err.message : 'Unable to decode uploaded image.');
       }
     },
-    [onNotify, onUpdateProject, project.mask.maskDataUrl, project.stages, targetDims.h, targetDims.w]
+    [activeAspect, activeStages, commitActiveSetStages, onNotify, project.mask.maskDataUrl, targetDims.h, targetDims.w]
   );
 
   const handleBatchUploadFiles = useCallback(
@@ -159,13 +214,13 @@ export function Step4Keyframes({
       }
       setIsBatchUploading(true);
       try {
-        const count = Math.min(imageFiles.length, project.stages.length);
+        const count = Math.min(imageFiles.length, activeStages.length);
         const encodedList = await Promise.all(
           imageFiles
             .slice(0, count)
-            .map((f) => normalizeImageToWebp(f, targetDims.w, targetDims.h, 0.86))
+            .map((f) => normalizeImageToWebp(f, targetDims.w, targetDims.h, 0.93))
         );
-        const nextStages = project.stages.map((st, idx) => {
+        const nextStages = activeStages.map((st, idx) => {
           const enc = encodedList[idx];
           if (!enc) return st;
           return {
@@ -177,14 +232,13 @@ export function Step4Keyframes({
             driftOverride: false,
           };
         });
-        onUpdateProject({
-          stages: nextStages,
+        commitActiveSetStages(nextStages, {
           kf1Gate:
             count >= 2
               ? { zeroStrayText: true, cleanCopyPocket: true, zeroFrozenParticles: true }
               : project.kf1Gate,
         });
-        onNotify(`Batch-encoded ${count} WebP keyframes — running Camera-Lock Drift Audit...`);
+        onNotify(`Batch-encoded ${count} native ${activeAspect} WebP keyframes — running Camera-Lock Audit...`);
         await runFullDriftAudit(nextStages);
       } catch (err) {
         onNotify(err instanceof Error ? err.message : 'Batch upload failed.');
@@ -192,7 +246,7 @@ export function Step4Keyframes({
         setIsBatchUploading(false);
       }
     },
-    [onNotify, onUpdateProject, project.kf1Gate, project.stages, runFullDriftAudit, targetDims.h, targetDims.w]
+    [activeAspect, activeStages, commitActiveSetStages, onNotify, project.kf1Gate, runFullDriftAudit, targetDims.h, targetDims.w]
   );
 
   // Global Ctrl+V clipboard paste listener for active slot
@@ -226,7 +280,7 @@ export function Step4Keyframes({
         targetDims.w,
         targetDims.h
       );
-      const nextStages = project.stages.map((st, idx) => {
+      const nextStages = activeStages.map((st, idx) => {
         const slice = slices[idx];
         if (!slice) return st;
         return {
@@ -238,11 +292,10 @@ export function Step4Keyframes({
           driftOverride: false,
         };
       });
-      onUpdateProject({
-        stages: nextStages,
+      commitActiveSetStages(nextStages, {
         kf1Gate: { zeroStrayText: true, cleanCopyPocket: true, zeroFrozenParticles: true },
       });
-      onNotify(`Sliced ${gridSize}×${gridSize} contact sheet into ${Math.min(slices.length, nextStages.length)} WebP keyframes.`);
+      onNotify(`Sliced ${gridSize}×${gridSize} contact sheet into ${Math.min(slices.length, nextStages.length)} ${activeAspect} WebP keyframes.`);
       await runFullDriftAudit(nextStages);
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'Contact-sheet slicing failed.');
@@ -272,22 +325,35 @@ export function Step4Keyframes({
   };
 
   const handleApproveStageShift = (idx: number) => {
-    const nextStages = project.stages.map((st, i) =>
+    const nextStages = activeStages.map((st, i) =>
       i === idx ? { ...st, driftOverride: true } : st
     );
-    onUpdateProject({ stages: nextStages });
-    onNotify(`Approved lighting shift for KF${idx + 1}.`);
+    commitActiveSetStages(nextStages);
+    onNotify(`Approved lighting/layer shift for ${activeAspect} KF${idx + 1}.`);
   };
 
   const handleCopyReroll = async (idx: number) => {
-    const prompt = buildRerollPrompt(project, idx, project.stages[idx]?.drift);
+    const prompt = buildRerollPrompt(project, idx, activeStages[idx]?.drift);
     try {
       await navigator.clipboard.writeText(prompt);
       setCopiedRerollIdx(idx);
-      onNotify(`Copied Re-Roll Correction Prompt for KF${idx + 1}.`);
+      onNotify(`Copied Re-Roll Correction Prompt for ${activeAspect} KF${idx + 1}.`);
       window.setTimeout(() => setCopiedRerollIdx(null), 2200);
     } catch {
       onNotify('Clipboard blocked.');
+    }
+  };
+
+  const handleCopyStagePrompt = async (idx: number) => {
+    const prompt = compileLockedCameraPrompt(project, idx, activeAspect);
+    try {
+      await navigator.clipboard.writeText(prompt);
+      setCopiedStagePromptIdx(idx);
+      setFocusedSlot(idx);
+      onNotify(`Copied ${activeAspect} KF${idx + 1} prompt — generate in Gemini and Ctrl+V paste back here.`);
+      window.setTimeout(() => setCopiedStagePromptIdx(null), 2200);
+    } catch {
+      onNotify('Clipboard blocked — open Step 3 Prompt Studio to copy.');
     }
   };
 
@@ -307,6 +373,14 @@ export function Step4Keyframes({
         </div>
 
         <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={onJumpToPromptStudio}
+            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg border border-blue-200 dark:border-blue-800 bg-blue-50/70 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300 hover:bg-blue-100/80 whitespace-nowrap"
+          >
+            <Sparkles className="w-3.5 h-3.5" />
+            <span>Prompt Studio</span>
+          </button>
           <button
             type="button"
             onClick={() => runFullDriftAudit()}
@@ -338,6 +412,59 @@ export function Step4Keyframes({
           </button>
         </div>
       </div>
+
+      {/* Native Dual-Aspect Set Switcher Bar */}
+      <section className="bg-white dark:bg-[#0E1525] border border-slate-200 dark:border-slate-800 rounded-xl p-3.5 flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="text-xs font-semibold text-slate-700 dark:text-slate-200">
+            Active Native Aspect Set:
+          </span>
+          <div
+            role="tablist"
+            aria-label="Native aspect keyframe sets"
+            className="inline-flex rounded-lg bg-slate-100 dark:bg-slate-900 p-0.5 border border-slate-200 dark:border-slate-800"
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeAspect === '16:9'}
+              onClick={() => handleSwitchAspectSet('16:9')}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-semibold transition-colors ${
+                activeAspect === '16:9'
+                  ? 'bg-slate-900 dark:bg-blue-600 text-white'
+                  : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+              }`}
+            >
+              <Monitor className="w-3.5 h-3.5" />
+              <span>16:9 Desktop</span>
+              <span className="font-mono text-[10px] opacity-80 tabular-nums">
+                ({count16x9}/{dualSets['16:9'].stages.length})
+              </span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeAspect === '9:16'}
+              onClick={() => handleSwitchAspectSet('9:16')}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-semibold transition-colors ${
+                activeAspect === '9:16'
+                  ? 'bg-slate-900 dark:bg-blue-600 text-white'
+                  : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+              }`}
+            >
+              <Smartphone className="w-3.5 h-3.5" />
+              <span>9:16 Mobile</span>
+              <span className="font-mono text-[10px] opacity-80 tabular-nums">
+                ({count9x16}/{dualSets['9:16'].stages.length})
+              </span>
+            </button>
+          </div>
+        </div>
+        <div className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
+          Target: {targetDims.w}×{targetDims.h} WebP (q=0.93) · Chain:{' '}
+          {progressionMode === 'lighting-only' ? 'KF1 → KF(n)' : 'Sequential KF(n-1) → KF(n)'}
+        </div>
+      </section>
 
       {/* Mandatory KF1 Visual Gate + Batch Ingest & Grid Auto-Slicer */}
       <section className="grid grid-cols-1 lg:grid-cols-12 gap-5">
@@ -552,7 +679,7 @@ export function Step4Keyframes({
       <section className="space-y-3">
         <div className="flex items-center justify-between">
           <h2 className="font-display text-base font-bold text-slate-900 dark:text-white">
-            Keyframe Sequence &amp; Camera-Lock Telemetry ({project.stages.filter((s) => s.imageSrc).length}/{project.stages.length} Loaded)
+            {activeAspect} Keyframe Sequence &amp; Camera-Lock Telemetry ({activeStages.filter((s) => s.imageSrc).length}/{activeStages.length} Loaded)
           </h2>
           <span className="text-xs font-mono text-slate-500 dark:text-slate-400">
             Drop on any card or click to target Ctrl+V
@@ -560,7 +687,7 @@ export function Step4Keyframes({
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4 items-start">
-          {project.stages.map((stage, idx) => {
+          {activeStages.map((stage, idx) => {
             const isLockedOut = idx > 0 && !kf1GatePassed;
             const isFocused = focusedSlot === idx;
             const isDragTarget = dragOverSlot === idx;
@@ -749,6 +876,29 @@ export function Step4Keyframes({
                       </button>
                     </div>
                   )}
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      handleCopyStagePrompt(idx);
+                    }}
+                    className="w-full inline-flex items-center justify-center gap-1.5 py-1.5 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 text-[11px] font-medium"
+                  >
+                    {copiedStagePromptIdx === idx ? (
+                      <Check className="w-3 h-3 text-emerald-500" />
+                    ) : (
+                      <Copy className="w-3 h-3" />
+                    )}
+                    <span>
+                      {copiedStagePromptIdx === idx
+                        ? 'Prompt Copied'
+                        : idx === 0
+                          ? `Copy ${activeAspect} KF1 Prompt`
+                          : progressionMode === 'lighting-only'
+                            ? `Copy KF${idx + 1} Prompt (Ref KF1)`
+                            : `Copy KF${idx + 1} Chain (Ref KF${idx})`}
+                    </span>
+                  </button>
                 </div>
               </article>
             );
