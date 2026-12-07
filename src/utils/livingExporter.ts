@@ -6,10 +6,19 @@ import type {
 } from '../types/livingHyperframe';
 import { ensureDualAspectSets } from './livingCatalog';
 import { formatBytes, sanitizeSlug } from './hyperframeMath';
-import { buildLivingRuntimeJs, type InlineExportAssets } from './livingExportRuntimeJs';
+import {
+  buildLivingRuntimeJs,
+  type InlineExportAssets,
+  type LivingRuntimeOptions,
+} from './livingExportRuntimeJs';
 import { createZipArchive, dataUrlToBytes, type ZipEntryInput } from './zipBuilder';
 
 export type LivingEmbedTarget = 'html5' | 'react' | 'web-component';
+
+export interface LivingExportOptions extends LivingRuntimeOptions {
+  /** Omit <html>/<head>/<body> shell styles when embedding inside a multi-act page */
+  omitGlobalBodyCss?: boolean;
+}
 
 function escapeHtml(text: string): string {
   return text
@@ -63,15 +72,20 @@ export function computeStepCompletion(project: LivingProject): StepCompletionMap
   };
 }
 
-export function generateLivingCss(project: LivingProject): string {
+export function generateLivingCss(
+  project: LivingProject,
+  options?: LivingExportOptions
+): string {
   const runwayVh = Math.max(250, Math.min(600, Math.round(project.scrollRunwayVh)));
   const stageList = project.stages.map((s) => `${s.label} (${s.scrollPercent}%)`).join(' -> ');
+  const instanceId =
+    sanitizeSlug(options?.instanceId || project.slug || project.title) || 'hyperframe';
+  const scope = `.hf-instance[data-hf-id="${instanceId}"]`;
+  const omitGlobal = Boolean(options?.omitGlobalBodyCss || options?.moduleMode);
 
-  return `/* ${project.title} — Unified Dual-Aspect Living Hyperframe (AvESLuTion v3.0)
- * Progression: ${stageList}
- * Sticky-Scroll Safe: preserves sticky pinning on html/body; zero width transition on stage; native 1.00x scale.
- */
-*, *::before, *::after {
+  const globalCss = omitGlobal
+    ? ''
+    : `*, *::before, *::after {
   box-sizing: border-box;
   margin: 0;
   padding: 0;
@@ -80,18 +94,26 @@ export function generateLivingCss(project: LivingProject): string {
 html, body {
   width: 100%;
   min-height: 100%;
+  overflow-x: clip;
   background: #080d14;
   font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
   -webkit-font-smoothing: antialiased;
 }
 
-.rf-hyperframe-runway {
+`;
+
+  return `/* ${project.title} — Unified Dual-Aspect Living Hyperframe (AvESLuTion v4.0)
+ * Instance Scope: ${scope}
+ * Progression: ${stageList}
+ * Sticky-Scroll Safe: preserves sticky pinning on html/body (overflow-x: clip); zero width transition on stage; native 1.00x scale.
+ */
+${globalCss}${scope} {
   position: relative;
   width: 100%;
   height: ${runwayVh}vh;
 }
 
-.rf-hyperframe-stage {
+${scope} .rf-hyperframe-stage {
   position: sticky;
   top: 0;
   left: 0;
@@ -103,12 +125,12 @@ html, body {
   background: #0b1420;
 }
 
-.rf-hyperframe-stage[data-aspect="9:16"] {
+${scope} .rf-hyperframe-stage[data-aspect="9:16"] {
   max-width: min(100vw, 56.25svh);
 }
 
-#rf-gl-canvas,
-#rf-fx-canvas {
+${scope} [data-hf-role="gl-canvas"],
+${scope} [data-hf-role="fx-canvas"] {
   position: absolute;
   inset: 0;
   width: 100%;
@@ -116,25 +138,96 @@ html, body {
   display: block;
 }
 
-#rf-fx-canvas {
+${scope} [data-hf-role="fx-canvas"] {
   pointer-events: none;
   z-index: 2;
 }
 
-/* Empty content slot layered cleanly above the canvas for your website's navbar & hero text */
-.rf-hero-slot {
+/* Content slot layered cleanly above the canvas for navbar, brand lockup & stage-synced copy */
+${scope} .rf-hero-slot {
   position: relative;
   z-index: 10;
   width: 100%;
   height: 100%;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-start;
+  align-items: center;
+  padding: clamp(5rem, 11vh, 7.5rem) clamp(1.25rem, 4vw, 3rem) 2rem;
   pointer-events: none;
 }
 
-.rf-hero-slot > * {
+${scope} .rf-hero-slot > * {
   pointer-events: auto;
 }
 
-.rf-stage-hud {
+${scope} .rf-brand-lockup {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 0.45rem;
+  margin-bottom: 1.25rem;
+  pointer-events: none;
+}
+
+${scope} .rf-brand-lockup .rf-brand-wordmark {
+  font-size: clamp(2rem, 4.8vw, 4.25rem);
+  font-weight: 800;
+  letter-spacing: -0.03em;
+  line-height: 0.96;
+  color: #f8fafc;
+  text-shadow: 0 8px 32px rgba(3, 7, 18, 0.72);
+}
+
+${scope} .rf-brand-lockup[data-preset="cobalt-obsidian"] .rf-brand-wordmark {
+  background: linear-gradient(120deg, #f8fafc 20%, #7af0ff 60%, #60a5fa 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+${scope} .rf-brand-lockup .rf-brand-tagline {
+  font-size: clamp(0.85rem, 1.35vw, 1.05rem);
+  font-weight: 500;
+  color: rgba(226, 232, 240, 0.88);
+  max-width: 44ch;
+  text-shadow: 0 2px 14px rgba(3, 7, 18, 0.85);
+}
+
+${scope} .rf-stage-copy {
+  max-width: min(46rem, 92vw);
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.55rem;
+  pointer-events: none;
+  transition: opacity 220ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+${scope} .rf-stage-copy[hidden] {
+  display: none;
+}
+
+${scope} .rf-stage-headline {
+  font-size: clamp(1.35rem, 3vw, 2.5rem);
+  font-weight: 700;
+  letter-spacing: -0.025em;
+  line-height: 1.12;
+  color: #ffffff;
+  text-shadow: 0 6px 26px rgba(2, 6, 23, 0.82);
+}
+
+${scope} .rf-stage-subline {
+  font-size: clamp(0.92rem, 1.25vw, 1.08rem);
+  line-height: 1.5;
+  max-width: 54ch;
+  color: rgba(226, 232, 240, 0.88);
+  text-shadow: 0 2px 14px rgba(2, 6, 23, 0.86);
+}
+
+${scope} .rf-stage-hud {
   position: absolute;
   left: 50%;
   top: 16px;
@@ -156,14 +249,14 @@ html, body {
   user-select: none;
 }
 
-.rf-hyperframe-runway[data-show-indicator="false"] .rf-stage-hud,
-.rf-hyperframe-runway[data-show-indicator="false"] .rf-scroll-cue,
-.rf-hyperframe-runway[data-show-indicator="false"] .rf-tactile-bar {
+${scope}[data-show-indicator="false"] .rf-stage-hud,
+${scope}[data-show-indicator="false"] .rf-scroll-cue,
+${scope}[data-show-indicator="false"] .rf-tactile-bar {
   display: none;
 }
 
-.rf-stage-dot,
-.rf-tactile-btn {
+${scope} .rf-stage-dot,
+${scope} .rf-tactile-btn {
   border: none;
   background: transparent;
   color: rgba(255, 255, 255, 0.78);
@@ -176,19 +269,19 @@ html, body {
   cursor: pointer;
 }
 
-.rf-stage-dot:hover,
-.rf-tactile-btn:hover {
+${scope} .rf-stage-dot:hover,
+${scope} .rf-tactile-btn:hover {
   color: #ffffff;
   background: rgba(255, 255, 255, 0.14);
 }
 
-.rf-stage-dot.active,
-.rf-tactile-btn.active {
+${scope} .rf-stage-dot.active,
+${scope} .rf-tactile-btn.active {
   background: rgba(255, 255, 255, 0.94);
   color: #0b1420;
 }
 
-.rf-tactile-bar {
+${scope} .rf-tactile-bar {
   position: absolute;
   left: 50%;
   bottom: 18px;
@@ -204,7 +297,7 @@ html, body {
   backdrop-filter: blur(10px);
 }
 
-.rf-wipe-divider {
+${scope} .rf-wipe-divider {
   position: absolute;
   top: 0;
   bottom: 0;
@@ -215,7 +308,7 @@ html, body {
   box-shadow: 0 0 12px rgba(103, 232, 249, 0.9);
 }
 
-.rf-wipe-handle {
+${scope} .rf-wipe-handle {
   position: absolute;
   top: 50%;
   left: 50%;
@@ -231,7 +324,7 @@ html, body {
   cursor: ew-resize;
 }
 
-.rf-scroll-cue {
+${scope} .rf-scroll-cue {
   position: absolute;
   left: 50%;
   top: 58px;
@@ -248,7 +341,7 @@ html, body {
   animation: rf-bob 2.2s ease-in-out infinite;
 }
 
-.rf-scroll-cue.faded {
+${scope} .rf-scroll-cue.faded {
   opacity: 0;
 }
 
@@ -258,28 +351,33 @@ html, body {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .rf-scroll-cue { animation: none; }
+  ${scope} .rf-scroll-cue { animation: none; }
+  ${scope} .rf-stage-copy { transition: none; }
 }
 `;
 }
 
 export function generateLivingJs(
   project: LivingProject,
-  inlineAssets?: InlineExportAssets
+  inlineAssets?: InlineExportAssets,
+  options?: LivingExportOptions
 ): string {
-  return buildLivingRuntimeJs(project, inlineAssets);
+  return buildLivingRuntimeJs(project, inlineAssets, options);
 }
 
-export function generateLivingHtml(
+export function generateLivingSectionMarkup(
   project: LivingProject,
-  mode: 'split' | 'inline',
-  inlineAssets?: InlineExportAssets
+  options?: LivingExportOptions
 ): string {
   const showIndicator = project.showIndicatorDefault ? 'true' : 'false';
+  const instanceId =
+    sanitizeSlug(options?.instanceId || project.slug || project.title) || 'hyperframe';
+  const moduleMode = Boolean(options?.moduleMode);
+
   const buttons = project.stages
     .map(
       (s, i) =>
-        `        <button class="rf-stage-dot${i === 0 ? ' active' : ''}" type="button">${escapeHtml(s.label)}</button>`
+        `        <button class="rf-stage-dot${i === 0 ? ' active' : ''}" type="button" data-hf-role="stage-dot">${escapeHtml(s.label)}</button>`
     )
     .join('\n');
 
@@ -289,52 +387,102 @@ export function generateLivingHtml(
     webAudioSynth: true,
   };
 
-  const headAssets =
-    mode === 'split'
-      ? `  <link rel="stylesheet" href="./hyperframe.css" />`
-      : `  <style>\n${generateLivingCss(project)}\n  </style>`;
+  const brandMarkup = project.brandLockup?.enabled
+    ? `\n        <aveslution-brand-motion class="rf-brand-lockup" data-preset="${escapeHtml(project.brandLockup.preset)}" data-wordmark="${escapeHtml(project.brandLockup.wordmark)}" data-tagline="${escapeHtml(project.brandLockup.tagline)}">
+          <span class="rf-brand-wordmark">${escapeHtml(project.brandLockup.wordmark)}</span>
+          ${project.brandLockup.tagline ? `<span class="rf-brand-tagline">${escapeHtml(project.brandLockup.tagline)}</span>` : ''}
+        </aveslution-brand-motion>`
+    : '';
 
-  const scriptAssets =
-    mode === 'split'
-      ? `  <script src="./hyperframe.js" defer></script>`
-      : `  <script>\n${generateLivingJs(project, inlineAssets)}\n  </script>`;
+  const desktopStages = ensureDualAspectSets(project)['16:9'].stages;
+  const firstHeadline = desktopStages[0]?.headline || project.stages[0]?.headline || '';
+  const firstSubline = desktopStages[0]?.subline || project.stages[0]?.subline || '';
+  const hasAnyCopy = desktopStages.some((s, i) =>
+    Boolean(
+      s.headline?.trim() ||
+        s.subline?.trim() ||
+        project.stages[i]?.headline?.trim() ||
+        project.stages[i]?.subline?.trim()
+    )
+  );
+  const copyMarkup = hasAnyCopy
+    ? `\n        <div class="rf-stage-copy" data-hf-role="stage-copy"${!firstHeadline && !firstSubline ? ' hidden' : ''}>
+          <h2 class="rf-stage-headline" data-hf-role="stage-headline">${escapeHtml(firstHeadline)}</h2>
+          <p class="rf-stage-subline" data-hf-role="stage-subline">${escapeHtml(firstSubline)}</p>
+        </div>`
+    : '';
 
-  return `<!DOCTYPE html>
-<html lang="en">
-<head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>${escapeHtml(project.title)} — Living Hyperframe v3.0</title>
-${headAssets}
-</head>
-<body>
-  <section id="rf-hyperframe-runway" class="rf-hyperframe-runway" data-show-indicator="${showIndicator}" aria-label="${escapeHtml(project.title)}">
-    <div class="rf-hyperframe-stage" data-aspect="16:9">
-      <canvas id="rf-gl-canvas"></canvas>
-      <canvas id="rf-fx-canvas"></canvas>
+  const heroSlotIdAttr = moduleMode ? '' : ' id="hero-slot"';
 
-      <!-- Empty drop-in slot: place your website navbar, headline, and CTA inside #hero-slot -->
-      <div id="hero-slot" class="rf-hero-slot"></div>
+  return `  <section class="rf-hyperframe-runway hf-instance" data-hf-id="${escapeHtml(instanceId)}" data-hf-role="runway" data-show-indicator="${showIndicator}" aria-label="${escapeHtml(project.title)}">
+    <div class="rf-hyperframe-stage" data-hf-role="stage" data-aspect="16:9">
+      <canvas data-hf-role="gl-canvas"></canvas>
+      <canvas data-hf-role="fx-canvas"></canvas>
 
-      <div id="rf-wipe-divider" class="rf-wipe-divider" hidden>
-        <button id="rf-wipe-handle" class="rf-wipe-handle" type="button" aria-label="Drag VFX comparison divider">&#8596;</button>
+      <!-- Drop-in content slot: brand lockup, stage-synced copy, and custom overlay slots -->
+      <div${heroSlotIdAttr} class="rf-hero-slot" data-hf-role="hero-slot">${brandMarkup}${copyMarkup}
+      </div>
+
+      <div class="rf-wipe-divider" data-hf-role="wipe-divider" hidden>
+        <button class="rf-wipe-handle" data-hf-role="wipe-handle" type="button" aria-label="Drag VFX comparison divider">&#8596;</button>
       </div>
 
       <!-- Optional top-center stage bar (hidden automatically when data-show-indicator="false") -->
       <nav class="rf-stage-hud" aria-label="Hyperframe stages">
 ${buttons}
       </nav>
-      <div id="rf-scroll-cue" class="rf-scroll-cue">Scroll down</div>
+      <div class="rf-scroll-cue" data-hf-role="scroll-cue">Scroll down</div>
 
       <div class="rf-tactile-bar" aria-label="Hyperframe runtime controls">
         <button class="rf-tactile-btn active" type="button" data-hf-aspect="16:9">16:9</button>
         <button class="rf-tactile-btn" type="button" data-hf-aspect="9:16">9:16</button>
-        ${tactile.beforeAfterWipe ? '<button id="rf-compare-btn" class="rf-tactile-btn" type="button">Compare</button>' : ''}
-        ${tactile.gravityChargeVortex ? '<button id="rf-charge-btn" class="rf-tactile-btn" type="button">Hold Charge</button>' : ''}
-        ${tactile.webAudioSynth ? '<button id="rf-audio-btn" class="rf-tactile-btn" type="button">Audio Off</button>' : ''}
+        ${tactile.beforeAfterWipe ? '<button class="rf-tactile-btn" data-hf-role="compare-btn" type="button">Compare</button>' : ''}
+        ${tactile.gravityChargeVortex ? '<button class="rf-tactile-btn" data-hf-role="charge-btn" type="button">Hold Charge</button>' : ''}
+        ${tactile.webAudioSynth ? '<button class="rf-tactile-btn" data-hf-role="audio-btn" type="button">Audio Off</button>' : ''}
       </div>
     </div>
-  </section>
+  </section>`;
+}
+
+export function generateLivingHtml(
+  project: LivingProject,
+  mode: 'split' | 'inline',
+  inlineAssets?: InlineExportAssets,
+  options?: LivingExportOptions
+): string {
+  const aspectSets = ensureDualAspectSets(project);
+  const firstStage = aspectSets['16:9'].stages[0];
+  const rawPrefix = options?.assetPrefix || './assets/';
+  const assetPrefix = rawPrefix.endsWith('/') ? rawPrefix : `${rawPrefix}/`;
+  const kf1Href =
+    inlineAssets?.keyframes?.[0] ||
+    `${assetPrefix}kf1_${sanitizeSlug(firstStage?.stageId || firstStage?.label || '1') || '1'}.webp`;
+
+  const lcpPreload =
+    mode === 'split'
+      ? `  <link rel="preload" as="image" href="${escapeHtml(kf1Href)}" fetchpriority="high" />\n`
+      : '';
+
+  const headAssets =
+    mode === 'split'
+      ? `${lcpPreload}  <link rel="stylesheet" href="./hyperframe.css" />`
+      : `  <style>\n${generateLivingCss(project, options)}\n  </style>`;
+
+  const scriptAssets =
+    mode === 'split'
+      ? `  <script src="./hyperframe.js" defer></script>`
+      : `  <script>\n${generateLivingJs(project, inlineAssets, options)}\n  </script>`;
+
+  return `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>${escapeHtml(project.title)} — Living Hyperframe v4.0</title>
+${headAssets}
+</head>
+<body>
+${generateLivingSectionMarkup(project, options)}
 
 ${scriptAssets}
 </body>
@@ -382,21 +530,22 @@ export function generateLivingEmbedSnippet(
   target: LivingEmbedTarget
 ): string {
   const showInd = project.showIndicatorDefault ? 'true' : 'false';
+  const instanceId = sanitizeSlug(project.slug || project.title) || 'hyperframe';
   const buttons = project.stages
     .map(
       (s, i) =>
-        `      <button class="rf-stage-dot${i === 0 ? ' active' : ''}" type="button">${escapeHtml(s.label)}</button>`
+        `      <button class="rf-stage-dot${i === 0 ? ' active' : ''}" type="button" data-hf-role="stage-dot">${escapeHtml(s.label)}</button>`
     )
     .join('\n');
 
   if (target === 'html5') {
-    return `<!-- AvESLuTion Living Hyperframe v3.0: ${project.title} -->
+    return `<!-- AvESLuTion Living Hyperframe v4.0: ${project.title} -->
 <link rel="stylesheet" href="./hyperframe.css" />
-<section id="rf-hyperframe-runway" class="rf-hyperframe-runway" data-show-indicator="${showInd}" aria-label="${escapeHtml(project.title)}">
-  <div class="rf-hyperframe-stage" data-aspect="16:9">
-    <canvas id="rf-gl-canvas"></canvas>
-    <canvas id="rf-fx-canvas"></canvas>
-    <div id="hero-slot" class="rf-hero-slot">
+<section class="rf-hyperframe-runway hf-instance" data-hf-id="${escapeHtml(instanceId)}" data-hf-role="runway" data-show-indicator="${showInd}" aria-label="${escapeHtml(project.title)}">
+  <div class="rf-hyperframe-stage" data-hf-role="stage" data-aspect="16:9">
+    <canvas data-hf-role="gl-canvas"></canvas>
+    <canvas data-hf-role="fx-canvas"></canvas>
+    <div id="hero-slot" class="rf-hero-slot" data-hf-role="hero-slot">
       <!-- Place your website navbar, headline, and CTA here -->
     </div>
     <nav class="rf-stage-hud" aria-label="Hyperframe stages">
@@ -422,7 +571,7 @@ import './hyperframe.css';
 interface ${compName}Props {
   children?: React.ReactNode;
   showIndicator?: boolean;
-  onStageChange?: (detail: { progress: number; stage: string; stageIndex: number; aspect: '16:9' | '9:16' }) => void;
+  onStageChange?: (detail: { instanceId: string; progress: number; stage: string; stageIndex: number; aspect: '16:9' | '9:16' }) => void;
 }
 
 export function ${compName}({
@@ -442,22 +591,23 @@ export function ${compName}({
     window.addEventListener('hf:stagechange', handler);
     return () => {
       window.removeEventListener('hf:stagechange', handler);
-      (window as unknown as { HyperframeEngine?: { destroy: () => void } }).HyperframeEngine?.destroy();
+      (window as unknown as { HyperframeInstances?: Record<string, { destroy: () => void }> }).HyperframeInstances?.['${instanceId}']?.destroy();
       script.remove();
     };
   }, [onStageChange]);
 
   return (
     <section
-      id="rf-hyperframe-runway"
-      className="rf-hyperframe-runway"
+      className="rf-hyperframe-runway hf-instance"
+      data-hf-id="${escapeHtml(instanceId)}"
+      data-hf-role="runway"
       data-show-indicator={String(showIndicator)}
       aria-label="${escapeHtml(project.title)}"
     >
-      <div className="rf-hyperframe-stage" data-aspect="16:9">
-        <canvas id="rf-gl-canvas" />
-        <canvas id="rf-fx-canvas" />
-        <div id="hero-slot" className="rf-hero-slot">{children}</div>
+      <div className="rf-hyperframe-stage" data-hf-role="stage" data-aspect="16:9">
+        <canvas data-hf-role="gl-canvas" />
+        <canvas data-hf-role="fx-canvas" />
+        <div id="hero-slot" className="rf-hero-slot" data-hf-role="hero-slot">{children}</div>
       </div>
     </section>
   );
@@ -476,11 +626,11 @@ export function ${compName}({
       const show = this.getAttribute('show-indicator') || '${showInd}';
       const slotMarkup = this.innerHTML;
       this.innerHTML = \`
-        <section id="rf-hyperframe-runway" class="rf-hyperframe-runway" data-show-indicator="\${show}">
-          <div class="rf-hyperframe-stage" data-aspect="16:9">
-            <canvas id="rf-gl-canvas"></canvas>
-            <canvas id="rf-fx-canvas"></canvas>
-            <div id="hero-slot" class="rf-hero-slot">\${slotMarkup}</div>
+        <section class="rf-hyperframe-runway hf-instance" data-hf-id="${escapeHtml(instanceId)}" data-hf-role="runway" data-show-indicator="\${show}">
+          <div class="rf-hyperframe-stage" data-hf-role="stage" data-aspect="16:9">
+            <canvas data-hf-role="gl-canvas"></canvas>
+            <canvas data-hf-role="fx-canvas"></canvas>
+            <div id="hero-slot" class="rf-hero-slot" data-hf-role="hero-slot">\${slotMarkup}</div>
           </div>
         </section>\`;
       const s = document.createElement('script');
@@ -622,7 +772,8 @@ export function runLivingQaGate(project: LivingProject): LivingQaReport {
   const hasRafRect =
     js.includes('getBoundingClientRect()') &&
     js.includes('requestAnimationFrame') &&
-    js.includes('ResizeObserver');
+    js.includes('ResizeObserver') &&
+    js.includes('IntersectionObserver');
   const runwaySafe = project.scrollRunwayVh >= 250 && project.scrollRunwayVh <= 600;
   const gate3: LivingQaCheck =
     !hasBadOverflow && !hasWillChangeTransform && has100Svh && hasRafRect && runwaySafe
@@ -630,9 +781,9 @@ export function runLivingQaGate(project: LivingProject): LivingQaReport {
           id: 'sticky-css',
           title: 'Sticky-Scroll & Instant Aspect Switch Gate',
           status: 'pass',
-          metric: `${project.scrollRunwayVh}vh · 100svh · ResizeObserver`,
+          metric: `${project.scrollRunwayVh}vh · 100svh · IO rAF Gate`,
           detail:
-            'Zero overflow-x: hidden, zero width transition on stage, zero will-change: transform, synchronous reflow & 60 FPS rect polling verified.',
+            'Zero overflow-x: hidden, scoped instance CSS, IntersectionObserver ±320px rAF gating, ResizeObserver & 60 FPS rect polling verified.',
         }
       : {
           id: 'sticky-css',

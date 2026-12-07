@@ -63,6 +63,9 @@ function parseLocationHash(): {
   if (raw === 'home' || raw === 'website') {
     return { view: 'website', studioMode: 'guided', tab: 'studio' };
   }
+  if (raw === 'composer') {
+    return { view: 'app', studioMode: 'composer', tab: 'studio' };
+  }
   if (raw === 'studio' || raw === 'director' || raw === 'batch' || raw === 'embed') {
     return { view: 'app', studioMode: 'pro', tab: raw };
   }
@@ -1347,7 +1350,11 @@ ${frameFileCount > 0 ? `- \`frames/\` — ${frameFileCount} compressed WebP fram
           window.history.replaceState(
             null,
             '',
-            nextMode === 'guided' ? '#guided' : `#${activeTab}`
+            nextMode === 'guided'
+              ? '#guided'
+              : nextMode === 'composer'
+                ? '#composer'
+                : `#${activeTab}`
           );
         } catch {
           // ignore

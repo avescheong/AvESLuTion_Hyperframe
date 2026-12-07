@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import esbuild from 'esbuild';
 import {
   CURATED_CATALOG,
   FX_MOOD_PRESETS,
@@ -57,6 +58,19 @@ import {
   parseProjectBackup,
   serializeProjectBackup,
 } from './projectStorage';
+import { createDefaultOrbitalVaultConfig } from '../types/orbitalVault';
+import {
+  generateGithubSyncAdapterJs,
+  generateOrbitalVaultCss,
+  generateOrbitalVaultRuntimeJs,
+  generateOrbitalVaultSectionHtml,
+} from './orbitalVaultExporter';
+import {
+  buildMultiActModularZip,
+  buildMultiActPreviewHtml,
+  createDefaultThreeActComposition,
+  runMultiActQaCheck,
+} from './multiActExporter';
 
 test('Canonical Tropical Rainforest Lake preset loads with 4 verified stages and reference assets', () => {
   assert.equal(CURATED_CATALOG[0].id, 'tropical-rainforest-lake');
@@ -624,6 +638,177 @@ test('All-Features Showcase Job (Celestial Sunken Observatory) combines dual-asp
   const reloaded = createLivingProjectFromTemplate(tpl);
   assert.equal(reloaded.aspectSets?.['9:16'].stages.length, 4);
   assert.equal(runLivingQaGate(reloaded).passCount, 5);
+});
+
+test('v4.0 P0: Multi-instance scoping removes #rf-* singletons, gates rAF with IntersectionObserver ±320px, and supports sharedCtx.audioBus + pureScrollMode', () => {
+  const scifi = createLivingProjectFromPreset('scifi-rune-portal-v3');
+  scifi.tactile = {
+    gravityChargeVortex: true,
+    beforeAfterWipe: true,
+    webAudioSynth: true,
+    pureScrollMode: true,
+  };
+
+  const standaloneJs = generateLivingJs(scifi);
+  const moduleJs = generateLivingJs(scifi, undefined, {
+    instanceId: 'act-1-portal',
+    moduleMode: true,
+    assetPrefix: './assets/act-1/',
+    pureScrollMode: true,
+  });
+
+  // Zero hardcoded singleton getElementById('rf-*') or global document.querySelectorAll('.rf-*')
+  assert.equal(/getElementById\(\s*['"]rf-/.test(standaloneJs), false);
+  assert.equal(/document\.querySelectorAll\(\s*['"]\.rf-/.test(standaloneJs), false);
+  assert.equal(/getElementById\(\s*['"]rf-/.test(moduleJs), false);
+  assert.equal(/document\.querySelectorAll\(\s*['"]\.rf-/.test(moduleJs), false);
+
+  // Scoped API + MWG offscreen rAF gating + sharedCtx.audioBus + pureScrollMode
+  assert.ok(moduleJs.includes('mountHyperframe'));
+  assert.ok(moduleJs.includes('window.HyperframeInstances'));
+  assert.ok(moduleJs.includes('IntersectionObserver'));
+  assert.ok(moduleJs.includes('320'));
+  assert.ok(moduleJs.includes('cancelAnimationFrame'));
+  assert.ok(moduleJs.includes('sharedCtx.audioBus'));
+  assert.ok(moduleJs.includes('"pureScrollMode":true'));
+
+  // Scoped CSS uses .hf-instance[data-hf-id] and overflow-x: clip
+  const scopedCss = generateLivingCss(scifi, {
+    instanceId: 'act-1-portal',
+    moduleMode: true,
+  });
+  assert.ok(scopedCss.includes('.hf-instance[data-hf-id="act-1-portal"]'));
+  assert.equal(/overflow-x\s*:\s*hidden/i.test(scopedCss), false);
+
+  // Module JS compiles cleanly as ESM
+  assert.doesNotThrow(() =>
+    esbuild.transformSync(moduleJs, { loader: 'js', format: 'esm' })
+  );
+});
+
+test('v4.0 P1: Stage-synced editorial copy, <aveslution-brand-motion> lockup slot, and LCP fetchpriority="high" render cleanly', () => {
+  const proj = createLivingProjectFromPreset('scifi-rune-portal-v3');
+  proj.brandLockup = {
+    enabled: true,
+    wordmark: 'AvEsLuTion',
+    tagline: 'Closed-Loop HyperFrame',
+    preset: 'cobalt-obsidian',
+  };
+  proj.stages = proj.stages.map((s, idx) => ({
+    ...s,
+    headline: idx === 0 ? 'Dormant Matrix' : 'Welcome to our showcase of the products we deliver',
+    subline: 'Progressive stage narrative.',
+  }));
+
+  const html = generateLivingHtml(proj, 'split');
+  assert.ok(html.includes('<aveslution-brand-motion'));
+  assert.ok(html.includes('data-hf-role="stage-headline"'));
+  assert.ok(html.includes('Dormant Matrix'));
+  assert.ok(html.includes('fetchpriority="high"'));
+
+  const js = generateLivingJs(proj);
+  assert.ok(js.includes('Welcome to our showcase of the products we deliver'));
+  assert.ok(js.includes('syncStageCopy'));
+});
+
+test('v4.0 P1: Act III Orbital / Helix Product Vault meets touch-lock, modal z-120, pointer-events, and GitHub auto-expansion specs', () => {
+  const vault = createDefaultOrbitalVaultConfig();
+  const css = generateOrbitalVaultCss(vault);
+  const html = generateOrbitalVaultSectionHtml(vault);
+  const adapterJs = generateGithubSyncAdapterJs(vault);
+  const runtimeJs = generateOrbitalVaultRuntimeJs(vault, { inlineGithubAdapter: false });
+
+  assert.ok(css.includes('.topbar > *'));
+  assert.ok(css.includes('pointer-events: auto'));
+  assert.ok(css.includes('z-index: 120'));
+  assert.equal(/overflow-x\s*:\s*hidden/i.test(css), false);
+
+  assert.ok(html.includes('data-ov-role="zsplit-slider"'));
+  assert.ok(html.includes('data-ov-tab="overview"'));
+  assert.ok(html.includes('data-ov-tab="architecture"'));
+  assert.ok(html.includes('data-ov-tab="live-stage"'));
+
+  assert.ok(adapterJs.includes('EXPANSION_CUTOFF_DATE'));
+  assert.ok(adapterJs.includes('CACHE_TTL_MS'));
+  assert.ok(adapterJs.includes('previewExpansion'));
+  assert.ok(adapterJs.includes('baseCount'));
+
+  assert.ok(runtimeJs.includes('mountAct'));
+  assert.ok(runtimeJs.includes('0.82'));
+  assert.ok(runtimeJs.includes('touchLockAxis'));
+  assert.ok(runtimeJs.includes('Escape'));
+
+  assert.doesNotThrow(() =>
+    esbuild.transformSync(adapterJs, { loader: 'js', format: 'esm' })
+  );
+  assert.doesNotThrow(() =>
+    esbuild.transformSync(runtimeJs, { loader: 'js', format: 'esm' })
+  );
+});
+
+test('v4.0 P2: Multi-Act Page Composer deduplicates identical sprites into assets/shared/, passes QA, and outputs valid modular PKZIP', async () => {
+  const tinyPng =
+    'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
+  const act1 = createLivingProjectFromPreset('scifi-rune-portal-v3');
+  const act2 = createShowcaseMasterpieceProject();
+
+  // Seed lightweight data URLs and identical sprites across Act 1 and Act 2 to verify deduplication
+  [act1, act2].forEach((proj) => {
+    proj.stages = proj.stages.map((s) => ({ ...s, imageSrc: tinyPng, imageBytes: 95 }));
+    if (proj.aspectSets) {
+      proj.aspectSets['16:9'].stages = proj.stages;
+      proj.aspectSets['9:16'].stages = proj.aspectSets['9:16'].stages.map((s) => ({
+        ...s,
+        imageSrc: tinyPng,
+        imageBytes: 95,
+      }));
+    }
+    proj.mask.maskDataUrl = tinyPng;
+    proj.fx.spriteEmitter = {
+      ...(proj.fx.spriteEmitter || {
+        enabled: true,
+        sprites: [],
+        count: 8,
+        driftSpeed: 1,
+        gravityPull: 1,
+        rimWarming: true,
+        shatterOnPerimeter: true,
+        fragmentCount: 7,
+        dustPlumes: true,
+        impactRipples: true,
+        rimColorHex: '#38e8ff',
+      }),
+      enabled: true,
+      sprites: [{ id: 'shared-rock', name: 'Shared Rock', dataUrl: tinyPng }],
+    };
+  });
+
+  const config = createDefaultThreeActComposition([act1, act2]);
+  config.acts[0].project = act1;
+  config.acts[1].project = act2;
+
+  const qa = runMultiActQaCheck(config);
+  assert.equal(qa.allPassed, true);
+  assert.equal(qa.passCount, qa.totalCount);
+
+  const previewHtml = buildMultiActPreviewHtml(config, { previewExpansion: true });
+  assert.ok(previewHtml.includes('hf-seam-bridge'));
+  assert.ok(previewHtml.includes('data-act="orbital-vault"'));
+
+  const bundle = await buildMultiActModularZip(config);
+  assert.equal(bundle.zipBytes[0], 0x50);
+  assert.equal(bundle.zipBytes[1], 0x4b);
+  assert.equal(bundle.zipBytes[2], 0x03);
+  assert.equal(bundle.zipBytes[3], 0x04);
+  assert.ok(bundle.deduplicatedSprites >= 1);
+  assert.ok(bundle.savedBytes > 0);
+  assert.ok(bundle.fileList.includes('js/core/space-audio-bus.js'));
+  assert.ok(bundle.fileList.includes('js/core/scroll-director.js'));
+  assert.ok(bundle.fileList.includes('js/core/input-router.js'));
+  assert.ok(bundle.fileList.includes('js/acts/act-vault.js'));
+  assert.ok(bundle.fileList.includes('js/acts/github-sync-adapter.js'));
+  assert.ok(bundle.fileList.some((p) => p.startsWith('assets/shared/sprite_')));
+  assert.ok(bundle.fileList.includes('netlify.toml'));
 });
 
 

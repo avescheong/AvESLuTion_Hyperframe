@@ -64,6 +64,7 @@ export function Step8QaExport({
     gravityChargeVortex: true,
     beforeAfterWipe: true,
     webAudioSynth: true,
+    pureScrollMode: false,
   };
 
   const handleToggleTactile = (key: keyof typeof tactile) => {
@@ -394,6 +395,18 @@ export function Step8QaExport({
           >
             <Volume2 className="w-3.5 h-3.5" />
             <span>Web Audio Synth (Muted Default)</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => handleToggleTactile('pureScrollMode')}
+            aria-pressed={Boolean(tactile.pureScrollMode)}
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium border ${
+              tactile.pureScrollMode
+                ? 'border-violet-500 bg-violet-50 dark:bg-violet-950/40 text-violet-700 dark:text-violet-300'
+                : 'border-slate-200 dark:border-slate-700 text-slate-500'
+            }`}
+          >
+            <span>Pure Scroll Mode (Mobile-Safe)</span>
           </button>
         </div>
       </section>

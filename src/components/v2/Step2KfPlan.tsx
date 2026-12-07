@@ -144,6 +144,22 @@ export function Step2KfPlan({
     onUpdateProject({ stages: next });
   };
 
+  const brandLockup = project.brandLockup ?? {
+    enabled: false,
+    wordmark: project.title || 'AvEsLuTion',
+    tagline: '',
+    preset: 'cobalt-obsidian' as const,
+  };
+
+  const handleUpdateBrandLockup = (patch: Partial<typeof brandLockup>) => {
+    onUpdateProject({
+      brandLockup: {
+        ...brandLockup,
+        ...patch,
+      },
+    });
+  };
+
   const handleAddStage = () => {
     if (project.stages.length >= 10) return;
     const nextIndex = project.stages.length + 1;
@@ -488,6 +504,86 @@ export function Step2KfPlan({
         </div>
       </section>
 
+      {/* Brand Lockup & Stage-Synced Editorial Slot (v4.0) */}
+      <section className="bg-white dark:bg-[#0E1525] border border-slate-200 dark:border-slate-800 rounded-xl p-5 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="font-display text-base font-bold text-slate-900 dark:text-white">
+              Brand Lockup Slot (&lt;aveslution-brand-motion&gt;)
+            </h2>
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              Optional sanctuary brand lockup rendered cleanly inside .rf-hero-slot above your WebGL canvas.
+            </p>
+          </div>
+          <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-800 dark:text-slate-200 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={brandLockup.enabled}
+              onChange={(e) => handleUpdateBrandLockup({ enabled: e.target.checked })}
+              className="h-4 w-4 rounded border-slate-300 text-blue-600"
+            />
+            <span>Enable Brand Lockup</span>
+          </label>
+        </div>
+        {brandLockup.enabled && (
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-3 pt-1">
+            <div>
+              <label
+                htmlFor="brand-wordmark"
+                className="block text-[10px] font-mono uppercase text-slate-500 mb-1"
+              >
+                Wordmark
+              </label>
+              <input
+                id="brand-wordmark"
+                type="text"
+                value={brandLockup.wordmark}
+                onChange={(e) => handleUpdateBrandLockup({ wordmark: e.target.value })}
+                className="w-full px-3 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white"
+              />
+            </div>
+            <div>
+              <label
+                htmlFor="brand-tagline"
+                className="block text-[10px] font-mono uppercase text-slate-500 mb-1"
+              >
+                Tagline
+              </label>
+              <input
+                id="brand-tagline"
+                type="text"
+                value={brandLockup.tagline}
+                onChange={(e) => handleUpdateBrandLockup({ tagline: e.target.value })}
+                placeholder="Closed-Loop Interactive Showcase"
+                className="w-full px-3 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white"
+              />
+            </div>
+            <div>
+              <label
+                htmlFor="brand-preset"
+                className="block text-[10px] font-mono uppercase text-slate-500 mb-1"
+              >
+                Lockup Preset
+              </label>
+              <select
+                id="brand-preset"
+                value={brandLockup.preset}
+                onChange={(e) =>
+                  handleUpdateBrandLockup({
+                    preset: e.target.value as typeof brandLockup.preset,
+                  })
+                }
+                className="w-full px-3 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white"
+              >
+                <option value="cobalt-obsidian">Cobalt Obsidian</option>
+                <option value="sanctuary-center">Sanctuary Center</option>
+                <option value="minimal-editorial">Minimal Editorial</option>
+              </select>
+            </div>
+          </div>
+        )}
+      </section>
+
       {/* Interactive Scroll Arc Editor */}
       <section className="bg-white dark:bg-[#0E1525] border border-slate-200 dark:border-slate-800 rounded-xl p-5 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
@@ -636,6 +732,40 @@ export function Step2KfPlan({
                     value={stage.skyPalette}
                     onChange={(e) => updateStage(idx, { skyPalette: e.target.value })}
                     className="w-full px-2 py-1 text-xs font-mono rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white"
+                  />
+                </div>
+
+                <div>
+                  <label
+                    htmlFor={`stage-headline-${idx}`}
+                    className="block text-[10px] font-mono uppercase text-slate-500 mb-0.5"
+                  >
+                    Stage Headline (Optional)
+                  </label>
+                  <input
+                    id={`stage-headline-${idx}`}
+                    type="text"
+                    value={stage.headline ?? ''}
+                    onChange={(e) => updateStage(idx, { headline: e.target.value })}
+                    placeholder="Synced headline on hf:stagechange"
+                    className="w-full px-2 py-1 text-xs rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white"
+                  />
+                </div>
+
+                <div>
+                  <label
+                    htmlFor={`stage-subline-${idx}`}
+                    className="block text-[10px] font-mono uppercase text-slate-500 mb-0.5"
+                  >
+                    Stage Subline (Optional)
+                  </label>
+                  <input
+                    id={`stage-subline-${idx}`}
+                    type="text"
+                    value={stage.subline ?? ''}
+                    onChange={(e) => updateStage(idx, { subline: e.target.value })}
+                    placeholder="Supporting narrative line"
+                    className="w-full px-2 py-1 text-xs rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white"
                   />
                 </div>
 

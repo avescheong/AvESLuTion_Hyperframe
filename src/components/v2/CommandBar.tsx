@@ -79,14 +79,14 @@ export function CommandBar({
               className="w-7 h-7 rounded-md shrink-0"
             />
             <span className="sm:hidden font-display text-xs font-bold tracking-tight text-slate-900 dark:text-slate-100 whitespace-nowrap">
-              HF v3
+              HF v4
             </span>
             <span className="hidden sm:flex flex-col leading-none">
               <span className="font-display text-sm font-bold tracking-tight text-slate-900 dark:text-slate-100 whitespace-nowrap">
                 AvESLuTion Hyperframe
               </span>
               <span className="text-[10px] font-mono font-medium text-blue-600 dark:text-blue-400 whitespace-nowrap mt-0.5">
-                v3.0 Dual-Aspect Studio
+                v4.0 Multi-Act Studio
               </span>
             </span>
           </button>
@@ -101,7 +101,7 @@ export function CommandBar({
 
         {/* Right: Mode Toggles, Theme, Save Work, Projects */}
         <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-          {/* Guided | Pro Mode Toggle */}
+          {/* Guided | Page Composer | Pro Mode Toggle */}
           <div
             role="group"
             aria-label="Workspace mode"
@@ -118,6 +118,18 @@ export function CommandBar({
               }`}
             >
               Guided
+            </button>
+            <button
+              type="button"
+              onClick={() => onStudioModeChange('composer')}
+              aria-pressed={studioMode === 'composer'}
+              className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
+                studioMode === 'composer'
+                  ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-xs'
+                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+              }`}
+            >
+              Page Composer
             </button>
             <button
               type="button"

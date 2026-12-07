@@ -42,6 +42,7 @@ import { Step5Masks } from './Step5Masks';
 import { Step6AmbientFx } from './Step6AmbientFx';
 import { Step7LiveStage } from './Step7LiveStage';
 import { Step8QaExport } from './Step8QaExport';
+import { PageComposerView } from './PageComposerView';
 
 const THEME_STORAGE_KEY = 'aveslution_hf_v2_theme';
 const AI_MODE_STORAGE_KEY = 'aveslution_hf_v2_ai_mode';
@@ -439,6 +440,10 @@ export function LivingHyperframeStudio({
 
       {studioMode === 'pro' ? (
         <div className="flex-1 flex flex-col min-h-0">{proWorkspaceSlot}</div>
+      ) : studioMode === 'composer' ? (
+        <main className="flex-1 pb-12">
+          <PageComposerView projects={projects} onNotify={notify} />
+        </main>
       ) : (
         <main className="flex-1 pb-12">
           {activeStep === 1 && (

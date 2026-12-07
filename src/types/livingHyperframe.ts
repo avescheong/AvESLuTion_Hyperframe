@@ -1,6 +1,13 @@
 export type GuidedStepId = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8;
 
-export type StudioMode = 'guided' | 'pro';
+export type StudioMode = 'guided' | 'composer' | 'pro';
+
+export interface BrandLockupConfig {
+  enabled: boolean;
+  wordmark: string;
+  tagline: string;
+  preset: 'sanctuary-center' | 'cobalt-obsidian' | 'minimal-editorial';
+}
 export type AiMode = 'bridge' | 'direct';
 export type ThemeMode = 'light' | 'dark';
 
@@ -27,6 +34,8 @@ export interface KeyframeStage {
   skyPalette: string;
   focalAnchor: string;
   fxIntensityCurve: number;
+  headline?: string;
+  subline?: string;
   customPrompt?: string;
   imageSrc?: string;
   imageBytes?: number;
@@ -121,6 +130,7 @@ export interface TactileRuntimeSettings {
   gravityChargeVortex: boolean;
   beforeAfterWipe: boolean;
   webAudioSynth: boolean;
+  pureScrollMode?: boolean;
 }
 
 export interface AmbientFxSettings {
@@ -164,6 +174,7 @@ export interface LivingProject {
   };
   outpaintReferenceSrc?: string | null;
   tactile?: TactileRuntimeSettings;
+  brandLockup?: BrandLockupConfig;
   conceptSummary: string;
   niche: string;
   placement: PlacementMode;
@@ -194,6 +205,7 @@ export interface SavedReferenceTemplate {
   };
   outpaintReferenceSrc?: string | null;
   tactile?: TactileRuntimeSettings;
+  brandLockup?: BrandLockupConfig;
   conceptSummary: string;
   niche: string;
   placement: PlacementMode;
