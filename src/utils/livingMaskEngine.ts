@@ -397,11 +397,18 @@ export function applyOcclusionMaskToCanvas(
 
   // Fast cached path in browser environments (avoids per-frame Canvas2D Gaussian blur stall)
   if (typeof document !== 'undefined' && width > 0 && height > 0) {
+    const isMutableCanvasBrush =
+      typeof HTMLCanvasElement !== 'undefined' && brushOverlay instanceof HTMLCanvasElement;
     const key = buildOcclusionCacheKey(width, height, hasPoly ? polygon : [], blurVal, brushOverlay);
     if (!cachedOcclusionCanvas) {
       cachedOcclusionCanvas = document.createElement('canvas');
     }
-    if (cachedOcclusionKey !== key || cachedOcclusionCanvas.width !== width || cachedOcclusionCanvas.height !== height) {
+    if (
+      isMutableCanvasBrush ||
+      cachedOcclusionKey !== key ||
+      cachedOcclusionCanvas.width !== width ||
+      cachedOcclusionCanvas.height !== height
+    ) {
       cachedOcclusionCanvas.width = width;
       cachedOcclusionCanvas.height = height;
       const mCtx = cachedOcclusionCanvas.getContext('2d');
@@ -428,7 +435,7 @@ export function applyOcclusionMaskToCanvas(
         if ('filter' in mCtx) {
           mCtx.filter = 'none';
         }
-        cachedOcclusionKey = key;
+        cachedOcclusionKey = isMutableCanvasBrush ? '' : key;
       }
     }
 

@@ -178,6 +178,9 @@ export function Step7LiveStage({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [playbackMode]);
 
+  const progressRef = useRef(progress);
+  progressRef.current = progress;
+
   // Hold-to-Charge Kinetic Gravity Vortex rAF driver
   useEffect(() => {
     if (!isCharging) return;
@@ -192,7 +195,7 @@ export function Step7LiveStage({
       const next = Math.min(1, chargeLevelRef.current + dt * 0.65);
       chargeLevelRef.current = next;
       rendererRef.current?.setChargeLevel(next);
-      audioRef.current?.updateEnergy(progress, next);
+      audioRef.current?.updateEnergy(progressRef.current, next);
 
       uiTick += dt;
       if (uiTick > 0.05 || next >= 1) {
@@ -208,7 +211,7 @@ export function Step7LiveStage({
       isChargingRef.current = false;
       cancelAnimationFrame(rafId);
     };
-  }, [isCharging, progress]);
+  }, [isCharging]);
 
   const startCharge = () => {
     if (!tactile.gravityChargeVortex) return;
@@ -227,7 +230,7 @@ export function Step7LiveStage({
       rendererRef.current?.triggerSupernovaWave();
       audioRef.current?.triggerSupernovaWave();
     }
-    audioRef.current?.updateEnergy(progress, 0);
+    audioRef.current?.updateEnergy(progressRef.current, 0);
   };
 
   const handleToggleSound = () => {
@@ -454,6 +457,11 @@ export function Step7LiveStage({
           }}
           onPointerLeave={() => {
             draggingWipeRef.current = false;
+            releaseCharge();
+          }}
+          onPointerCancel={() => {
+            draggingWipeRef.current = false;
+            releaseCharge();
           }}
           className={`relative rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-950 overflow-hidden shadow-lg ${
             aspectMode === '9:16' ? 'w-[360px] h-[640px]' : 'w-full h-[560px]'

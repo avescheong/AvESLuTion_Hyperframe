@@ -71,6 +71,17 @@ export function Step5Masks({
   const kf1Src = project.stages[0]?.imageSrc || '';
   const referenceMaskSrc = getReferenceMaskForPreset(project.presetId);
 
+  useEffect(() => {
+    undoStackRef.current = [];
+    setUndoDepth(0);
+    setStudioTab(
+      getProjectProgressionMode(project) === 'lighting-only'
+        ? 'rgb-motion'
+        : 'occlusion-25d'
+    );
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [project.id]);
+
   const redrawComposite = useCallback(() => {
     const maskCanvas = maskCanvasRef.current;
     const dispCanvas = displayCanvasRef.current;
@@ -320,6 +331,7 @@ export function Step5Masks({
 
   // Keyboard shortcuts: 1 Water, 2 Grass, 3 Canopy, 4 Erase, [ / ] size, Ctrl+Z Undo
   useEffect(() => {
+    if (studioTab !== 'rgb-motion') return;
     const onKeyDown = (e: KeyboardEvent) => {
       const tag = (e.target as HTMLElement | null)?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
@@ -337,7 +349,7 @@ export function Step5Masks({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [handleUndo]);
+  }, [handleUndo, studioTab]);
 
   const commitMaskCanvas = () => {
     const maskCanvas = maskCanvasRef.current;
@@ -606,6 +618,12 @@ export function Step5Masks({
               }}
               onPointerMove={(e) => handlePointer(e, false)}
               onPointerUp={() => {
+                if (isDrawingRef.current) {
+                  isDrawingRef.current = false;
+                  commitMaskCanvas();
+                }
+              }}
+              onPointerCancel={() => {
                 if (isDrawingRef.current) {
                   isDrawingRef.current = false;
                   commitMaskCanvas();

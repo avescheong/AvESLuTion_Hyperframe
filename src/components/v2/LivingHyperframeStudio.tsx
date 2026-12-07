@@ -31,8 +31,16 @@ import {
   saveStoredProject,
   serializeProjectBackup,
 } from '../../utils/projectStorage';
+import {
+  clearDriveAccessToken,
+  googleSignIn,
+  googleSignOut,
+  initGoogleAuth,
+  type GoogleAccountProfile,
+} from '../../utils/googleDriveAuth';
 import { triggerFileDownload } from '../../utils/mediaProcessor';
 import { CommandBar } from './CommandBar';
+import { GoogleDriveSyncDrawer } from './GoogleDriveSyncDrawer';
 import { ProjectsDrawer } from './ProjectsDrawer';
 import { Step1Ideas } from './Step1Ideas';
 import { Step2KfPlan } from './Step2KfPlan';
@@ -52,14 +60,12 @@ interface LivingHyperframeStudioProps {
   studioMode: StudioMode;
   onStudioModeChange: (mode: StudioMode) => void;
   onOpenProductSite: () => void;
-  proWorkspaceSlot: React.ReactNode;
 }
 
 export function LivingHyperframeStudio({
   studioMode,
   onStudioModeChange,
   onOpenProductSite,
-  proWorkspaceSlot,
 }: LivingHyperframeStudioProps) {
   const [theme, setTheme] = useState<ThemeMode>(() => {
     try {
@@ -84,8 +90,12 @@ export function LivingHyperframeStudio({
   const [directApiAvailable, setDirectApiAvailable] = useState(false);
   const [activeStep, setActiveStep] = useState<GuidedStepId>(1);
   const [projectsDrawerOpen, setProjectsDrawerOpen] = useState(false);
+  const [driveDrawerOpen, setDriveDrawerOpen] = useState(false);
+  const [driveUser, setDriveUser] = useState<GoogleAccountProfile | null>(null);
+  const [driveToken, setDriveToken] = useState<string | null>(null);
+  const [isGoogleSigningIn, setIsGoogleSigningIn] = useState(false);
   const [projects, setProjects] = useState<LivingProject[]>(() => [
-    createLivingProjectFromPreset('tropical-rainforest-lake'),
+    createShowcaseMasterpieceProject(),
   ]);
   const [savedTemplates, setSavedTemplates] = useState<SavedReferenceTemplate[]>([]);
   const [activeProjectId, setActiveProjectId] = useState<string>(() => projects[0].id);
@@ -97,6 +107,47 @@ export function LivingHyperframeStudio({
     setToast(msg);
     if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
     toastTimerRef.current = window.setTimeout(() => setToast(''), 3400);
+  }, []);
+
+  useEffect(() => {
+    const unsubscribe = initGoogleAuth(
+      (profile, token) => {
+        setDriveUser(profile);
+        setDriveToken(token);
+      },
+      (signedInWithoutToken) => {
+        setDriveUser(signedInWithoutToken);
+        setDriveToken(null);
+      }
+    );
+    return unsubscribe;
+  }, []);
+
+  const handleGoogleSignIn = useCallback(async () => {
+    setIsGoogleSigningIn(true);
+    try {
+      const res = await googleSignIn();
+      setDriveUser(res.profile);
+      setDriveToken(res.accessToken);
+      setDriveDrawerOpen(true);
+      notify(`Signed in as ${res.profile.displayName}. Google Drive sync is ready.`);
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Google sign-in failed.');
+    } finally {
+      setIsGoogleSigningIn(false);
+    }
+  }, [notify]);
+
+  const handleGoogleSignOut = useCallback(async () => {
+    await googleSignOut();
+    setDriveUser(null);
+    setDriveToken(null);
+    notify('Signed out of Google account.');
+  }, [notify]);
+
+  const handleDriveTokenExpired = useCallback(() => {
+    clearDriveAccessToken();
+    setDriveToken(null);
   }, []);
 
   useEffect(() => {
@@ -179,16 +230,23 @@ export function LivingHyperframeStudio({
         }
       }
 
+      // Normalize any legacy showcase presetId to canonical Reference #4 id
+      nextProjects = nextProjects.map((p) =>
+        p.presetId === 'celestial-sunken-observatory-showcase'
+          ? { ...p, presetId: 'celestial-sunken-observatory' }
+          : p
+      );
+
       if (nextProjects.length > 0) {
         setProjects(nextProjects);
         const lastId = activeId ?? getLastActiveProjectId();
         const found = nextProjects.find((p) => p.id === lastId) ?? nextProjects[0];
         setActiveProjectId(found.id);
       } else {
-        const canonical = createLivingProjectFromPreset('tropical-rainforest-lake');
-        setProjects([canonical]);
-        setActiveProjectId(canonical.id);
-        saveStoredProject(canonical);
+        const showcase = createShowcaseMasterpieceProject();
+        setProjects([showcase]);
+        setActiveProjectId(showcase.id);
+        saveStoredProject(showcase);
       }
       setSavedTemplates(nextTemplates);
       setHydratedDb(true);
@@ -271,9 +329,12 @@ export function LivingHyperframeStudio({
             };
           } else if (patch.aspectSets && !patch.stages) {
             const has16 = patch.aspectSets['16:9'].stages.some((s) => Boolean(s.imageSrc));
-            if (has16) {
-              merged.stages = patch.aspectSets['16:9'].stages;
-            }
+            const has9 = patch.aspectSets['9:16'].stages.some((s) => Boolean(s.imageSrc));
+            merged.stages = has16
+              ? patch.aspectSets['16:9'].stages
+              : has9
+                ? patch.aspectSets['9:16'].stages
+                : patch.aspectSets['16:9'].stages;
           }
           return merged;
         })
@@ -284,26 +345,36 @@ export function LivingHyperframeStudio({
 
   const handleUpdateMask = useCallback(
     (patch: Partial<MotionMaskSettings>) => {
-      handleUpdateProject({
-        mask: {
-          ...activeProject.mask,
-          ...patch,
-        },
-      });
+      setProjects((prev) =>
+        prev.map((proj) =>
+          proj.id === activeProject.id
+            ? {
+                ...proj,
+                mask: { ...proj.mask, ...patch },
+                updatedAt: Date.now(),
+              }
+            : proj
+        )
+      );
     },
-    [activeProject.mask, handleUpdateProject]
+    [activeProject.id]
   );
 
   const handleUpdateFx = useCallback(
     (patch: Partial<AmbientFxSettings>) => {
-      handleUpdateProject({
-        fx: {
-          ...activeProject.fx,
-          ...patch,
-        },
-      });
+      setProjects((prev) =>
+        prev.map((proj) =>
+          proj.id === activeProject.id
+            ? {
+                ...proj,
+                fx: { ...proj.fx, ...patch },
+                updatedAt: Date.now(),
+              }
+            : proj
+        )
+      );
     },
-    [activeProject.fx, handleUpdateProject]
+    [activeProject.id]
   );
 
   const handleCreateProject = useCallback((nextProject: LivingProject) => {
@@ -358,10 +429,17 @@ export function LivingHyperframeStudio({
   const handleDuplicateProject = useCallback(
     (source: LivingProject) => {
       const now = Date.now();
+      let cloned: LivingProject;
+      try {
+        cloned = structuredClone(source);
+      } catch {
+        cloned = JSON.parse(JSON.stringify(source)) as LivingProject;
+      }
       const copy: LivingProject = {
-        ...source,
-        id: `hf-v2-copy-${now}`,
+        ...cloned,
+        id: `hf-v3-copy-${now}`,
         title: `${source.title} (Copy)`,
+        slug: `${source.slug || 'hyperframe'}-copy`,
         createdAt: now,
         updatedAt: now,
       };
@@ -436,13 +514,24 @@ export function LivingHyperframeStudio({
         onSaveWork={() => handleSaveWork(activeProject)}
         onOpenProjects={() => setProjectsDrawerOpen(true)}
         onOpenProductSite={onOpenProductSite}
+        driveUser={driveUser}
+        driveConnected={Boolean(driveUser && driveToken)}
+        isSigningIn={isGoogleSigningIn}
+        onGoogleSignIn={handleGoogleSignIn}
+        onOpenDriveSync={() => setDriveDrawerOpen(true)}
       />
 
-      {studioMode === 'pro' ? (
-        <div className="flex-1 flex flex-col min-h-0">{proWorkspaceSlot}</div>
-      ) : studioMode === 'composer' ? (
+      {studioMode === 'composer' ? (
         <main className="flex-1 pb-12">
-          <PageComposerView projects={projects} onNotify={notify} />
+          <PageComposerView
+            projects={projects}
+            onNotify={notify}
+            driveUser={driveUser}
+            driveToken={driveToken}
+            onGoogleSignIn={handleGoogleSignIn}
+            onOpenDriveSync={() => setDriveDrawerOpen(true)}
+            onDriveTokenExpired={handleDriveTokenExpired}
+          />
         </main>
       ) : (
         <main className="flex-1 pb-12">
@@ -553,6 +642,23 @@ export function LivingHyperframeStudio({
         onDeleteProject={handleDeleteProject}
         onExportBackup={handleSaveWork}
         onImportBackup={handleImportBackup}
+      />
+
+      <GoogleDriveSyncDrawer
+        open={driveDrawerOpen}
+        onClose={() => setDriveDrawerOpen(false)}
+        user={driveUser}
+        accessToken={driveToken}
+        isSigningIn={isGoogleSigningIn}
+        onSignIn={handleGoogleSignIn}
+        onSignOut={handleGoogleSignOut}
+        onTokenExpired={handleDriveTokenExpired}
+        activeProject={activeProject}
+        onLoadDriveProject={(loaded) => {
+          handleCreateProject(loaded);
+          goToStep(1);
+        }}
+        onNotify={notify}
       />
 
       {toast && (

@@ -241,8 +241,30 @@ export function Step2KfPlan({
       copy9.splice(target, 0, moved9);
     }
 
-    const next16 = redistributeScrollPercents(copy16);
-    const next9 = redistributeScrollPercents(copy9);
+    const anchorChanged = idx === 0 || target === 0;
+    const sanitizeDrift = (list: KeyframeStage[]): KeyframeStage[] =>
+      anchorChanged
+        ? list.map((st, i) =>
+            i === 0
+              ? {
+                  ...st,
+                  drift: st.imageSrc
+                    ? {
+                        mae: 0,
+                        edgeCorrelation: 1,
+                        status: 'locked',
+                        auditedAt: Date.now(),
+                        source: 'computed',
+                      }
+                    : undefined,
+                  driftOverride: false,
+                }
+              : { ...st, drift: undefined, driftOverride: false }
+          )
+        : list;
+
+    const next16 = redistributeScrollPercents(sanitizeDrift(copy16));
+    const next9 = redistributeScrollPercents(sanitizeDrift(copy9));
     onUpdateProject({
       stages: next16,
       aspectSets: {

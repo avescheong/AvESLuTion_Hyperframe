@@ -4,6 +4,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { GoogleGenAI, Type } from '@google/genai';
+import { runClosedLoopVmBuild } from './src/utils/closedLoopBuilder';
+import type { MultiActCompositionConfig } from './src/utils/multiActExporter';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -11,6 +13,8 @@ const __dirname = path.dirname(__filename);
 const PORT = Number(process.env.PORT || 3000);
 const GEMINI_MODEL = 'gemini-4-hydrogen';
 const GEMINI_IMAGE_MODEL = process.env.GEMINI_IMAGE_MODEL?.trim() || 'gemini-3.1-flash-lite-image';
+const CLOSED_LOOP_DIR = path.resolve(__dirname, '.closed-loop-dist');
+const PUBLIC_DIR = path.resolve(__dirname, 'public');
 
 function getGeminiClient(): GoogleGenAI | null {
   const apiKey = process.env.GEMINI_API_KEY?.trim();
@@ -318,6 +322,76 @@ ${modeDirective}`,
       const msg = err instanceof Error ? err.message : 'Keyframe generation failed.';
       res.status(502).json({ error: msg });
     }
+  });
+
+  // Closed-Loop Self-Hosted Agent VM endpoints (strictly confined to server-controlled .closed-loop-dist)
+  app.get('/api/closed-loop/status', (_req, res) => {
+    const reportPath = path.join(CLOSED_LOOP_DIR, 'data', 'qa-report.json');
+    if (!fs.existsSync(reportPath)) {
+      res.json({ built: false, report: null, liveUrl: '/closed-loop-live/' });
+      return;
+    }
+    try {
+      const parsed = JSON.parse(fs.readFileSync(reportPath, 'utf8')) as Record<string, unknown>;
+      const safeReport = { ...parsed, outputDir: '.closed-loop-dist' };
+      res.json({ built: true, report: safeReport, liveUrl: '/closed-loop-live/' });
+    } catch {
+      res.json({ built: false, report: null, liveUrl: '/closed-loop-live/' });
+    }
+  });
+
+  app.post('/api/closed-loop/build', async (req, res) => {
+    const body = req.body && typeof req.body === 'object' ? (req.body as Record<string, unknown>) : {};
+    let composition: MultiActCompositionConfig | undefined;
+
+    if (body.composition !== undefined) {
+      const candidate = body.composition as Partial<MultiActCompositionConfig> | null;
+      if (
+        !candidate ||
+        typeof candidate !== 'object' ||
+        !Array.isArray(candidate.acts) ||
+        candidate.acts.length < 1 ||
+        candidate.acts.length > 4
+      ) {
+        res.status(400).json({
+          error: 'Invalid composition payload. Expected 1 to 4 Hyperframe acts.',
+        });
+        return;
+      }
+      composition = candidate as MultiActCompositionConfig;
+    }
+
+    const extraManifestProducts = Array.isArray(body.extraManifestProducts)
+      ? body.extraManifestProducts.slice(0, 64)
+      : [];
+
+    try {
+      const report = await runClosedLoopVmBuild({
+        composition,
+        outputDir: CLOSED_LOOP_DIR,
+        allowedAssetRoots: [PUBLIC_DIR],
+        extraManifestProducts,
+      });
+      res.json({
+        ok: true,
+        liveUrl: '/closed-loop-live/',
+        report: {
+          ...report,
+          outputDir: '.closed-loop-dist',
+        },
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Closed-loop VM build failed.';
+      const status = /Path traversal|Disallowed|Invalid|blocked/i.test(msg) ? 400 : 500;
+      res.status(status).json({ ok: false, error: msg });
+    }
+  });
+
+  app.use('/closed-loop-live', express.static(CLOSED_LOOP_DIR, { fallthrough: true }));
+  app.use('/closed-loop-live', (_req, res) => {
+    res
+      .status(404)
+      .send('No closed-loop build published yet. Run a VM Closed-Loop Build from Page Composer or CLI.');
   });
 
   if (process.env.NODE_ENV !== 'production') {

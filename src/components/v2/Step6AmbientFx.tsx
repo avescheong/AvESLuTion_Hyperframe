@@ -64,7 +64,19 @@ export function Step6AmbientFx({
   const activeAspectSet = dualSets[previewAspect];
   const hasNative9x16 = dualSets['9:16'].stages.some((s) => Boolean(s.imageSrc));
 
+  useEffect(() => {
+    setPreviewAspect('16:9');
+    setActiveMoodId(null);
+    setFxTab(
+      project.fx.energyPack?.enabled || project.progressionMode !== 'lighting-only'
+        ? 'energy'
+        : 'nature'
+    );
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [project.id]);
+
   const handleApplyMoodPreset = (preset: FxMoodPreset) => {
+    const existingSprites = project.fx.spriteEmitter?.sprites ?? [];
     onUpdateFx({
       windBase: preset.fx.windBase,
       windGustStrength: preset.fx.windGustStrength,
@@ -74,7 +86,10 @@ export function Step6AmbientFx({
       glints: { ...preset.fx.glints },
       godRays: { ...preset.fx.godRays },
       cursorParallax: { ...preset.fx.cursorParallax },
-      spriteEmitter: createDefaultSpriteEmitter(false),
+      spriteEmitter: {
+        ...createDefaultSpriteEmitter(false),
+        sprites: existingSprites,
+      },
       energyPack: createDefaultEnergyVfxPack(false),
     });
     setActiveMoodId(preset.id);

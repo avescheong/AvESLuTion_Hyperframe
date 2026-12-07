@@ -1,0 +1,385 @@
+/* Orbital Product Vault — Act III Orbital / Helix Product Vault (AvESLuTion v4.0) */
+.ov-vault-act[data-hf-id="act-3-product-vault"] {
+  position: relative;
+  width: 100%;
+  min-height: 100svh;
+  padding: clamp(5rem, 9vh, 6.5rem) clamp(1rem, 3.5vw, 3rem) 4rem;
+  background: radial-gradient(circle at 50% 24%, rgba(30, 58, 138, 0.24) 0%, rgba(8, 13, 24, 0.98) 62%, #050811 100%);
+  color: #f8fafc;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 1.5rem;
+  overflow-x: clip;
+}
+
+.ov-vault-act[data-hf-id="act-3-product-vault"] .topbar {
+  position: relative;
+  z-index: 20;
+  max-width: 1280px;
+  width: 100%;
+  margin: 0 auto;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 1rem;
+  pointer-events: none;
+}
+
+.ov-vault-act[data-hf-id="act-3-product-vault"] .topbar > * {
+  pointer-events: auto;
+}
+
+.ov-vault-act[data-hf-id="act-3-product-vault"] .ov-heading {
+  font-size: clamp(1.75rem, 3.6vw, 3rem);
+  font-weight: 800;
+  letter-spacing: -0.03em;
+  line-height: 1.05;
+  color: #f8fafc;
+}
+
+.ov-vault-act[data-hf-id="act-3-product-vault"] .ov-subtitle {
+  margin-top: 0.45rem;
+  max-width: 56ch;
+  font-size: clamp(0.88rem, 1.1vw, 1rem);
+  line-height: 1.5;
+  color: rgba(203, 213, 225, 0.85);
+}
+
+.ov-vault-act[data-hf-id="act-3-product-vault"] .ov-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.ov-vault-act[data-hf-id="act-3-product-vault"] .ov-segmented {
+  display: inline-flex;
+  padding: 3px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.85);
+  border: 1px solid rgba(148, 163, 184, 0.28);
+}
+
+.ov-vault-act[data-hf-id="act-3-product-vault"] .ov-seg-btn,
+.ov-vault-act[data-hf-id="act-3-product-vault"] .ov-step-btn {
+  border: none;
+  background: transparent;
+  color: rgba(226, 232, 240, 0.8);
+  font-size: 0.8125rem;
+  font-weight: 600;
+  padding: 0.42rem 0.9rem;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: background-color 180ms cubic-bezier(0.22, 1, 0.36, 1), color 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.ov-vault-act[data-hf-id="act-3-product-vault"] .ov-seg-btn[aria-pressed="true"] {
+  background: #38e8ff;
+  color: #06101d;
+}
+
+.ov-vault-act[data-hf-id="act-3-product-vault"] .ov-step-btn {
+  border: 1px solid rgba(148, 163, 184, 0.3);
+  background: rgba(15, 23, 42, 0.72);
+}
+
+.ov-vault-act[data-hf-id="act-3-product-vault"] .ov-step-btn:hover,
+.ov-vault-act[data-hf-id="act-3-product-vault"] .ov-seg-btn:hover {
+  color: #ffffff;
+}
+
+.ov-vault-act[data-hf-id="act-3-product-vault"] .ov-viewport {
+  position: relative;
+  width: 100%;
+  max-width: 1280px;
+  margin: 0 auto;
+  height: clamp(390px, 56svh, 520px);
+  perspective: 1200px;
+  touch-action: pan-y;
+  user-select: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.ov-vault-act[data-hf-id="act-3-product-vault"] .ov-core-glow {
+  position: absolute;
+  width: min(320px, 60vw);
+  height: min(320px, 60vw);
+  border-radius: 999px;
+  background: radial-gradient(circle, rgba(56, 232, 255, 0.22) 0%, rgba(96, 165, 250, 0.08) 45%, transparent 72%);
+  pointer-events: none;
+}
+
+.ov-vault-act[data-hf-id="act-3-product-vault"] .ov-cards {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  transform-style: preserve-3d;
+}
+
+.ov-vault-act[data-hf-id="act-3-product-vault"] .ov-card {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: clamp(232px, 24vw, 286px);
+  min-height: 256px;
+  margin-left: calc(clamp(232px, 24vw, 286px) * -0.5);
+  margin-top: -128px;
+  padding: 1.2rem;
+  border-radius: 18px;
+  background: linear-gradient(155deg, rgba(15, 23, 42, 0.94), rgba(9, 14, 28, 0.88));
+  border: 1px solid rgba(148, 163, 184, 0.24);
+  box-shadow: 0 22px 48px rgba(2, 6, 23, 0.65);
+  text-align: left;
+  color: #f8fafc;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 0.75rem;
+  will-change: auto;
+  transition: border-color 180ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.ov-vault-act[data-hf-id="act-3-product-vault"] .ov-card:hover,
+.ov-vault-act[data-hf-id="act-3-product-vault"] .ov-card.is-front {
+  border-color: var(--ov-accent, #38e8ff);
+  box-shadow: 0 24px 56px rgba(2, 6, 23, 0.82), 0 0 28px color-mix(in srgb, var(--ov-accent, #38e8ff) 24%, transparent);
+}
+
+.ov-vault-act[data-hf-id="act-3-product-vault"] .ov-card-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 0.8125rem;
+  font-variant-numeric: tabular-nums;
+  color: rgba(148, 163, 184, 0.92);
+}
+
+.ov-vault-act[data-hf-id="act-3-product-vault"] .ov-card-serial {
+  font-weight: 700;
+  color: var(--ov-accent, #38e8ff);
+}
+
+.ov-vault-act[data-hf-id="act-3-product-vault"] .ov-card-title {
+  font-size: 1.15rem;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  color: #ffffff;
+  margin-top: 0.25rem;
+}
+
+.ov-vault-act[data-hf-id="act-3-product-vault"] .ov-card-tagline {
+  font-size: 0.875rem;
+  line-height: 1.45;
+  color: rgba(203, 213, 225, 0.86);
+  margin-top: 0.35rem;
+}
+
+.ov-vault-act[data-hf-id="act-3-product-vault"] .ov-card-cta {
+  font-size: 0.8125rem;
+  font-weight: 600;
+  color: var(--ov-accent, #38e8ff);
+}
+
+.ov-vault-act[data-hf-id="act-3-product-vault"] .ov-footer-hint {
+  max-width: 1280px;
+  width: 100%;
+  margin: 0 auto;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0.75rem;
+  font-size: 0.8125rem;
+  color: rgba(148, 163, 184, 0.86);
+}
+
+/* 3D Fracture Chamber Modal — strictly above global shell nav (z-index: 90) */
+.ov-vault-act[data-hf-id="act-3-product-vault"] .ov-fracture-modal {
+  position: fixed;
+  inset: 0;
+  z-index: 120;
+  background: rgba(3, 7, 18, 0.82);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: clamp(0.75rem, 2.5vw, 2rem);
+}
+
+.ov-vault-act[data-hf-id="act-3-product-vault"] .ov-fracture-modal[hidden] {
+  display: none;
+}
+
+.ov-vault-act[data-hf-id="act-3-product-vault"] .ov-modal-panel {
+  width: min(980px, 100%);
+  max-height: 92svh;
+  overflow-y: auto;
+  border-radius: 22px;
+  background: linear-gradient(160deg, #0c1427 0%, #070b16 100%);
+  border: 1px solid rgba(148, 163, 184, 0.28);
+  box-shadow: 0 32px 90px rgba(0, 0, 0, 0.72);
+  padding: clamp(1rem, 2.5vw, 1.75rem);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 1.25rem;
+}
+
+@media (min-width: 820px) {
+  .ov-vault-act[data-hf-id="act-3-product-vault"] .ov-modal-panel {
+    grid-template-columns: 1.05fr 0.95fr;
+  }
+}
+
+.ov-vault-act[data-hf-id="act-3-product-vault"] .ov-chamber-col {
+  display: flex;
+  flex-direction: column;
+  gap: 0.9rem;
+}
+
+.ov-vault-act[data-hf-id="act-3-product-vault"] .ov-chamber-stage {
+  position: relative;
+  height: clamp(240px, 34svh, 320px);
+  border-radius: 16px;
+  background: radial-gradient(circle at 50% 45%, rgba(56, 232, 255, 0.14), rgba(5, 8, 18, 0.96));
+  border: 1px solid rgba(148, 163, 184, 0.22);
+  perspective: 900px;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: grab;
+  touch-action: none;
+}
+
+.ov-vault-act[data-hf-id="act-3-product-vault"] .ov-chamber-stage:active {
+  cursor: grabbing;
+}
+
+.ov-vault-act[data-hf-id="act-3-product-vault"] .ov-chamber-cube {
+  position: relative;
+  width: min(260px, 72%);
+  height: 156px;
+  transform-style: preserve-3d;
+}
+
+.ov-vault-act[data-hf-id="act-3-product-vault"] .ov-z-layer {
+  position: absolute;
+  inset: 0;
+  border-radius: 14px;
+  padding: 0.9rem 1rem;
+  border: 1px solid rgba(56, 232, 255, 0.42);
+  background: rgba(15, 23, 42, 0.78);
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  backface-visibility: visible;
+  pointer-events: none;
+}
+
+.ov-vault-act[data-hf-id="act-3-product-vault"] .ov-z-layer[data-ov-layer="0"] {
+  border-color: rgba(96, 165, 250, 0.45);
+  background: rgba(15, 23, 42, 0.85);
+}
+
+.ov-vault-act[data-hf-id="act-3-product-vault"] .ov-z-layer[data-ov-layer="1"] {
+  border-color: rgba(56, 232, 255, 0.58);
+  background: rgba(14, 116, 144, 0.28);
+}
+
+.ov-vault-act[data-hf-id="act-3-product-vault"] .ov-z-layer[data-ov-layer="2"] {
+  border-color: rgba(251, 191, 36, 0.55);
+  background: rgba(245, 158, 11, 0.16);
+}
+
+.ov-vault-act[data-hf-id="act-3-product-vault"] .ov-slider-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  font-size: 0.8125rem;
+  color: rgba(226, 232, 240, 0.9);
+}
+
+.ov-vault-act[data-hf-id="act-3-product-vault"] .ov-slider-row input[type="range"] {
+  flex: 1;
+  accent-color: #38e8ff;
+}
+
+.ov-vault-act[data-hf-id="act-3-product-vault"] .ov-spec-col {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 1rem;
+}
+
+.ov-vault-act[data-hf-id="act-3-product-vault"] .ov-modal-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+.ov-vault-act[data-hf-id="act-3-product-vault"] .ov-modal-title {
+  font-size: clamp(1.25rem, 2.2vw, 1.65rem);
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  color: #ffffff;
+}
+
+.ov-vault-act[data-hf-id="act-3-product-vault"] .ov-modal-close {
+  border: 1px solid rgba(148, 163, 184, 0.35);
+  background: rgba(15, 23, 42, 0.8);
+  color: #f8fafc;
+  width: 34px;
+  height: 34px;
+  border-radius: 999px;
+  font-size: 1.05rem;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.ov-vault-act[data-hf-id="act-3-product-vault"] .ov-tablist {
+  display: inline-flex;
+  gap: 4px;
+  padding: 3px;
+  border-radius: 10px;
+  background: rgba(15, 23, 42, 0.9);
+  border: 1px solid rgba(148, 163, 184, 0.24);
+  align-self: flex-start;
+}
+
+.ov-vault-act[data-hf-id="act-3-product-vault"] .ov-tab-btn {
+  border: none;
+  background: transparent;
+  color: rgba(203, 213, 225, 0.78);
+  font-size: 0.8125rem;
+  font-weight: 600;
+  padding: 0.42rem 0.78rem;
+  border-radius: 7px;
+  cursor: pointer;
+}
+
+.ov-vault-act[data-hf-id="act-3-product-vault"] .ov-tab-btn[aria-selected="true"] {
+  background: #38e8ff;
+  color: #06101d;
+}
+
+.ov-vault-act[data-hf-id="act-3-product-vault"] .ov-tab-body {
+  font-size: 0.92rem;
+  line-height: 1.6;
+  color: rgba(226, 232, 240, 0.92);
+  min-height: 112px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ov-vault-act[data-hf-id="act-3-product-vault"] .ov-seg-btn,
+  .ov-vault-act[data-hf-id="act-3-product-vault"] .ov-step-btn,
+  .ov-vault-act[data-hf-id="act-3-product-vault"] .ov-card {
+    transition: none;
+  }
+}

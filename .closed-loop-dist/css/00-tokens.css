@@ -1,0 +1,56 @@
+/* AvEsLuTion Multi-Act Core Design Tokens (v4.0) */
+:root {
+  --hf-bg: #050811;
+  --hf-surface: rgba(8, 13, 24, 0.78);
+  --hf-text: #f8fafc;
+  --hf-muted: rgba(203, 213, 225, 0.84);
+  --hf-accent: #38e8ff;
+  --hf-amber: #ff9f43;
+}
+
+*, *::before, *::after {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+html {
+  color-scheme: dark;
+}
+
+html, body {
+  width: 100%;
+  min-height: 100%;
+  overflow-x: clip;
+  background: var(--hf-bg);
+  color: var(--hf-text);
+  font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+.hf-page-main {
+  position: relative;
+  width: 100%;
+}
+
+/* Radial Transition Seam Bridges (z-index: 16 — above canvas, below shell nav z-90) */
+.hf-seam-bridge {
+  position: relative;
+  z-index: 16;
+  height: 140px;
+  margin-top: -70px;
+  margin-bottom: -70px;
+  pointer-events: none;
+}
+
+.hf-seam-bridge[data-preset="cobalt-to-amber"] {
+  background: radial-gradient(ellipse 80% 60% at 50% 50%, rgba(56, 232, 255, 0.22) 0%, rgba(255, 159, 67, 0.16) 45%, rgba(5, 8, 17, 0) 78%);
+}
+
+.hf-seam-bridge[data-preset="cyan-to-violet"] {
+  background: radial-gradient(ellipse 80% 60% at 50% 50%, rgba(56, 232, 255, 0.24) 0%, rgba(167, 139, 250, 0.18) 48%, rgba(5, 8, 17, 0) 78%);
+}
+
+.hf-seam-bridge[data-preset="obsidian-fade"] {
+  background: linear-gradient(180deg, rgba(5, 8, 17, 0) 0%, rgba(5, 8, 17, 0.92) 50%, rgba(5, 8, 17, 0) 100%);
+}

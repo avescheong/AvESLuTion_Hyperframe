@@ -14,6 +14,26 @@ export interface OrbitalVaultRuntimeOptions {
   previewExpansion?: boolean;
 }
 
+export function generateVaultManifestJson(
+  config: OrbitalVaultConfig,
+  extraProducts: unknown[] = []
+): string {
+  const safeExtras = Array.isArray(extraProducts) ? extraProducts.slice(0, 64) : [];
+  return JSON.stringify(
+    {
+      schemaVersion: '4.1-closed-loop',
+      generatedAt: new Date().toISOString(),
+      source: 'aveslution-closed-loop-vm',
+      vaultId: sanitizeSlug(config.instanceId) || 'act-3-product-vault',
+      baseCount: config.meteors.length,
+      meteors: config.meteors,
+      dynamicProducts: safeExtras,
+    },
+    null,
+    2
+  );
+}
+
 export function generateGithubSyncAdapterJs(config: OrbitalVaultConfig): string {
   const owner = config.githubExpansion.owner || 'avescheong';
   const cutoff = config.githubExpansion.cutoffDate || '2026-12-01';
@@ -23,15 +43,88 @@ export function generateGithubSyncAdapterJs(config: OrbitalVaultConfig): string 
   const defaultPreview = Boolean(config.githubExpansion.previewExpansion);
 
   return `/**
- * Silent Future GitHub Auto-Expansion Adapter (AvESLuTion Vault v4.0)
- * Cutoff: ${cutoff} · Cache TTL: ${cacheTtlMin}m · Reserve Archetypes: M-07..M-11
+ * Pluggable Closed-Loop Data Sync Adapter (AvESLuTion Vault v4.1)
+ * Priority: ?previewExpansion=1 -> Local/VM-Synced ./data/vault-manifest.json -> Timeout-Safe GitHub Fallback
+ * Cutoff: ${cutoff} · Cache TTL: ${cacheTtlMin}m · Fetch Timeout: 3500ms · Reserve Archetypes: M-07..M-11
  */
 export const EXPANSION_ENABLED = ${enabled ? 'true' : 'false'};
 export const GITHUB_OWNER = ${JSON.stringify(owner)};
 export const EXPANSION_CUTOFF_DATE = ${JSON.stringify(cutoff)};
+export const MANIFEST_URL = './data/vault-manifest.json';
+export const FETCH_TIMEOUT_MS = 3500;
 export const CACHE_KEY = 'aveslution_vault_gh_cache_v1_' + GITHUB_OWNER;
+export const MANIFEST_CACHE_KEY = 'aveslution_vault_manifest_cache_v1';
 export const CACHE_TTL_MS = ${cacheTtlMin} * 60 * 1000;
 export const RESERVE_ARCHETYPES = ${reserveJson};
+
+function safeStr(value, maxLen, fallback) {
+  if (typeof value !== 'string') return fallback;
+  const trimmed = value.trim();
+  return trimmed ? trimmed.slice(0, maxLen) : fallback;
+}
+
+function safeHexColor(value, fallback) {
+  if (typeof value === 'string' && /^#[0-9a-fA-F]{3,8}$/.test(value.trim())) {
+    return value.trim();
+  }
+  return fallback;
+}
+
+function sanitizeManifestMeteor(raw, serialNum, fallbackIndex) {
+  if (!raw || typeof raw !== 'object') return null;
+  const fallback = RESERVE_ARCHETYPES[fallbackIndex % Math.max(1, RESERVE_ARCHETYPES.length)] || {
+    category: 'Closed-Loop Build',
+    tagline: 'Synced dynamically from closed-loop vault manifest',
+    summary: 'Published via AvESLuTion closed-loop manifest pipeline.',
+    accentColor: '#38e8ff',
+    layers: ['Base Layer', 'Interactive Plane', 'Telemetry Shell'],
+    architectureNotes: 'Synced via timeout-safe data/vault-manifest.json.',
+    liveStageNotes: 'Validated schema entry rendered without rebuild.'
+  };
+  const name = safeStr(raw.name, 72, '');
+  if (!name) return null;
+  const slug = safeStr(raw.id || raw.repoSlug || name, 64, 'build-' + serialNum)
+    .toLowerCase()
+    .replace(/[^a-z0-9-]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+  const rawLayers = Array.isArray(raw.layers) ? raw.layers : fallback.layers;
+  const layers = [
+    safeStr(rawLayers[0], 48, fallback.layers[0]),
+    safeStr(rawLayers[1], 48, fallback.layers[1]),
+    safeStr(rawLayers[2], 48, fallback.layers[2])
+  ];
+  return {
+    id: 'manifest-' + (slug || serialNum),
+    serial: safeStr(raw.serial, 12, 'M-' + String(serialNum).padStart(2, '0')),
+    name,
+    category: safeStr(raw.category, 36, fallback.category),
+    tagline: safeStr(raw.tagline, 140, fallback.tagline),
+    summary: safeStr(raw.summary, 360, fallback.summary),
+    accentColor: safeHexColor(raw.accentColor, fallback.accentColor),
+    layers,
+    architectureNotes: safeStr(raw.architectureNotes, 360, fallback.architectureNotes),
+    liveStageNotes: safeStr(raw.liveStageNotes, 360, fallback.liveStageNotes),
+    repoSlug: safeStr(raw.repoSlug, 80, slug),
+    isExpansion: true
+  };
+}
+
+async function fetchJsonWithTimeout(url, init = {}, timeoutMs = FETCH_TIMEOUT_MS) {
+  const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
+  try {
+    const resp = await fetch(url, {
+      ...init,
+      signal: controller ? controller.signal : undefined
+    });
+    if (!resp.ok) return null;
+    return await resp.json();
+  } catch (_) {
+    return null;
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
 
 function mapReserveMeteors(repos, baseCount, existingSlugs) {
   const mapped = [];
@@ -54,16 +147,45 @@ function mapReserveMeteors(repos, baseCount, existingSlugs) {
   return mapped;
 }
 
+function extractManifestExtras(payload, baseCount, existingSlugs) {
+  if (!payload || typeof payload !== 'object') return [];
+  const rawList = Array.isArray(payload.dynamicProducts)
+    ? payload.dynamicProducts
+    : Array.isArray(payload.products)
+      ? payload.products
+      : Array.isArray(payload.meteors)
+        ? payload.meteors
+        : [];
+  const extras = [];
+  for (let i = 0; i < rawList.length; i++) {
+    const item = rawList[i];
+    if (!item || typeof item !== 'object') continue;
+    const key = String(item.repoSlug || item.id || item.name || '').toLowerCase();
+    if (!key || existingSlugs.has(key)) continue;
+    const sanitized = sanitizeManifestMeteor(item, baseCount + extras.length + 1, extras.length);
+    if (sanitized) {
+      existingSlugs.add(key);
+      extras.push(sanitized);
+    }
+  }
+  return extras;
+}
+
 export async function resolveVaultExpansion(baseMeteors, options = {}) {
   const baseCount = Array.isArray(baseMeteors) ? baseMeteors.length : 0;
   const params = typeof window !== 'undefined' ? new URLSearchParams(window.location.search) : null;
+  const qaMode = Boolean(params && params.get('qaMode') === '1');
   const previewMode =
     Boolean(options.previewExpansion) ||
     ${defaultPreview ? 'true' : 'false'} ||
     Boolean(params && params.get('previewExpansion') === '1');
 
   const existingSlugs = new Set(
-    (baseMeteors || []).map((m) => String(m.repoSlug || m.id || '').toLowerCase())
+    (baseMeteors || []).flatMap((m) => [
+      String(m.repoSlug || '').toLowerCase(),
+      String(m.id || '').toLowerCase(),
+      String(m.name || '').toLowerCase()
+    ]).filter(Boolean)
   );
 
   if (previewMode) {
@@ -74,7 +196,45 @@ export async function resolveVaultExpansion(baseMeteors, options = {}) {
     }));
   }
 
-  if (!EXPANSION_ENABLED || !GITHUB_OWNER) return [];
+  // 1. Primary Closed-Loop Source: VM/Drive-Synced ./data/vault-manifest.json (unlimited dynamic products)
+  const manifestExtras = [];
+  if (!options.skipManifest) {
+    const manifestUrl = typeof options.manifestUrl === 'string' ? options.manifestUrl : MANIFEST_URL;
+    const manifestPayload = await fetchJsonWithTimeout(
+      manifestUrl,
+      { headers: { Accept: 'application/json' }, cache: 'no-cache' },
+      FETCH_TIMEOUT_MS
+    );
+    if (manifestPayload) {
+      const parsed = extractManifestExtras(manifestPayload, baseCount, existingSlugs);
+      manifestExtras.push(...parsed);
+      try {
+        if (typeof window !== 'undefined' && window.localStorage) {
+          window.localStorage.setItem(
+            MANIFEST_CACHE_KEY,
+            JSON.stringify({ ts: Date.now(), payload: manifestPayload })
+          );
+        }
+      } catch (_) {}
+    } else {
+      try {
+        if (typeof window !== 'undefined' && window.localStorage) {
+          const cachedRaw = window.localStorage.getItem(MANIFEST_CACHE_KEY);
+          if (cachedRaw) {
+            const cached = JSON.parse(cachedRaw);
+            if (cached && cached.payload) {
+              manifestExtras.push(...extractManifestExtras(cached.payload, baseCount, existingSlugs));
+            }
+          }
+        }
+      } catch (_) {}
+    }
+  }
+
+  // Skip external GitHub network fetch during offline/headless VM ?qaMode=1 runs
+  if (qaMode || !EXPANSION_ENABLED || !GITHUB_OWNER) {
+    return manifestExtras;
+  }
 
   try {
     if (typeof window !== 'undefined' && window.localStorage) {
@@ -82,35 +242,31 @@ export async function resolveVaultExpansion(baseMeteors, options = {}) {
       if (raw) {
         const cached = JSON.parse(raw);
         if (cached && cached.ts && Date.now() - cached.ts < CACHE_TTL_MS && Array.isArray(cached.repos)) {
-          return mapReserveMeteors(cached.repos, baseCount, existingSlugs);
+          return [...manifestExtras, ...mapReserveMeteors(cached.repos, baseCount + manifestExtras.length, existingSlugs)];
         }
       }
     }
   } catch (_) {}
 
+  const list = await fetchJsonWithTimeout(
+    'https://api.github.com/users/' + encodeURIComponent(GITHUB_OWNER) + '/repos?sort=updated&per_page=12',
+    { headers: { Accept: 'application/vnd.github+json' } },
+    FETCH_TIMEOUT_MS
+  );
+  if (!Array.isArray(list)) return manifestExtras;
+
+  const cutoffMs = Date.parse(EXPANSION_CUTOFF_DATE + 'T00:00:00Z') || 0;
+  const fresh = list.filter((r) => {
+    if (!r || r.fork || r.archived) return false;
+    const createdMs = Date.parse(r.created_at || '') || 0;
+    return createdMs >= cutoffMs;
+  });
   try {
-    const resp = await fetch(
-      'https://api.github.com/users/' + encodeURIComponent(GITHUB_OWNER) + '/repos?sort=updated&per_page=12',
-      { headers: { Accept: 'application/vnd.github+json' } }
-    );
-    if (!resp.ok) return [];
-    const list = await resp.json();
-    if (!Array.isArray(list)) return [];
-    const cutoffMs = Date.parse(EXPANSION_CUTOFF_DATE + 'T00:00:00Z') || 0;
-    const fresh = list.filter((r) => {
-      if (!r || r.fork || r.archived) return false;
-      const createdMs = Date.parse(r.created_at || '') || 0;
-      return createdMs >= cutoffMs;
-    });
-    try {
-      if (typeof window !== 'undefined' && window.localStorage) {
-        window.localStorage.setItem(CACHE_KEY, JSON.stringify({ ts: Date.now(), repos: fresh }));
-      }
-    } catch (_) {}
-    return mapReserveMeteors(fresh, baseCount, existingSlugs);
-  } catch (_) {
-    return [];
-  }
+    if (typeof window !== 'undefined' && window.localStorage) {
+      window.localStorage.setItem(CACHE_KEY, JSON.stringify({ ts: Date.now(), repos: fresh }));
+    }
+  } catch (_) {}
+  return [...manifestExtras, ...mapReserveMeteors(fresh, baseCount + manifestExtras.length, existingSlugs)];
 }
 `;
 }
@@ -832,12 +988,14 @@ export function mountAct(rootEl, sharedCtx = {}) {
     prevBtn.addEventListener('click', () => {
       playClick();
       state.targetGlideIndex -= 1;
+      ensureGlideLoop();
     });
   }
   if (nextBtn) {
     nextBtn.addEventListener('click', () => {
       playClick();
       state.targetGlideIndex += 1;
+      ensureGlideLoop();
     });
   }
 
@@ -869,6 +1027,7 @@ export function mountAct(rootEl, sharedCtx = {}) {
       const delta = x - touchLastX;
       state.targetGlideIndex -= delta * 0.0085;
       touchLastX = x;
+      ensureGlideLoop();
     }
   };
 
@@ -886,6 +1045,7 @@ export function mountAct(rootEl, sharedCtx = {}) {
       const dx = e.clientX - dragStartX;
       dragStartX = e.clientX;
       state.targetGlideIndex -= dx * 0.0065;
+      ensureGlideLoop();
     }
   };
   const onWindowPointerUp = () => {
@@ -898,6 +1058,7 @@ export function mountAct(rootEl, sharedCtx = {}) {
       e.preventDefault();
       const delta = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
       state.targetGlideIndex += delta * 0.003;
+      ensureGlideLoop();
     }
   };
 
@@ -981,8 +1142,18 @@ export function mountAct(rootEl, sharedCtx = {}) {
     if (Math.abs(diff) > 0.0008) {
       state.glideIndex += diff * (reducedMotion ? 1 : 0.14);
       layoutCards();
+      state.rafId = requestAnimationFrame(tick);
+    } else {
+      state.glideIndex = state.targetGlideIndex;
+      layoutCards();
+      state.rafId = null;
     }
-    state.rafId = requestAnimationFrame(tick);
+  }
+
+  function ensureGlideLoop() {
+    if (!state.destroyed && state.isVisible && !state.rafId) {
+      state.rafId = requestAnimationFrame(tick);
+    }
   }
 
   function updateVisibility(nextVisible) {
@@ -990,7 +1161,7 @@ export function mountAct(rootEl, sharedCtx = {}) {
     if (visible === state.isVisible) return;
     state.isVisible = visible;
     if (visible) {
-      if (!state.rafId) state.rafId = requestAnimationFrame(tick);
+      ensureGlideLoop();
     } else if (state.rafId) {
       cancelAnimationFrame(state.rafId);
       state.rafId = null;

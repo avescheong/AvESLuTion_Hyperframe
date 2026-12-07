@@ -802,6 +802,201 @@ export const CURATED_CATALOG: CuratedPreset[] = [
       },
     ],
   },
+  {
+    id: 'celestial-sunken-observatory',
+    isCanonical: true,
+    canonicalIndex: 4,
+    progressionMode: 'additive-layers',
+    title: 'Celestial Sunken Observatory',
+    subtitle: 'Dormant → Core Ring → Hexagram → Eclipse Apex · Verified Reference #4 (All-Features Study Case)',
+    niche: 'Flagship interactive IP showcase, luxury game launch & spatial web studio',
+    placement: 'top-hero',
+    aspectRatio: 'responsive',
+    keyframeTier: 4,
+    scrollRunwayVh: 420,
+    thumbnailSrc: ASTRAL_SHOWCASE_ASSETS.desktop.kf4,
+    referenceMaskSrc: ASTRAL_SHOWCASE_ASSETS.mask,
+    fallingKind: 'petals',
+    hasReferenceMedia: true,
+    safeZoneRule:
+      'Symmetrical twilight sky pocket above the central Angkor spire (16:9) and starry archway (9:16) with high-contrast copy legibility while the armored guardian anchors the foreground.',
+    compositionLockNotes:
+      '100% locked tripod framing across both native 16:9 and 9:16 chains. Strictly text-free concentric sacred geometry expands behind the central spire & occluded guardian with mirrored lake reflections.',
+    conceptSummary:
+      'All-features v3.0 study case combining native 16:9 + 9:16 pixel-locked progressive astrolabe portal art, a 3-channel RGB motion mask (lake water shimmer, root-locked shoreline ferns, pink cherry blossom canopy breeze), 2.5D foreground guardian occlusion, shattering crystal & volcanic meteor sprites, all 7 plasma/optical VFX layers, hold-to-charge gravity vortex, draggable before/after wipe, and Web Audio synth.',
+    stages: [
+      {
+        stageId: 'dormant',
+        label: 'Dormant',
+        scrollPercent: 0,
+        lightingMood:
+          'Deep twilight over the sunken Angkor obsidian temple lake framed by pink cherry blossom overhangs, shoreline ferns, and the locked armored guardian on the right with zero active portal rings.',
+        skyPalette: '#0B1628 → #263E5C · Twilight obsidian temple mirror',
+        focalAnchor: 'Locked temple spire silhouette, mirror lake & guardian',
+        fxIntensityCurve: 0.22,
+        imageSrc: ASTRAL_SHOWCASE_ASSETS.desktop.kf1,
+        imageBytes: 224106,
+        imageWidth: 1376,
+        imageHeight: 768,
+        drift: {
+          mae: 0,
+          edgeCorrelation: 1,
+          status: 'locked',
+          auditedAt: 1735000000000,
+          source: 'verified-baseline',
+        },
+      },
+      {
+        stageId: 'core-ring',
+        label: 'Core Ring',
+        scrollPercent: 33,
+        lightingMood:
+          'Layer 1 ignites behind the central spire: a razor-sharp electric-cyan concentric astrolabe ring casting luminous turquoise reflections across the still mirror lake.',
+        skyPalette: '#0B1E36 → #2CE8FF · Cyan astrolabe core ignition',
+        focalAnchor: 'Layer 1 luminous cyan core ring & mirror lake reflection',
+        fxIntensityCurve: 0.52,
+        imageSrc: ASTRAL_SHOWCASE_ASSETS.desktop.kf2,
+        imageBytes: 251586,
+        imageWidth: 1376,
+        imageHeight: 768,
+        drift: {
+          mae: 4.18,
+          edgeCorrelation: 0.968,
+          status: 'locked',
+          auditedAt: 1735000000000,
+          source: 'verified-baseline',
+        },
+      },
+      {
+        stageId: 'hexagram',
+        label: 'Hexagram',
+        scrollPercent: 67,
+        lightingMood:
+          'Layer 2 expands around Layer 1: an interlocking golden-amber and electric-cyan sacred hexagram lattice warming the temple stones, cherry blossoms, and guardian shoulder armor.',
+        skyPalette: '#0D1E3B → #38E8FF + #FFB347 · Sacred hexagram bloom',
+        focalAnchor: 'Layer 2 golden-cyan sacred hexagram & warm stone rim bounce',
+        fxIntensityCurve: 0.82,
+        imageSrc: ASTRAL_SHOWCASE_ASSETS.desktop.kf3,
+        imageBytes: 335736,
+        imageWidth: 1376,
+        imageHeight: 768,
+        drift: {
+          mae: 7.45,
+          edgeCorrelation: 0.944,
+          status: 'locked',
+          auditedAt: 1735000000000,
+          source: 'verified-baseline',
+        },
+      },
+      {
+        stageId: 'eclipse-apex',
+        label: 'Eclipse Apex',
+        scrollPercent: 100,
+        lightingMood:
+          'Layer 3 completes the full celestial portal: outer golden-cyan harmonic containment ring, radiant aurora light shafts fanning behind the central spire, and luminous lake reflection.',
+        skyPalette: '#0A1C3A → #62F4FF + #FFC062 · Full eclipse corona',
+        focalAnchor: 'Full 3-layer celestial portal & aurora corona behind guardian',
+        fxIntensityCurve: 1.0,
+        imageSrc: ASTRAL_SHOWCASE_ASSETS.desktop.kf4,
+        imageBytes: 341492,
+        imageWidth: 1376,
+        imageHeight: 768,
+        drift: {
+          mae: 10.62,
+          edgeCorrelation: 0.919,
+          status: 'locked',
+          auditedAt: 1735000000000,
+          source: 'verified-baseline',
+        },
+      },
+    ],
+    mobileStages: [
+      {
+        stageId: 'dormant',
+        label: 'Dormant',
+        scrollPercent: 0,
+        lightingMood:
+          'Deep starlit twilight framed by symmetrical ruined temple arches, hanging vines, turquoise lake, and the hooded armored guardian anchored bottom-center (9:16 mobile).',
+        skyPalette: '#081224 → #1F3957 · Dormant starry sanctuary',
+        focalAnchor: 'Locked bottom-center hooded guardian & upper starry arch',
+        fxIntensityCurve: 0.22,
+        imageSrc: ASTRAL_SHOWCASE_ASSETS.mobile.kf1,
+        imageBytes: 186264,
+        imageWidth: 720,
+        imageHeight: 1280,
+        drift: {
+          mae: 0,
+          edgeCorrelation: 1,
+          status: 'locked',
+          auditedAt: 1735000000000,
+          source: 'verified-baseline',
+        },
+      },
+      {
+        stageId: 'core-ring',
+        label: 'Core Ring',
+        scrollPercent: 33,
+        lightingMood:
+          'Layer 1 ignites in the starry upper arch: glowing electric-cyan concentric astrolabe ring reflected in the mirror lake behind the locked guardian (9:16).',
+        skyPalette: '#0B1E36 → #2CE8FF · Cyan astrolabe core',
+        focalAnchor: 'Layer 1 cyan concentric ring & water reflection',
+        fxIntensityCurve: 0.52,
+        imageSrc: ASTRAL_SHOWCASE_ASSETS.mobile.kf2,
+        imageBytes: 191834,
+        imageWidth: 720,
+        imageHeight: 1280,
+        drift: {
+          mae: 4.35,
+          edgeCorrelation: 0.964,
+          status: 'locked',
+          auditedAt: 1735000000000,
+          source: 'verified-baseline',
+        },
+      },
+      {
+        stageId: 'hexagram',
+        label: 'Hexagram',
+        scrollPercent: 67,
+        lightingMood:
+          'Layer 2 expands with interlocking golden-cyan sacred hexagram geometry and amber-cyan rim lighting along the guardian hood and mossy walls (9:16).',
+        skyPalette: '#0D1E3B → #38E8FF + #FFB347 · Sacred hexagram bloom',
+        focalAnchor: 'Layer 2 golden-cyan sacred hexagram',
+        fxIntensityCurve: 0.82,
+        imageSrc: ASTRAL_SHOWCASE_ASSETS.mobile.kf3,
+        imageBytes: 235490,
+        imageWidth: 720,
+        imageHeight: 1280,
+        drift: {
+          mae: 7.82,
+          edgeCorrelation: 0.938,
+          status: 'locked',
+          auditedAt: 1735000000000,
+          source: 'verified-baseline',
+        },
+      },
+      {
+        stageId: 'eclipse-apex',
+        label: 'Eclipse Apex',
+        scrollPercent: 100,
+        lightingMood:
+          'Layer 3 completes the outer golden-cyan harmonic containment ring with radiant eclipse aurora beams reflected across the calm sanctuary pool behind the guardian (9:16).',
+        skyPalette: '#0A1C3A → #62F4FF + #FFC062 · Full eclipse corona',
+        focalAnchor: 'Full 3-layer eclipse portal & aurora shafts',
+        fxIntensityCurve: 1.0,
+        imageSrc: ASTRAL_SHOWCASE_ASSETS.mobile.kf4,
+        imageBytes: 253070,
+        imageWidth: 720,
+        imageHeight: 1280,
+        drift: {
+          mae: 10.94,
+          edgeCorrelation: 0.916,
+          status: 'locked',
+          auditedAt: 1735000000000,
+          source: 'verified-baseline',
+        },
+      },
+    ],
+  },
 ];
 
 export function getReferenceMaskForPreset(presetId?: string): string | null {
@@ -944,6 +1139,16 @@ export const FX_MOOD_PRESETS: FxMoodPreset[] = [
 ];
 
 export function createLivingProjectFromPreset(presetId = 'tropical-rainforest-lake'): LivingProject {
+  if (presetId === 'celestial-sunken-observatory') {
+    const base = createShowcaseMasterpieceProject();
+    const now = Date.now();
+    return {
+      ...base,
+      id: `hf-v3-celestial-sunken-observatory-${now}`,
+      createdAt: now,
+      updatedAt: now,
+    };
+  }
   const preset =
     CURATED_CATALOG.find((item) => item.id === presetId) ?? CURATED_CATALOG[0];
   const now = Date.now();
@@ -1440,7 +1645,7 @@ export function createShowcaseMasterpieceProject(): LivingProject {
     id: SHOWCASE_MASTERPIECE_ID,
     title: 'Celestial Sunken Observatory',
     slug: 'celestial-sunken-observatory',
-    presetId: 'celestial-sunken-observatory-showcase',
+    presetId: 'celestial-sunken-observatory',
     progressionMode: 'additive-layers',
     activeAspectSet: '16:9',
     aspectSets: {

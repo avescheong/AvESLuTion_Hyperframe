@@ -309,9 +309,10 @@ test('Production Split Export, 5 Pre-Flight QA Gates, and generated JS syntax pa
 
 test('Canonical Reference #2 (Nordic Fjord Sanctuary) loads with Nordic WebP assets, Nordic mask, snow FX, and 5/5 QA pass', () => {
   const canonicals = CURATED_CATALOG.filter((p) => p.isCanonical);
-  assert.equal(canonicals.length, 3);
+  assert.equal(canonicals.length, 4);
   assert.equal(canonicals[1].id, 'nordic-fjord-sanctuary');
   assert.equal(canonicals[2].id, 'scifi-rune-portal-v3');
+  assert.equal(canonicals[3].id, 'celestial-sunken-observatory');
 
   const nordic = createLivingProjectFromPreset('nordic-fjord-sanctuary');
   assert.equal(nordic.stages.length, 4);
@@ -809,6 +810,78 @@ test('v4.0 P2: Multi-Act Page Composer deduplicates identical sprites into asset
   assert.ok(bundle.fileList.includes('js/acts/github-sync-adapter.js'));
   assert.ok(bundle.fileList.some((p) => p.startsWith('assets/shared/sprite_')));
   assert.ok(bundle.fileList.includes('netlify.toml'));
+});
+
+test('Audit regression: Celestial Sunken Observatory is permanently Canonical Reference #4 with full dual-aspect, RGB mask, occlusion, and sprites', () => {
+  const ref4 = CURATED_CATALOG.find((item) => item.id === 'celestial-sunken-observatory');
+  assert.ok(ref4, 'Reference #4 should exist in CURATED_CATALOG');
+  assert.equal(ref4.isCanonical, true);
+  assert.equal(ref4.canonicalIndex, 4);
+  assert.ok(ref4.referenceMaskSrc);
+
+  const maskSrc = getReferenceMaskForPreset('celestial-sunken-observatory');
+  assert.equal(maskSrc, ref4.referenceMaskSrc);
+
+  const proj = createLivingProjectFromPreset('celestial-sunken-observatory');
+  assert.equal(proj.presetId, 'celestial-sunken-observatory');
+  assert.equal(proj.stages.length, 4);
+  assert.equal(proj.aspectSets?.['16:9'].stages.filter((s) => Boolean(s.imageSrc)).length, 4);
+  assert.equal(proj.aspectSets?.['9:16'].stages.filter((s) => Boolean(s.imageSrc)).length, 4);
+  assert.ok((proj.aspectSets?.['16:9'].occlusionPolygon.length ?? 0) >= 3);
+  assert.ok((proj.aspectSets?.['9:16'].occlusionPolygon.length ?? 0) >= 3);
+  assert.ok((proj.fx.spriteEmitter?.sprites.length ?? 0) >= 2);
+  assert.equal(proj.mask.maskDataUrl, ref4.referenceMaskSrc);
+});
+
+test('Audit regression: per-aspect customPrompt stays isolated between 16:9 and 9:16 prompt compilation', () => {
+  const proj = createLivingProjectFromPreset('celestial-sunken-observatory');
+  const sets = ensureDualAspectSets(proj);
+  sets['16:9'].stages[0].customPrompt = 'CUSTOM_16_9_KF1_OVERRIDE';
+  sets['16:9'].stages[1].customPrompt = 'CUSTOM_16_9_KF2_OVERRIDE';
+  sets['9:16'].stages[0].customPrompt = undefined;
+  sets['9:16'].stages[1].customPrompt = undefined;
+  proj.stages = sets['16:9'].stages;
+  proj.aspectSets = sets;
+
+  assert.equal(compileMasterAnchorPrompt(proj, '16:9'), 'CUSTOM_16_9_KF1_OVERRIDE');
+  assert.equal(compileLockedCameraPrompt(proj, 1, '16:9'), 'CUSTOM_16_9_KF2_OVERRIDE');
+
+  const mobileKf1 = compileMasterAnchorPrompt(proj, '9:16');
+  const mobileKf2 = compileLockedCameraPrompt(proj, 1, '9:16');
+  assert.equal(mobileKf1.includes('CUSTOM_16_9_KF1_OVERRIDE'), false);
+  assert.equal(mobileKf2.includes('CUSTOM_16_9_KF2_OVERRIDE'), false);
+
+  sets['9:16'].stages[1].customPrompt = 'CUSTOM_9_16_KF2_OVERRIDE';
+  assert.equal(compileLockedCameraPrompt(proj, 1, '9:16'), 'CUSTOM_9_16_KF2_OVERRIDE');
+  assert.equal(compileLockedCameraPrompt(proj, 1, '16:9'), 'CUSTOM_16_9_KF2_OVERRIDE');
+});
+
+test('Audit regression: createDefaultThreeActComposition syncs Act II aspectSets headlines without mutating caller projects', () => {
+  const obs = createShowcaseMasterpieceProject();
+  obs.stages = obs.stages.map((s) => ({ ...s, headline: '', subline: '' }));
+  if (obs.aspectSets) {
+    obs.aspectSets['16:9'].stages = obs.aspectSets['16:9'].stages.map((s) => ({
+      ...s,
+      headline: '',
+      subline: '',
+    }));
+    obs.aspectSets['9:16'].stages = obs.aspectSets['9:16'].stages.map((s) => ({
+      ...s,
+      headline: '',
+      subline: '',
+    }));
+  }
+
+  const comp = createDefaultThreeActComposition([obs]);
+  assert.equal(obs.stages[0].headline, '', 'caller project must not be mutated');
+  assert.equal(obs.aspectSets?.['9:16'].stages[0].headline, '', 'caller 9:16 aspectSet must not be mutated');
+
+  const act2 = comp.acts[1].project;
+  assert.equal(act2.presetId, 'celestial-sunken-observatory');
+  assert.equal(act2.stages[0].headline, 'Sunken Observatory at Dusk');
+  assert.equal(act2.aspectSets?.['16:9'].stages[0].headline, 'Sunken Observatory at Dusk');
+  assert.equal(act2.aspectSets?.['9:16'].stages[0].headline, 'Sunken Observatory at Dusk');
+  assert.equal(act2.aspectSets?.['9:16'].stages[3].headline, 'Apex Solar Synthesis');
 });
 
 

@@ -112,7 +112,9 @@ export function Step5OcclusionEmitterStudio({
   );
 
   // Sync brush canvas when aspect set changes
+  const redrawRef = useRef<() => void>(() => {});
   useEffect(() => {
+    let cancelled = false;
     const brushCanvas = brushCanvasRef.current;
     if (!brushCanvas) return;
     brushCanvas.width = canvasDims.w;
@@ -123,11 +125,18 @@ export function Step5OcclusionEmitterStudio({
     if (currentSet.occlusionBrushDataUrl) {
       const img = new Image();
       img.onload = () => {
+        if (cancelled) return;
         bCtx.clearRect(0, 0, canvasDims.w, canvasDims.h);
         bCtx.drawImage(img, 0, 0, canvasDims.w, canvasDims.h);
+        redrawRef.current();
       };
       img.src = currentSet.occlusionBrushDataUrl;
+    } else {
+      redrawRef.current();
     }
+    return () => {
+      cancelled = true;
+    };
   }, [canvasDims.h, canvasDims.w, currentSet.occlusionBrushDataUrl, editAspect]);
 
   // Draw live interactive canvas
@@ -338,6 +347,7 @@ export function Step5OcclusionEmitterStudio({
   }, [plateSrc, redraw]);
 
   useEffect(() => {
+    redrawRef.current = redraw;
     redraw();
   }, [redraw]);
 
@@ -571,6 +581,7 @@ export function Step5OcclusionEmitterStudio({
             onPointerMove={handlePointerMove}
             onPointerUp={handlePointerUp}
             onPointerLeave={handlePointerUp}
+            onPointerCancel={handlePointerUp}
             className={`rounded-lg cursor-crosshair touch-none ${
               editAspect === '9:16' ? 'max-h-[540px] w-auto' : 'w-full h-auto'
             }`}
@@ -726,7 +737,10 @@ export function Step5OcclusionEmitterStudio({
                       step={0.01}
                       value={rVal}
                       onChange={(e) => {
-                        const nextRadii = [...currentSet.emitter.radiiByStage];
+                        const fallback = createDefaultRadiiByStage(project.stages.length, editAspect);
+                        const nextRadii = project.stages.map(
+                          (_, rIdx) => currentSet.emitter.radiiByStage[rIdx] ?? fallback[rIdx] ?? 0.2
+                        );
                         nextRadii[idx] = Number(e.target.value);
                         commitSetPatch({
                           emitter: {

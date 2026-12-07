@@ -1,0 +1,89 @@
+/* Borderless Top Shell Navigation (z-index: 90; strictly below Fracture Modal z-120) */
+.hf-shell-nav {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 90;
+  height: 60px;
+  padding: 0 clamp(1rem, 3.5vw, 2.5rem);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  background: transparent;
+  border-bottom: 1px solid transparent;
+  transition: background-color 200ms cubic-bezier(0.22, 1, 0.36, 1), border-color 200ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.hf-shell-nav.is-scrolled {
+  background: rgba(5, 8, 17, 0.82);
+  border-bottom-color: rgba(148, 163, 184, 0.2);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+}
+
+.hf-shell-brand {
+  font-size: 1.05rem;
+  font-weight: 800;
+  letter-spacing: -0.025em;
+  color: #ffffff;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.hf-shell-links {
+  display: flex;
+  align-items: center;
+  gap: clamp(0.35rem, 1.4vw, 1.1rem);
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.hf-shell-links::-webkit-scrollbar {
+  display: none;
+}
+
+.hf-shell-link {
+  color: rgba(226, 232, 240, 0.8);
+  text-decoration: none;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  white-space: nowrap;
+  padding: 0.3rem 0.55rem;
+  border-radius: 999px;
+  transition: color 160ms cubic-bezier(0.22, 1, 0.36, 1), background-color 160ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.hf-shell-link:hover,
+.hf-shell-link.is-active {
+  color: #ffffff;
+  background: rgba(56, 232, 255, 0.14);
+}
+
+.hf-sound-btn {
+  border: 1px solid rgba(148, 163, 184, 0.32);
+  background: rgba(15, 23, 42, 0.68);
+  color: #e2e8f0;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  padding: 0.35rem 0.8rem;
+  border-radius: 999px;
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.hf-sound-btn[aria-pressed="true"] {
+  border-color: #38e8ff;
+  color: #38e8ff;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hf-shell-nav,
+  .hf-shell-link {
+    transition: none;
+  }
+}

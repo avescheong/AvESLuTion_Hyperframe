@@ -119,52 +119,59 @@ export function Step4Keyframes({
     onNotify(`Switched Step 4 Keyframe Set to native ${nextAspect}.`);
   };
 
+  const auditStagesAgainstKf1 = useCallback(
+    async (stagesToAudit: typeof activeStages) => {
+      const anchor = stagesToAudit[0]?.imageSrc;
+      if (!anchor) return stagesToAudit;
+      const maskForAudit = activeAspect === '9:16' ? null : project.mask.maskDataUrl;
+      return Promise.all(
+        stagesToAudit.map(async (st, idx) => {
+          if (idx === 0) {
+            return {
+              ...st,
+              drift: {
+                mae: 0,
+                edgeCorrelation: 1,
+                status: 'locked' as const,
+                auditedAt: Date.now(),
+                source: 'computed' as const,
+              },
+            };
+          }
+          if (!st.imageSrc) return st;
+          try {
+            const metrics = await auditKeyframePairInBrowser(anchor, st.imageSrc, maskForAudit);
+            return { ...st, drift: metrics };
+          } catch {
+            return st;
+          }
+        })
+      );
+    },
+    [activeAspect, project.mask.maskDataUrl]
+  );
+
   const runFullDriftAudit = useCallback(
     async (stagesOverride = activeStages) => {
       const anchor = stagesOverride[0]?.imageSrc;
       if (!anchor) return;
       setIsAuditing(true);
       try {
-        const updated = await Promise.all(
-          stagesOverride.map(async (st, idx) => {
-            if (idx === 0) {
-              return {
-                ...st,
-                drift: {
-                  mae: 0,
-                  edgeCorrelation: 1,
-                  status: 'locked' as const,
-                  auditedAt: Date.now(),
-                  source: 'computed' as const,
-                },
-              };
-            }
-            if (!st.imageSrc) return st;
-            try {
-              const metrics = await auditKeyframePairInBrowser(
-                anchor,
-                st.imageSrc,
-                project.mask.maskDataUrl
-              );
-              return { ...st, drift: metrics };
-            } catch {
-              return st;
-            }
-          })
-        );
+        const updated = await auditStagesAgainstKf1(stagesOverride);
         commitActiveSetStages(updated);
       } finally {
         setIsAuditing(false);
       }
     },
-    [activeStages, commitActiveSetStages, project.mask.maskDataUrl]
+    [activeStages, auditStagesAgainstKf1, commitActiveSetStages]
   );
 
   const handleIngestSlotFile = useCallback(
     async (slotIdx: number, file: File | Blob) => {
       try {
         const encoded = await normalizeImageToWebp(file, targetDims.w, targetDims.h, 0.93);
-        const nextStages = activeStages.map((st, i) =>
+        const maskForAudit = activeAspect === '9:16' ? null : project.mask.maskDataUrl;
+        let nextStages = activeStages.map((st, i) =>
           i === slotIdx
             ? {
                 ...st,
@@ -182,20 +189,12 @@ export function Step4Keyframes({
           const metrics = await auditKeyframePairInBrowser(
             anchorSrc,
             encoded.dataUrl,
-            project.mask.maskDataUrl
+            maskForAudit
           );
           nextStages[slotIdx] = { ...nextStages[slotIdx], drift: metrics };
         } else if (slotIdx === 0) {
-          nextStages[0] = {
-            ...nextStages[0],
-            drift: {
-              mae: 0,
-              edgeCorrelation: 1,
-              status: 'locked',
-              auditedAt: Date.now(),
-              source: 'computed',
-            },
-          };
+          // Replacing KF1 invalidates previous drift scores on KF2..KFn; re-audit immediately
+          nextStages = await auditStagesAgainstKf1(nextStages);
         }
 
         commitActiveSetStages(nextStages);
@@ -206,7 +205,16 @@ export function Step4Keyframes({
         onNotify(err instanceof Error ? err.message : 'Unable to decode uploaded image.');
       }
     },
-    [activeAspect, activeStages, commitActiveSetStages, onNotify, project.mask.maskDataUrl, targetDims.h, targetDims.w]
+    [
+      activeAspect,
+      activeStages,
+      auditStagesAgainstKf1,
+      commitActiveSetStages,
+      onNotify,
+      project.mask.maskDataUrl,
+      targetDims.h,
+      targetDims.w,
+    ]
   );
 
   const handleBatchUploadFiles = useCallback(
@@ -219,6 +227,7 @@ export function Step4Keyframes({
         return;
       }
       setIsBatchUploading(true);
+      setIsAuditing(true);
       try {
         const count = Math.min(imageFiles.length, activeStages.length);
         const encodedList = await Promise.all(
@@ -238,21 +247,33 @@ export function Step4Keyframes({
             driftOverride: false,
           };
         });
-        commitActiveSetStages(nextStages, {
+        const auditedStages = await auditStagesAgainstKf1(nextStages);
+        commitActiveSetStages(auditedStages, {
           kf1Gate:
             count >= 2
               ? { zeroStrayText: true, cleanCopyPocket: true, zeroFrozenParticles: true }
               : project.kf1Gate,
         });
-        onNotify(`Batch-encoded ${count} native ${activeAspect} WebP keyframes — running Camera-Lock Audit...`);
-        await runFullDriftAudit(nextStages);
+        onNotify(
+          `Batch-encoded & audited ${count} native ${activeAspect} WebP keyframes.`
+        );
       } catch (err) {
         onNotify(err instanceof Error ? err.message : 'Batch upload failed.');
       } finally {
+        setIsAuditing(false);
         setIsBatchUploading(false);
       }
     },
-    [activeAspect, activeStages, commitActiveSetStages, onNotify, project.kf1Gate, runFullDriftAudit, targetDims.h, targetDims.w]
+    [
+      activeAspect,
+      activeStages,
+      auditStagesAgainstKf1,
+      commitActiveSetStages,
+      onNotify,
+      project.kf1Gate,
+      targetDims.h,
+      targetDims.w,
+    ]
   );
 
   // Global Ctrl+V clipboard paste listener for active slot
@@ -278,6 +299,7 @@ export function Step4Keyframes({
 
   const handleGridSlice = async (file: File, gridSize: 2 | 3) => {
     setIsSlicing(true);
+    setIsAuditing(true);
     try {
       const slices = await sliceContactSheetGrid(
         file,
@@ -298,14 +320,17 @@ export function Step4Keyframes({
           driftOverride: false,
         };
       });
-      commitActiveSetStages(nextStages, {
+      const auditedStages = await auditStagesAgainstKf1(nextStages);
+      commitActiveSetStages(auditedStages, {
         kf1Gate: { zeroStrayText: true, cleanCopyPocket: true, zeroFrozenParticles: true },
       });
-      onNotify(`Sliced ${gridSize}×${gridSize} contact sheet into ${Math.min(slices.length, nextStages.length)} ${activeAspect} WebP keyframes.`);
-      await runFullDriftAudit(nextStages);
+      onNotify(
+        `Sliced & audited ${gridSize}×${gridSize} contact sheet into ${Math.min(slices.length, auditedStages.length)} ${activeAspect} WebP keyframes.`
+      );
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'Contact-sheet slicing failed.');
     } finally {
+      setIsAuditing(false);
       setIsSlicing(false);
     }
   };

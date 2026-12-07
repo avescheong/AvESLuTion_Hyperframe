@@ -1,0 +1,112 @@
+{
+  "schemaVersion": "4.1-closed-loop",
+  "generatedAt": "2026-12-07T09:55:59.691Z",
+  "source": "aveslution-closed-loop-vm",
+  "vaultId": "act-3-product-vault",
+  "baseCount": 6,
+  "meteors": [
+    {
+      "id": "hyperframe-engine",
+      "serial": "M-01",
+      "name": "HyperFrame Engine v4",
+      "category": "Scroll Graphics",
+      "tagline": "Dual-aspect WebGL + 2.5D occlusion scroll runtime",
+      "summary": "Compiles locked-camera keyframes, RGB motion masks, and sprite shatter physics into lean modular WebGL acts.",
+      "accentColor": "#38e8ff",
+      "layers": [
+        "WebGL Shader Plate",
+        "2.5D Occlusion Mask",
+        "60 FPS Particle Vortex"
+      ],
+      "architectureNotes": "Scoped mountHyperframe(root, sharedCtx) with IntersectionObserver ±320px rAF gating, zero singleton IDs, and overflow-x: clip sticky safety.",
+      "liveStageNotes": "Supports live 16:9 / 9:16 instant reflow, unified visualP progress scrub, and shared SpaceAudioBus synthesis.",
+      "repoSlug": "AvESLuTion_Hyperframe"
+    },
+    {
+      "id": "san-jie-guardians",
+      "serial": "M-02",
+      "name": "San Jie Guardians",
+      "category": "Interactive Lore",
+      "tagline": "Zero-drift 17-character interactive chronicle",
+      "summary": "Canonical character sheets, 4-stage companion evolutions, and zero-drift illustrated plates unified in one responsive portal.",
+      "accentColor": "#fbbf24",
+      "layers": [
+        "Sanctuary Backdrop",
+        "Guardian Cutout Plane",
+        "Relic Spec Overlay"
+      ],
+      "architectureNotes": "Deterministic asset registry with local-first portable WebP plates and locked camera framing across aspect ratios.",
+      "liveStageNotes": "Continuous scroll choreography paired with crisp portrait mobile fallback and accessible keyboard navigation.",
+      "repoSlug": "San_Jie_Guardians"
+    },
+    {
+      "id": "scrolls-of-pythonia",
+      "serial": "M-03",
+      "name": "Scrolls of Pythonia",
+      "category": "Coding IDE",
+      "tagline": "Interactive 16x8 grid coding adventure studio",
+      "summary": "HTML5 canvas coding studio pairing visual sprite missions with structured Python execution and live stage feedback.",
+      "accentColor": "#a78bfa",
+      "layers": [
+        "Isometric Tile Stage",
+        "Hero Kai Sprite Layer",
+        "Spellbook HUD Shell"
+      ],
+      "architectureNotes": "Modular zero-build vanilla ES modules with deterministic grid state, save/load persistence, and canvas pixel crispness.",
+      "liveStageNotes": "Real-time step execution synchronized with sprite animation frames and immediate inline mission cards.",
+      "repoSlug": "Scrolls_of_Pythonia"
+    },
+    {
+      "id": "kindness-city",
+      "serial": "M-04",
+      "name": "Kindness City World",
+      "category": "Scrollytelling",
+      "tagline": "Multi-plane parallax landmark journey",
+      "summary": "Illustrated vertical scroll journey across city landmarks powered by dense-GOP video scrubbing and layered foreground depth.",
+      "accentColor": "#34d399",
+      "layers": [
+        "Horizon Sky Plane",
+        "City Landmark Midground",
+        "Foreground Pedestrian Rail"
+      ],
+      "architectureNotes": "Pure static HTML/CSS/JS scrollytelling engine built for instant GitHub Pages and Netlify edge delivery.",
+      "liveStageNotes": "Smooth lerp-damped vertical scrub with zero layout shift and reduced-motion static fallback.",
+      "repoSlug": "Kindness_City"
+    },
+    {
+      "id": "ssr-publishing-engine",
+      "serial": "M-05",
+      "name": "SSR Institutional Engine",
+      "category": "FinTech Publishing",
+      "tagline": "Deterministic A4 vector equity compendium compiler",
+      "summary": "Transforms multi-factor Bursa Malaysia equity research and dividend stress tests into print-ready institutional briefs.",
+      "accentColor": "#60a5fa",
+      "layers": [
+        "Data Ingestion Matrix",
+        "Stress-Test Compute Layer",
+        "A4 Vector Print Sheet"
+      ],
+      "architectureNotes": "Sub-second deterministic HTML/PDF component compiler with strict numeric audit trails and zero floating-point drift.",
+      "liveStageNotes": "Interactive multi-zone decision matrix with instant print preview and structured tabular numeric alignment.",
+      "repoSlug": "SSR_Publishing_Engine"
+    },
+    {
+      "id": "aigeek-documentary",
+      "serial": "M-06",
+      "name": "AIGeek Video Pipeline",
+      "category": "Motion Code",
+      "tagline": "Offline 1080p/9:16 documentary renderer in code",
+      "summary": "Produces evidence-board and stickman documentary videos with VO-locked camera cues, alpha cutouts, and -14 LUFS audio.",
+      "accentColor": "#fb7185",
+      "layers": [
+        "Evidence Board Canvas",
+        "Alpha Cutout Actors",
+        "Bilingual Caption Track"
+      ],
+      "architectureNotes": "Modular insert engines (KF0-KF5 Hyperframe, animated charts, and stickman physics) compiled offline to CRF 24 MP4.",
+      "liveStageNotes": "Frame-accurate VO timeline alignment with zero-drift vector pins and automated sidechain audio ducking.",
+      "repoSlug": "AIGeek_Documentary"
+    }
+  ],
+  "dynamicProducts": []
+}

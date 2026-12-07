@@ -17,6 +17,7 @@ import {
   generateOrbitalVaultCss,
   generateOrbitalVaultRuntimeJs,
   generateOrbitalVaultSectionHtml,
+  generateVaultManifestJson,
 } from './orbitalVaultExporter';
 import { sanitizeSlug } from './hyperframeMath';
 import { computeCrc32, createZipArchive, dataUrlToBytes, type ZipEntryInput } from './zipBuilder';
@@ -53,6 +54,21 @@ export interface MultiActQaResult {
   items: MultiActQaItem[];
 }
 
+export type AssetResolver = (src: string) => Promise<Uint8Array>;
+
+export interface MultiActBuildOptions {
+  resolveAsset?: AssetResolver;
+  extraManifestProducts?: unknown[];
+}
+
+export interface MultiActFileMapResult {
+  entries: ZipEntryInput[];
+  deduplicatedSprites: number;
+  savedBytes: number;
+  vaultManifestJson: string;
+  studioManifestJson: string;
+}
+
 export interface MultiActZipResult {
   zipBytes: Uint8Array;
   fileList: string[];
@@ -73,6 +89,13 @@ function getActInstanceId(slot: MultiActSlot, index: number): string {
   return `act-${index + 1}-${base}`;
 }
 
+function cloneLivingProject(project: LivingProject): LivingProject {
+  if (typeof structuredClone === 'function') {
+    return structuredClone(project);
+  }
+  return JSON.parse(JSON.stringify(project)) as LivingProject;
+}
+
 export function createDefaultThreeActComposition(
   availableProjects: LivingProject[] = []
 ): MultiActCompositionConfig {
@@ -80,7 +103,7 @@ export function createDefaultThreeActComposition(
     (p) => p.presetId === 'scifi-rune-portal-v3' || p.slug.includes('scifi-rune-portal')
   );
   const act1Raw = existingPortal
-    ? { ...existingPortal, stages: existingPortal.stages.map((s) => ({ ...s })) }
+    ? cloneLivingProject(existingPortal)
     : createLivingProjectFromPreset('scifi-rune-portal-v3');
 
   const act1Headlines = [
@@ -134,10 +157,14 @@ export function createDefaultThreeActComposition(
   };
 
   const existingObservatory = availableProjects.find(
-    (p) => p.presetId === 'celestial-sunken-observatory' || p.id.includes('showcase-masterpiece')
+    (p) =>
+      p.presetId === 'celestial-sunken-observatory' ||
+      p.slug === 'celestial-sunken-observatory' ||
+      p.id.includes('celestial-observatory') ||
+      p.id.includes('showcase-masterpiece')
   );
   const act2Raw = existingObservatory
-    ? { ...existingObservatory, stages: existingObservatory.stages.map((s) => ({ ...s })) }
+    ? cloneLivingProject(existingObservatory)
     : createShowcaseMasterpieceProject();
   const act2Headlines = [
     'Sunken Observatory at Dusk',
@@ -156,6 +183,26 @@ export function createDefaultThreeActComposition(
     headline: s.headline || act2Headlines[idx] || s.label,
     subline: s.subline || act2Sublines[idx] || '',
   }));
+  if (act2Raw.aspectSets) {
+    act2Raw.aspectSets = {
+      '16:9': {
+        ...act2Raw.aspectSets['16:9'],
+        stages: act2Raw.aspectSets['16:9'].stages.map((s, idx) => ({
+          ...s,
+          headline: s.headline || act2Headlines[idx] || s.label,
+          subline: s.subline || act2Sublines[idx] || '',
+        })),
+      },
+      '9:16': {
+        ...act2Raw.aspectSets['9:16'],
+        stages: act2Raw.aspectSets['9:16'].stages.map((s, idx) => ({
+          ...s,
+          headline: s.headline || act2Headlines[idx] || s.label,
+          subline: s.subline || act2Sublines[idx] || '',
+        })),
+      },
+    };
+  }
   act2Raw.tactile = {
     gravityChargeVortex: act2Raw.tactile?.gravityChargeVortex ?? true,
     beforeAfterWipe: act2Raw.tactile?.beforeAfterWipe ?? true,
@@ -690,9 +737,48 @@ function detectImageExt(src: string, bytes: Uint8Array): string {
   return 'png';
 }
 
-export async function buildMultiActModularZip(
-  config: MultiActCompositionConfig
-): Promise<MultiActZipResult> {
+export function generateStudioManifestJson(config: MultiActCompositionConfig): string {
+  return JSON.stringify(
+    {
+      schemaVersion: '4.1-closed-loop',
+      generatedAt: new Date().toISOString(),
+      title: config.title,
+      brandTitle: config.brandTitle,
+      pureScrollMode: config.pureScrollMode,
+      includeOrbitalVault: config.includeOrbitalVault,
+      acts: config.acts.map((slot, idx) => ({
+        slotId: slot.slotId,
+        instanceId: getActInstanceId(slot, idx),
+        presetId: slot.project.presetId ?? null,
+        title: slot.project.title,
+        slug: slot.project.slug,
+        stageCount: slot.project.stages.length,
+        scrollRunwayVh: slot.project.scrollRunwayVh,
+        navLabel: slot.navLabel,
+        bridgeAfter: slot.bridgeAfter,
+        deferHydration: idx > 0,
+      })),
+      orbitalVault: config.includeOrbitalVault
+        ? {
+            instanceId: sanitizeSlug(config.orbitalVault.instanceId) || 'act-3-product-vault',
+            title: config.orbitalVault.title,
+            baseMeteorCount: config.orbitalVault.meteors.length,
+            reserveCount: config.orbitalVault.reserveArchetypes.length,
+            githubOwner: config.orbitalVault.githubExpansion.owner,
+            cutoffDate: config.orbitalVault.githubExpansion.cutoffDate,
+          }
+        : null,
+    },
+    null,
+    2
+  );
+}
+
+export async function buildMultiActFileMap(
+  config: MultiActCompositionConfig,
+  options?: MultiActBuildOptions
+): Promise<MultiActFileMapResult> {
+  const resolveBytes = options?.resolveAsset ?? resolveSrcToBytes;
   const entries: ZipEntryInput[] = [];
   const sharedSpriteMap = new Map<string, string>();
   let deduplicatedSprites = 0;
@@ -717,7 +803,7 @@ export async function buildMultiActModularZip(
     for (let sIdx = 0; sIdx < actSprites.length; sIdx++) {
       const sp = actSprites[sIdx];
       if (!sp.dataUrl) continue;
-      const bytes = await resolveSrcToBytes(sp.dataUrl);
+      const bytes = await resolveBytes(sp.dataUrl);
       const fingerprint = `${computeCrc32(bytes).toString(16)}_${bytes.byteLength}`;
       let sharedRel = sharedSpriteMap.get(fingerprint);
       if (!sharedRel) {
@@ -732,7 +818,7 @@ export async function buildMultiActModularZip(
       resolvedSpritePaths.push(`./${sharedRel}`);
     }
 
-    // Per-act CSS & ES Module JS
+    // Per-act CSS & ES Module JS (Act I hydrates immediately; Act II+ lazy-hydrates within ±600px)
     entries.push({
       path: `css/${id}.css`,
       data: generateLivingCss(slot.project, {
@@ -749,6 +835,7 @@ export async function buildMultiActModularZip(
         assetPrefix,
         spriteFiles: resolvedSpritePaths,
         pureScrollMode: config.pureScrollMode,
+        deferHydration: idx > 0,
       }),
     });
 
@@ -756,7 +843,7 @@ export async function buildMultiActModularZip(
     for (let k = 0; k < aspectSets['16:9'].stages.length; k++) {
       const st = aspectSets['16:9'].stages[k];
       if (!st.imageSrc) continue;
-      const bytes = await resolveSrcToBytes(st.imageSrc);
+      const bytes = await resolveBytes(st.imageSrc);
       const name = `kf${k + 1}_${sanitizeSlug(st.stageId || st.label) || k + 1}.webp`;
       entries.push({ path: `assets/act-${idx + 1}/${name}`, data: bytes });
     }
@@ -765,19 +852,24 @@ export async function buildMultiActModularZip(
     for (let k = 0; k < aspectSets['9:16'].stages.length; k++) {
       const st = aspectSets['9:16'].stages[k];
       if (!st.imageSrc) continue;
-      const bytes = await resolveSrcToBytes(st.imageSrc);
+      const bytes = await resolveBytes(st.imageSrc);
       const name = `kf${k + 1}_${sanitizeSlug(st.stageId || st.label) || k + 1}.webp`;
       entries.push({ path: `assets/act-${idx + 1}/mobile/${name}`, data: bytes });
     }
 
     // Motion Mask
     if (slot.project.mask.maskDataUrl) {
-      const maskBytes = await resolveSrcToBytes(slot.project.mask.maskDataUrl);
+      const maskBytes = await resolveBytes(slot.project.mask.maskDataUrl);
       entries.push({ path: `assets/act-${idx + 1}/motion_mask.png`, data: maskBytes });
     }
   }
 
+  let vaultManifestJson = '';
   if (config.includeOrbitalVault) {
+    vaultManifestJson = generateVaultManifestJson(
+      config.orbitalVault,
+      options?.extraManifestProducts ?? []
+    );
     entries.push({ path: 'css/act-vault.css', data: generateOrbitalVaultCss(config.orbitalVault) });
     entries.push({
       path: 'js/acts/github-sync-adapter.js',
@@ -787,7 +879,17 @@ export async function buildMultiActModularZip(
       path: 'js/acts/act-vault.js',
       data: generateOrbitalVaultRuntimeJs(config.orbitalVault, { inlineGithubAdapter: false }),
     });
+    entries.push({
+      path: 'data/vault-manifest.json',
+      data: vaultManifestJson,
+    });
   }
+
+  const studioManifestJson = generateStudioManifestJson(config);
+  entries.push({
+    path: 'data/studio-manifest.json',
+    data: studioManifestJson,
+  });
 
   entries.push({ path: 'js/main.js', data: generateMultiActMainJs(config) });
   entries.push({ path: 'index.html', data: generateMultiActIndexHtml(config) });
@@ -795,9 +897,23 @@ export async function buildMultiActModularZip(
   entries.push({ path: '_redirects', data: generateLivingRedirects() });
   entries.push({
     path: 'INTEGRATION_README.md',
-    data: `# ${config.title} — Closed-Loop Multi-Act Bundle (AvESLuTion v4.0)\n\nActs: ${config.acts.length}${config.includeOrbitalVault ? ' + Orbital Product Vault' : ''}\nShared AudioBus: js/core/space-audio-bus.js\nDeduplicated Sprites: ${deduplicatedSprites} (${savedBytes} bytes saved in assets/shared/)\n\nDeploy directly to Netlify or serve via any static HTTP server.\n`,
+    data: `# ${config.title} — Closed-Loop Multi-Act Bundle (AvESLuTion v4.1)\n\nActs: ${config.acts.length}${config.includeOrbitalVault ? ' + Orbital Product Vault' : ''}\nShared AudioBus: js/core/space-audio-bus.js\nClosed-Loop Data Feeds: data/vault-manifest.json, data/studio-manifest.json\nDeduplicated Sprites: ${deduplicatedSprites} (${savedBytes} bytes saved in assets/shared/)\nHeadless QA Mode: append ?qaMode=1 for deterministic single-frame visual inspection.\n\nDeploy directly to Netlify, GitHub Pages, or self-host via any static HTTP server / Agent VM.\n`,
   });
 
+  return {
+    entries,
+    deduplicatedSprites,
+    savedBytes,
+    vaultManifestJson,
+    studioManifestJson,
+  };
+}
+
+export async function buildMultiActModularZip(
+  config: MultiActCompositionConfig,
+  options?: MultiActBuildOptions
+): Promise<MultiActZipResult> {
+  const { entries, deduplicatedSprites, savedBytes } = await buildMultiActFileMap(config, options);
   const zipBytes = createZipArchive(entries);
   return {
     zipBytes,
@@ -825,8 +941,12 @@ export function runMultiActQaCheck(config: MultiActCompositionConfig): MultiActQ
       moduleMode: true,
       assetPrefix: `./assets/act-${idx + 1}/`,
       pureScrollMode: config.pureScrollMode,
+      deferHydration: idx > 0,
     })
   );
+  const vaultAdapterJs = config.includeOrbitalVault
+    ? generateGithubSyncAdapterJs(config.orbitalVault)
+    : '';
   const vaultJs = config.includeOrbitalVault
     ? generateOrbitalVaultRuntimeJs(config.orbitalVault, { inlineGithubAdapter: false })
     : '';
@@ -856,6 +976,24 @@ export function runMultiActQaCheck(config: MultiActCompositionConfig): MultiActQ
     (!config.includeOrbitalVault || vaultCss.includes('z-index: 120'));
 
   const hasLcpPriority = html.includes('fetchpriority="high"');
+
+  const act1Immediate = actJsList.length > 0 && actJsList[0].includes('const DEFER_HYDRATION = false;');
+  const laterActsDeferred =
+    actJsList.length <= 1 ||
+    actJsList.slice(1).every((js) => js.includes('const DEFER_HYDRATION = true;'));
+  const aspectOnlyHydration =
+    actJsList.length > 0 &&
+    actJsList.every((js) => js.includes('ensureAspectLoaded') && js.includes('ensureHydrated'));
+  const hasLazyHydration = act1Immediate && laterActsDeferred && aspectOnlyHydration;
+
+  const hasQaModeAndThrottle =
+    actJsList.length > 0 &&
+    actJsList.every((js) => js.includes('qaMode') && js.includes('isSoftwareGl'));
+  const hasTimeoutSafeManifestSync =
+    !config.includeOrbitalVault ||
+    (vaultAdapterJs.includes('AbortController') &&
+      vaultAdapterJs.includes('FETCH_TIMEOUT_MS') &&
+      vaultAdapterJs.includes('./data/vault-manifest.json'));
 
   const items: MultiActQaItem[] = [
     {
@@ -895,6 +1033,20 @@ export function runMultiActQaCheck(config: MultiActCompositionConfig): MultiActQ
       label: 'LCP Preload fetchpriority="high"',
       passed: hasLcpPriority,
       detail: 'Act I KF1 keyframe preloaded with fetchpriority="high".',
+    },
+    {
+      id: 'lazy-act-hydration',
+      label: 'Lazy Act II+ Hydration & Aspect-Only Loading',
+      passed: hasLazyHydration,
+      detail:
+        'Act I loads only active aspect immediately; Act II+ defers off-screen plates until ±600px.',
+    },
+    {
+      id: 'timeout-safe-sync-qa',
+      label: 'Timeout-Safe Manifest Sync & Headless VM QA Mode',
+      passed: hasQaModeAndThrottle && hasTimeoutSafeManifestSync,
+      detail:
+        '3.5s AbortController manifest feed (data/vault-manifest.json) + ?qaMode=1 & SwiftShader throttle.',
     },
   ];
 
@@ -978,6 +1130,7 @@ export function buildMultiActPreviewHtml(
         instanceId: id,
         moduleMode: true,
         pureScrollMode: config.pureScrollMode,
+        deferHydration: idx > 0,
       })
         .replace(/export\s*\{\s*mountHyperframe\s*\};?/g, '')
         .replace(/export\s+default\s+mountHyperframe;?/g, '');

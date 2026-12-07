@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowRight,
   Bookmark,
@@ -112,6 +112,15 @@ export function Step1Ideas({
   const [isScouting, setIsScouting] = useState(false);
   const [apiError, setApiError] = useState('');
   const [copiedPrompt, setCopiedPrompt] = useState(false);
+
+  useEffect(() => {
+    const matched = canonicalReferences.find((c) => c.id === project.presetId);
+    if (matched) {
+      setSelectedRefId(matched.id);
+    }
+    setNicheInput(project.niche || 'Eco-retreat, wellness & editorial brand');
+    setCustomMode(project.progressionMode ?? 'lighting-only');
+  }, [canonicalReferences, project.id, project.presetId, project.niche, project.progressionMode]);
 
   const scoutPrompt = buildIdeaScoutBridgePrompt(
     nicheInput,
@@ -521,7 +530,9 @@ export function Step1Ideas({
               <div className="text-[11px] font-mono font-medium text-emerald-700 dark:text-emerald-400">
                 CANONICAL REFERENCE #{activeCanonical.canonicalIndex ?? 1} · {activeCanonical.stages.length} VERIFIED WEBP KEYFRAMES ·{' '}
                 {activeCanonical.progressionMode && activeCanonical.progressionMode !== 'lighting-only'
-                  ? 'DUAL-ASPECT 16:9 + 9:16 · 2.5D OCCLUSION + SPRITE SHATTER'
+                  ? activeCanonical.referenceMaskSrc
+                    ? 'ALL-FEATURES HYBRID · 16:9 + 9:16 · RGB MASK + 2.5D OCCLUSION + SPRITE SHATTER'
+                    : 'DUAL-ASPECT 16:9 + 9:16 · 2.5D OCCLUSION + SPRITE SHATTER'
                   : '3-CHANNEL RGB MASK'}
               </div>
               <h2 className="font-display text-xl sm:text-2xl font-bold text-slate-900 dark:text-white mt-1.5">

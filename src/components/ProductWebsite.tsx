@@ -13,7 +13,7 @@ import {
   SlidersHorizontal,
   Sparkles,
 } from 'lucide-react';
-import type { WorkspaceTab } from '../types/hyperframe';
+import type { StudioMode } from '../types/livingHyperframe';
 import {
   buildScrimCss,
   calculateScrollBackdropState,
@@ -22,7 +22,7 @@ import {
 } from '../utils/hyperframeMath';
 
 interface ProductWebsiteProps {
-  onLaunchStudio: (tab?: WorkspaceTab) => void;
+  onLaunchStudio: (mode?: StudioMode) => void;
 }
 
 const ECOSYSTEM_HUB_URL = 'https://avescheong.github.io/GitHub_Aves_Cheong/';
@@ -30,7 +30,8 @@ const REPO_URL = 'https://github.com/avescheong/AvESLuTion_Hyperframe';
 const ALL_REPOS_URL = 'https://github.com/avescheong?tab=repositories';
 
 const PILLARS: {
-  id: WorkspaceTab;
+  id: string;
+  mode: StudioMode;
   title: string;
   badge: string;
   description: string;
@@ -40,47 +41,51 @@ const PILLARS: {
   icon: React.ComponentType<{ className?: string }>;
 }[] = [
   {
-    id: 'studio',
-    title: 'Hyperframe Studio',
-    badge: '24–300 Frames · Real-Time Canvas',
+    id: 'guided-studio',
+    mode: 'guided',
+    title: '8-Step Guided Hyperframe Studio',
+    badge: 'Dual-Aspect 16:9 + 9:16 · 60 FPS Canvas',
     description:
-      'Convert photos and videos into inertia-damped scroll backdrops with multi-axis camera rigs, split comparison, network load racing, and auto-fit byte budgets.',
-    cta: 'Launch Studio',
-    image: './src/assets/images/sample_coastal_motion_1795823558597.jpg',
-    alt: 'Aerial North Atlantic ocean waves rolling past basalt sea cliffs at dawn',
+      'Build pixel-locked multi-stage scroll backdrops with Gemini prompt templates, MAE camera-lock drift audits, 3-channel RGB motion masks, and 2.5D foreground occlusion.',
+    cta: 'Launch Guided Studio',
+    image: './assets/aistudio/astral_16x9_kf4_apex.webp',
+    alt: 'Celestial Sunken Observatory illuminated astrolabe portal over mirror temple lake',
     icon: SlidersHorizontal,
   },
   {
-    id: 'director',
-    title: 'Story Director',
-    badge: 'WebGL2 Shaders · Spatial Pins',
+    id: 'vfx-physics',
+    mode: 'guided',
+    title: 'Sprite Shatter & 7-Layer Plasma VFX',
+    badge: 'Zero-G Meteors · Hold-to-Charge Vortex',
     description:
-      'Sequence multi-scene narratives with 6 GLSL fragment transitions, 5 cinema color grades, camera-tracked interactive hotspots, and offline WebM rendering.',
-    cta: 'Launch Story Director',
-    image: './src/assets/images/sample_architecture_pavilion_1795823556780.jpg',
-    alt: 'Minimalist concrete and glass pavilion reflecting over still water at twilight',
+      'Layer transparent cutout sprite emitters, perimeter collision shatter physics, dielectric plasma bolts, optical flares, before/after wipe curtains, and Web Audio synthesis.',
+    cta: 'Explore VFX Pipeline',
+    image: './assets/aistudio/scifi_portal_16x9_kf4_full.webp',
+    alt: 'Sci-fi sacred rune portal glowing behind locked foreground silhouette',
     icon: Clapperboard,
   },
   {
-    id: 'batch',
-    title: 'Batch Processing Queue',
-    badge: '1-Click Presets · ZIP & Manifest',
+    id: 'page-composer',
+    mode: 'composer',
+    title: 'Multi-Act Page Composer & Orbital Vault',
+    badge: 'Act I + II + III · Single Continuous Scroll',
     description:
-      'Drop multiple photos and videos at once, apply Scroll Backdrop or Ultra-Light presets across every asset, and download CDN-ready media or JSON manifests.',
-    cta: 'Open Batch Queue',
-    image: './src/assets/images/sample_botanical_macro_1795823557940.jpg',
-    alt: 'Macro photograph of emerald fern fronds and monstera leaves with morning dew',
+      'Chain multiple Living Hyperframes with soft-seam transitions and an interactive Act III 3D Orbital Artifact Vault into one unified desktop and mobile showcase.',
+    cta: 'Open Page Composer',
+    image: './assets/aistudio/kf3_ray_d796b64e.webp',
+    alt: 'Tropical rainforest lake illuminated by afternoon volumetric sunbeams',
     icon: Layers,
   },
   {
-    id: 'embed',
-    title: 'Embed Builder & QA Gate',
-    badge: 'HTML5 · React · Web Component · Iframe',
+    id: 'qa-packager',
+    mode: 'guided',
+    title: 'Dual-Aspect QA Gate & Netlify Packager',
+    badge: 'Lean Split ZIP · Standalone Offline HTML',
     description:
-      'Generate responsive or zero-CDN self-contained embeds, run automated WCAG AA contrast and 0.00 CLS audits, and export standalone HTML or ZIP release packages.',
-    cta: 'Open Embed Builder',
-    image: './src/assets/images/sample_studio_headphones_1795823558492.jpg',
-    alt: 'Brushed titanium and matte charcoal studio headphones on cool slate stone',
+      'Run automated 5-gate camera-lock, mask-moat, sticky-CSS, payload-budget, and accessibility checks, then export Netlify-ready split bundles or single-file HTML.',
+    cta: 'Open QA & Export',
+    image: './assets/aistudio/nordic_kf4_aurora.webp',
+    alt: 'Nordic alpine fjord illuminated by glowing cyan aurora borealis reflections',
     icon: Code2,
   },
 ];
@@ -109,7 +114,7 @@ const WORKFLOW_STEPS = [
 const HeroInteractivePreview = React.memo(function HeroInteractivePreview({
   onLaunchStudio,
 }: {
-  onLaunchStudio: (tab?: WorkspaceTab) => void;
+  onLaunchStudio: (mode?: StudioMode) => void;
 }) {
   const [heroProgress, setHeroProgress] = useState(0.24);
   const [isAutoPlaying, setIsAutoPlaying] = useState(true);
@@ -207,7 +212,7 @@ const HeroInteractivePreview = React.memo(function HeroInteractivePreview({
           />
           <button
             type="button"
-            onClick={() => onLaunchStudio('studio')}
+            onClick={() => onLaunchStudio('guided')}
             className="inline-flex items-center gap-1 text-xs font-semibold text-blue-400 hover:text-blue-300 whitespace-nowrap shrink-0"
           >
             <span>Open in Full Studio</span>
@@ -282,15 +287,15 @@ export function ProductWebsite({ onLaunchStudio }: ProductWebsiteProps) {
           <div className="flex items-center gap-2.5 shrink-0">
             <button
               type="button"
-              onClick={() => onLaunchStudio('director')}
+              onClick={() => onLaunchStudio('composer')}
               className="hidden sm:inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors whitespace-nowrap"
             >
-              <Clapperboard className="w-3.5 h-3.5" />
-              <span>Story Director</span>
+              <Layers className="w-3.5 h-3.5" />
+              <span>Page Composer</span>
             </button>
             <button
               type="button"
-              onClick={() => onLaunchStudio('studio')}
+              onClick={() => onLaunchStudio('guided')}
               className="inline-flex items-center gap-1.5 px-3.5 sm:px-4 py-2 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-700 rounded-lg transition-colors whitespace-nowrap shadow-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-2"
             >
               <span>Launch Studio</span>
@@ -329,7 +334,7 @@ export function ProductWebsite({ onLaunchStudio }: ProductWebsiteProps) {
               <div className="flex flex-wrap items-center gap-3 pt-1">
                 <button
                   type="button"
-                  onClick={() => onLaunchStudio('studio')}
+                  onClick={() => onLaunchStudio('guided')}
                   className="inline-flex items-center gap-2 px-5 py-3 text-sm font-semibold text-white bg-blue-600 hover:bg-blue-700 rounded-xl transition-colors shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-2"
                 >
                   <Film className="w-4 h-4" />
@@ -337,11 +342,11 @@ export function ProductWebsite({ onLaunchStudio }: ProductWebsiteProps) {
                 </button>
                 <button
                   type="button"
-                  onClick={() => onLaunchStudio('director')}
+                  onClick={() => onLaunchStudio('composer')}
                   className="inline-flex items-center gap-2 px-4 py-3 text-sm font-semibold text-slate-800 bg-slate-100 hover:bg-slate-200 rounded-xl transition-colors"
                 >
                   <Sparkles className="w-4 h-4 text-blue-600" />
-                  <span>Open Story Director</span>
+                  <span>Open Page Composer</span>
                 </button>
                 <a
                   href={ECOSYSTEM_HUB_URL}
@@ -428,7 +433,7 @@ export function ProductWebsite({ onLaunchStudio }: ProductWebsiteProps) {
                     <div>
                       <button
                         type="button"
-                        onClick={() => onLaunchStudio(pillar.id)}
+                        onClick={() => onLaunchStudio(pillar.mode)}
                         className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-slate-900 hover:bg-blue-600 rounded-lg transition-colors"
                       >
                         <span>{pillar.cta}</span>
@@ -506,7 +511,7 @@ export function ProductWebsite({ onLaunchStudio }: ProductWebsiteProps) {
               </a>
               <button
                 type="button"
-                onClick={() => onLaunchStudio('studio')}
+                onClick={() => onLaunchStudio('guided')}
                 className="inline-flex items-center gap-2 px-5 py-3 text-sm font-semibold text-white bg-blue-600 hover:bg-blue-700 rounded-xl transition-colors whitespace-nowrap"
               >
                 <span>Launch App Now</span>
@@ -527,38 +532,24 @@ export function ProductWebsite({ onLaunchStudio }: ProductWebsiteProps) {
               className="w-6 h-6 rounded-md"
             />
             <span className="font-medium text-slate-800">
-              AvESLuTion Hyperframe v1.0.0 · MIT License
+              AvESLuTion Hyperframe v4.0 · MIT License
             </span>
           </div>
 
           <div className="flex flex-wrap items-center gap-4">
             <button
               type="button"
-              onClick={() => onLaunchStudio('studio')}
+              onClick={() => onLaunchStudio('guided')}
               className="hover:text-slate-900 font-medium transition-colors"
             >
-              Studio
+              Guided Studio
             </button>
             <button
               type="button"
-              onClick={() => onLaunchStudio('director')}
+              onClick={() => onLaunchStudio('composer')}
               className="hover:text-slate-900 font-medium transition-colors"
             >
-              Story Director
-            </button>
-            <button
-              type="button"
-              onClick={() => onLaunchStudio('batch')}
-              className="hover:text-slate-900 font-medium transition-colors"
-            >
-              Batch Queue
-            </button>
-            <button
-              type="button"
-              onClick={() => onLaunchStudio('embed')}
-              className="hover:text-slate-900 font-medium transition-colors"
-            >
-              Embed Builder
+              Page Composer
             </button>
             <a
               href={ECOSYSTEM_HUB_URL}

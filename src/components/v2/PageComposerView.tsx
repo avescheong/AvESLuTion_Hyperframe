@@ -5,13 +5,16 @@ import {
   ArrowDown,
   ArrowUp,
   CheckCircle2,
-  ExternalLink,
+  Cloud,
+  CloudUpload,
+  Download,
   Eye,
   Layers,
   Loader2,
   Monitor,
   Plus,
   Rocket,
+  Server,
   Smartphone,
   Sparkles,
   Trash2,
@@ -21,21 +24,45 @@ import type { LivingProject } from '../../types/livingHyperframe';
 import { CURATED_CATALOG, createLivingProjectFromPreset } from '../../utils/livingCatalog';
 import { formatBytes, sanitizeSlug } from '../../utils/hyperframeMath';
 import { triggerFileDownload } from '../../utils/mediaProcessor';
+import type { GoogleAccountProfile } from '../../utils/googleDriveAuth';
+import {
+  DRIVE_STUDIO_FOLDER_NAME,
+  DriveAuthExpiredError,
+  ensureStudioFolder,
+  findExistingDriveFile,
+  saveJsonToDrive,
+} from '../../utils/googleDriveSync';
 import {
   buildMultiActModularZip,
   buildMultiActPreviewHtml,
   createDefaultThreeActComposition,
+  generateStudioManifestJson,
   runMultiActQaCheck,
   type MultiActCompositionConfig,
   type SeamBridgePreset,
 } from '../../utils/multiActExporter';
+import { generateVaultManifestJson } from '../../utils/orbitalVaultExporter';
+import { GoogleSignInButton } from './GoogleDriveSyncDrawer';
 
 interface PageComposerViewProps {
   projects: LivingProject[];
   onNotify: (msg: string) => void;
+  driveUser?: GoogleAccountProfile | null;
+  driveToken?: string | null;
+  onGoogleSignIn?: () => void;
+  onOpenDriveSync?: () => void;
+  onDriveTokenExpired?: () => void;
 }
 
-export function PageComposerView({ projects, onNotify }: PageComposerViewProps) {
+export function PageComposerView({
+  projects,
+  onNotify,
+  driveUser = null,
+  driveToken = null,
+  onGoogleSignIn,
+  onOpenDriveSync,
+  onDriveTokenExpired,
+}: PageComposerViewProps) {
   const [composition, setComposition] = useState<MultiActCompositionConfig>(() =>
     createDefaultThreeActComposition(projects)
   );
@@ -50,7 +77,60 @@ export function PageComposerView({ projects, onNotify }: PageComposerViewProps) 
     savedBytes: number;
   } | null>(null);
   const [previewOpen, setPreviewOpen] = useState(false);
+  const [previewSource, setPreviewSource] = useState<'inline' | 'self-hosted'>('inline');
+  const [previewQaMode, setPreviewQaMode] = useState(false);
   const [previewViewport, setPreviewViewport] = useState<'desktop' | 'mobile'>('desktop');
+  const [isVmBuilding, setIsVmBuilding] = useState(false);
+  const [isDrivePushing, setIsDrivePushing] = useState(false);
+  const [pendingManifestOverwrite, setPendingManifestOverwrite] = useState<{
+    folderId: string;
+    items: Array<{ fileName: string; json: string; existingFileId?: string }>;
+  } | null>(null);
+  const [vmBuildInfo, setVmBuildInfo] = useState<{
+    buildHash: string;
+    builtAt: string;
+    fileCount: number;
+    totalBytes: number;
+    deduplicatedSprites: number;
+    savedBytes: number;
+    passCount: number;
+    totalCount: number;
+    liveUrl: string;
+  } | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    fetch('/api/closed-loop/status')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (!active || !data?.built || !data.report) return;
+        const rpt = data.report;
+        setVmBuildInfo({
+          buildHash: String(rpt.buildHash || ''),
+          builtAt: String(rpt.builtAt || ''),
+          fileCount: Number(rpt.fileCount || 0),
+          totalBytes: Number(rpt.totalBytes || 0),
+          deduplicatedSprites: Number(rpt.deduplicatedSprites || 0),
+          savedBytes: Number(rpt.savedBytes || 0),
+          passCount: Number(rpt.multiActQa?.passCount || 0),
+          totalCount: Number(rpt.multiActQa?.totalCount || 0),
+          liveUrl: String(data.liveUrl || '/closed-loop-live/'),
+        });
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    const valid =
+      projects.some((p) => p.id === selectedAddId) ||
+      CURATED_CATALOG.some((c) => c.id === selectedAddId);
+    if (!valid) {
+      setSelectedAddId(projects[0]?.id || CURATED_CATALOG[0].id);
+    }
+  }, [projects, selectedAddId]);
 
   const qa = useMemo(() => runMultiActQaCheck(composition), [composition]);
 
@@ -97,7 +177,10 @@ export function PageComposerView({ projects, onNotify }: PageComposerViewProps) 
       list.push('css/act-vault.css');
       list.push('js/acts/act-vault.js');
       list.push('js/acts/github-sync-adapter.js');
+      list.push('data/vault-manifest.json');
     }
+    list.push('data/studio-manifest.json');
+    list.push('data/qa-report.json (VM build)');
     list.push('assets/shared/sprite_*.png (deduplicated)');
     list.push('netlify.toml', '_redirects', 'INTEGRATION_README.md');
     return list;
@@ -114,8 +197,10 @@ export function PageComposerView({ projects, onNotify }: PageComposerViewProps) 
       return;
     }
     const fromProject = projects.find((p) => p.id === selectedAddId);
-    const chosen = fromProject
-      ? { ...fromProject, stages: fromProject.stages.map((s) => ({ ...s })) }
+    const chosen: LivingProject = fromProject
+      ? typeof structuredClone === 'function'
+        ? structuredClone(fromProject)
+        : (JSON.parse(JSON.stringify(fromProject)) as LivingProject)
       : createLivingProjectFromPreset(selectedAddId);
 
     const nextIdx = composition.acts.length + 1;
@@ -178,14 +263,117 @@ export function PageComposerView({ projects, onNotify }: PageComposerViewProps) 
     }
   };
 
-  const handleOpenInNewTab = () => {
+  const handleDownloadPreviewHtml = () => {
     const baseHref = typeof window !== 'undefined' ? window.location.origin + '/' : undefined;
     const html = buildMultiActPreviewHtml(composition, {
       baseHref,
       previewExpansion: composition.orbitalVault.githubExpansion.previewExpansion,
     });
-    const url = URL.createObjectURL(new Blob([html], { type: 'text/html;charset=utf-8' }));
-    window.open(url, '_blank', 'noopener');
+    const slug = sanitizeSlug(composition.title) || 'aveslution-multi-act';
+    triggerFileDownload(
+      `${slug}-preview.html`,
+      new Blob([html], { type: 'text/html;charset=utf-8' })
+    );
+    onNotify(`Downloaded standalone multi-act preview (${slug}-preview.html).`);
+  };
+
+  const handleRunVmClosedLoopBuild = async () => {
+    setIsVmBuilding(true);
+    try {
+      const resp = await fetch('/api/closed-loop/build', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ composition }),
+      });
+      const data = await resp.json();
+      if (!resp.ok || !data?.ok || !data.report) {
+        throw new Error(data?.error || 'VM closed-loop build failed.');
+      }
+      const rpt = data.report;
+      setVmBuildInfo({
+        buildHash: String(rpt.buildHash || ''),
+        builtAt: String(rpt.builtAt || ''),
+        fileCount: Number(rpt.fileCount || 0),
+        totalBytes: Number(rpt.totalBytes || 0),
+        deduplicatedSprites: Number(rpt.deduplicatedSprites || 0),
+        savedBytes: Number(rpt.savedBytes || 0),
+        passCount: Number(rpt.multiActQa?.passCount || 0),
+        totalCount: Number(rpt.multiActQa?.totalCount || 0),
+        liveUrl: String(data.liveUrl || '/closed-loop-live/'),
+      });
+      onNotify(
+        `Self-hosted VM build verified (${rpt.multiActQa?.passCount}/${rpt.multiActQa?.totalCount} PASS, ${rpt.fileCount} files, hash ${String(rpt.buildHash || '').slice(0, 10)}).`
+      );
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'VM closed-loop build failed.');
+    } finally {
+      setIsVmBuilding(false);
+    }
+  };
+
+  const executeDriveManifestPush = async (
+    folderId: string,
+    items: Array<{ fileName: string; json: string; existingFileId?: string }>
+  ) => {
+    if (!driveToken) return;
+    setIsDrivePushing(true);
+    try {
+      for (const item of items) {
+        await saveJsonToDrive(driveToken, folderId, item.fileName, item.json, item.existingFileId);
+      }
+      onNotify(
+        `Synced ${items.map((i) => i.fileName).join(' & ')} to Google Drive (${DRIVE_STUDIO_FOLDER_NAME}).`
+      );
+    } catch (err) {
+      if (err instanceof DriveAuthExpiredError) {
+        onDriveTokenExpired?.();
+      }
+      onNotify(err instanceof Error ? err.message : 'Failed to push manifests to Google Drive.');
+    } finally {
+      setIsDrivePushing(false);
+    }
+  };
+
+  const handlePushManifestsToDrive = async () => {
+    if (!driveToken) {
+      onGoogleSignIn?.();
+      return;
+    }
+    setIsDrivePushing(true);
+    try {
+      const folderId = await ensureStudioFolder(driveToken);
+      const planned: Array<{ fileName: string; json: string }> = [
+        { fileName: 'studio-manifest.json', json: generateStudioManifestJson(composition) },
+      ];
+      if (composition.includeOrbitalVault) {
+        planned.push({
+          fileName: 'vault-manifest.json',
+          json: generateVaultManifestJson(composition.orbitalVault),
+        });
+      }
+
+      const itemsWithExisting = await Promise.all(
+        planned.map(async (item) => {
+          const existing = await findExistingDriveFile(driveToken, folderId, item.fileName);
+          return { ...item, existingFileId: existing?.id };
+        })
+      );
+
+      const willOverwrite = itemsWithExisting.some((i) => Boolean(i.existingFileId));
+      if (willOverwrite) {
+        setPendingManifestOverwrite({ folderId, items: itemsWithExisting });
+        setIsDrivePushing(false);
+        return;
+      }
+
+      await executeDriveManifestPush(folderId, itemsWithExisting);
+    } catch (err) {
+      if (err instanceof DriveAuthExpiredError) {
+        onDriveTokenExpired?.();
+      }
+      onNotify(err instanceof Error ? err.message : 'Google Drive sync check failed.');
+      setIsDrivePushing(false);
+    }
   };
 
   return (
@@ -215,11 +403,27 @@ export function PageComposerView({ projects, onNotify }: PageComposerViewProps) 
           </button>
           <button
             type="button"
-            onClick={() => setPreviewOpen(true)}
+            onClick={() => {
+              setPreviewSource('inline');
+              setPreviewOpen(true);
+            }}
             className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100 hover:bg-slate-50 dark:hover:bg-slate-800 whitespace-nowrap"
           >
             <Eye className="w-3.5 h-3.5 text-cyan-500" />
             <span>Launch Live Preview</span>
+          </button>
+          <button
+            type="button"
+            onClick={handleRunVmClosedLoopBuild}
+            disabled={isVmBuilding || !qa.allPassed}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-lg border border-emerald-300 dark:border-emerald-700 bg-emerald-50 dark:bg-emerald-950/50 text-emerald-800 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-900/60 disabled:opacity-40 whitespace-nowrap"
+          >
+            {isVmBuilding ? (
+              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+            ) : (
+              <Server className="w-3.5 h-3.5" />
+            )}
+            <span>{isVmBuilding ? 'Building VM Site...' : 'Run VM Closed-Loop Build'}</span>
           </button>
           <button
             type="button"
@@ -592,6 +796,35 @@ export function PageComposerView({ projects, onNotify }: PageComposerViewProps) 
                 {lastExportStats.dedupCount} sprites deduplicated ({formatBytes(lastExportStats.savedBytes)} saved)
               </div>
             )}
+
+            {vmBuildInfo && (
+              <div className="p-3 rounded-lg bg-cyan-50 dark:bg-cyan-950/30 border border-cyan-200 dark:border-cyan-900 space-y-2">
+                <div className="flex items-center justify-between text-xs font-semibold text-cyan-900 dark:text-cyan-200">
+                  <span>Live Self-Hosted VM Build</span>
+                  <span className="font-mono text-[11px] text-emerald-600 dark:text-emerald-400">
+                    {vmBuildInfo.passCount}/{vmBuildInfo.totalCount} PASS
+                  </span>
+                </div>
+                <div className="text-[11px] font-mono text-cyan-800 dark:text-cyan-300 space-y-0.5">
+                  <div>SHA-256: {vmBuildInfo.buildHash.slice(0, 16)}…</div>
+                  <div>
+                    {vmBuildInfo.fileCount} files · {formatBytes(vmBuildInfo.totalBytes)} ·{' '}
+                    {vmBuildInfo.deduplicatedSprites} sprites deduplicated
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPreviewSource('self-hosted');
+                    setPreviewOpen(true);
+                  }}
+                  className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-cyan-600 hover:bg-cyan-700 text-white"
+                >
+                  <Eye className="w-3.5 h-3.5" />
+                  <span>Inspect Live Self-Hosted Site</span>
+                </button>
+              </div>
+            )}
           </section>
 
           <section className="bg-white dark:bg-[#0E1525] border border-slate-200 dark:border-slate-800 rounded-xl p-5 space-y-3">
@@ -609,8 +842,119 @@ export function PageComposerView({ projects, onNotify }: PageComposerViewProps) 
               ))}
             </ul>
           </section>
+
+          {/* Google Drive Closed-Loop Sync Card */}
+          <section className="bg-white dark:bg-[#0E1525] border border-slate-200 dark:border-slate-800 rounded-xl p-5 space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Cloud className="w-4 h-4 text-blue-600 dark:text-blue-400" />
+                <h2 className="font-display text-sm font-bold text-slate-900 dark:text-white">
+                  Google Drive Cloud Sync
+                </h2>
+              </div>
+              {driveUser && driveToken && (
+                <span className="text-[11px] font-mono text-emerald-600 dark:text-emerald-400">
+                  Connected
+                </span>
+              )}
+            </div>
+            <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
+              Push <code className="font-mono">studio-manifest.json</code> and{' '}
+              <code className="font-mono">vault-manifest.json</code> into your{' '}
+              <code className="font-mono">{DRIVE_STUDIO_FOLDER_NAME}</code> Google Drive folder so
+              other devices or an Agent VM can pull updates.
+            </p>
+            {driveUser && driveToken ? (
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={handlePushManifestsToDrive}
+                  disabled={isDrivePushing}
+                  className="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white whitespace-nowrap"
+                >
+                  {isDrivePushing ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <CloudUpload className="w-3.5 h-3.5" />
+                  )}
+                  <span>{isDrivePushing ? 'Syncing...' : 'Push Manifests to Drive'}</span>
+                </button>
+                {onOpenDriveSync && (
+                  <button
+                    type="button"
+                    onClick={onOpenDriveSync}
+                    className="px-3 py-2 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 whitespace-nowrap"
+                  >
+                    Manage Files
+                  </button>
+                )}
+              </div>
+            ) : (
+              <div>
+                <GoogleSignInButton
+                  compact
+                  onClick={() => (driveUser ? onOpenDriveSync?.() : onGoogleSignIn?.())}
+                  label={driveUser ? 'Reconnect Google Drive' : 'Sign in with Google'}
+                />
+              </div>
+            )}
+          </section>
         </div>
       </div>
+
+      {/* Explicit Confirmation Modal Before Overwriting Existing Google Drive Manifests */}
+      {pendingManifestOverwrite && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/70 backdrop-blur-xs"
+          role="alertdialog"
+          aria-modal="true"
+          aria-labelledby="drive-manifest-overwrite-title"
+        >
+          <div className="w-full max-w-sm rounded-xl bg-white dark:bg-[#0E1525] border border-slate-200 dark:border-slate-700 p-5 shadow-2xl space-y-4">
+            <div className="flex items-start gap-3">
+              <AlertTriangle className="w-5 h-5 text-amber-500 shrink-0 mt-0.5" />
+              <div className="space-y-1">
+                <h3
+                  id="drive-manifest-overwrite-title"
+                  className="text-sm font-bold text-slate-900 dark:text-white"
+                >
+                  Update existing manifests in Google Drive?
+                </h3>
+                <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+                  The following file(s) already exist in <code className="font-mono">{DRIVE_STUDIO_FOLDER_NAME}</code>:{' '}
+                  <strong>
+                    {pendingManifestOverwrite.items
+                      .filter((i) => i.existingFileId)
+                      .map((i) => i.fileName)
+                      .join(', ')}
+                  </strong>
+                  . Confirm to overwrite them with your latest Page Composer setup.
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setPendingManifestOverwrite(null)}
+                className="px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const pending = pendingManifestOverwrite;
+                  setPendingManifestOverwrite(null);
+                  executeDriveManifestPush(pending.folderId, pending.items);
+                }}
+                className="px-3.5 py-1.5 text-xs font-semibold rounded-lg bg-blue-600 hover:bg-blue-700 text-white"
+              >
+                Confirm Overwrite
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Live Multi-Act Interactive Preview Modal */}
       {previewOpen && (
@@ -622,10 +966,23 @@ export function PageComposerView({ projects, onNotify }: PageComposerViewProps) 
         >
           <div className="h-14 px-4 border-b border-slate-800 bg-slate-950 flex items-center justify-between gap-3 shrink-0">
             <div className="flex items-center gap-3 min-w-0">
-              <span className="text-xs font-mono uppercase text-cyan-400">Live Multi-Act Stage</span>
+              <span className="text-xs font-mono uppercase text-cyan-400">
+                {previewSource === 'self-hosted' ? 'Self-Hosted VM Build' : 'Live Multi-Act Stage'}
+              </span>
               <span className="text-sm font-semibold text-white truncate">{composition.title}</span>
             </div>
             <div className="flex items-center gap-2 shrink-0">
+              {previewSource === 'self-hosted' && (
+                <label className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs rounded-lg border border-slate-700 text-slate-200 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={previewQaMode}
+                    onChange={(e) => setPreviewQaMode(e.target.checked)}
+                    className="h-3.5 w-3.5 rounded border-slate-600 text-cyan-500"
+                  />
+                  <span>?qaMode=1</span>
+                </label>
+              )}
               <div className="inline-flex rounded-lg bg-slate-900 p-0.5 border border-slate-800">
                 <button
                   type="button"
@@ -656,11 +1013,11 @@ export function PageComposerView({ projects, onNotify }: PageComposerViewProps) 
               </div>
               <button
                 type="button"
-                onClick={handleOpenInNewTab}
+                onClick={handleDownloadPreviewHtml}
                 className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-700 text-slate-200 hover:bg-slate-800"
               >
-                <ExternalLink className="w-3.5 h-3.5" />
-                <span>New Tab</span>
+                <Download className="w-3.5 h-3.5" />
+                <span>Download HTML</span>
               </button>
               <button
                 type="button"
@@ -673,10 +1030,14 @@ export function PageComposerView({ projects, onNotify }: PageComposerViewProps) 
             </div>
           </div>
           <div className="flex-1 flex items-center justify-center p-2 sm:p-4 overflow-hidden">
-            {previewBlobUrl && (
+            {(previewSource === 'self-hosted' ? vmBuildInfo?.liveUrl : previewBlobUrl) && (
               <iframe
                 title="AvEsLuTion Multi-Act Live Preview"
-                src={previewBlobUrl}
+                src={
+                  previewSource === 'self-hosted'
+                    ? `${vmBuildInfo?.liveUrl || '/closed-loop-live/'}${previewQaMode ? '?qaMode=1' : ''}`
+                    : previewBlobUrl
+                }
                 className={`bg-slate-950 border border-slate-800 rounded-xl shadow-2xl transition-all ${
                   previewViewport === 'mobile'
                     ? 'w-[390px] h-[844px] max-h-full'

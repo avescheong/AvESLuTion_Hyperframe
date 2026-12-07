@@ -559,10 +559,18 @@ export class LivingHyperframeRenderer {
   }
 
   public updateConfig(next: LivingRendererConfig) {
+    const prevAspect = this.config.aspectSet?.aspect;
+    const prevPosX = this.config.aspectSet?.objectPositionX;
     this.config = next;
     this.syncAssets(next.keyframeSources, next.maskSource);
     this.syncSpriteImages();
     this.syncOcclusionBrush();
+    if (
+      next.aspectSet?.aspect !== prevAspect ||
+      next.aspectSet?.objectPositionX !== prevPosX
+    ) {
+      this.resize();
+    }
   }
 
   public triggerSupernovaWave() {

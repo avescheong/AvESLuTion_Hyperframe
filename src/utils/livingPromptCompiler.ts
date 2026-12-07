@@ -95,18 +95,26 @@ export function compileMasterAnchorPrompt(
 ): string {
   const kf1 = project.stages[0];
   if (!kf1) return '';
-  if (kf1.customPrompt && kf1.customPrompt.trim().length > 0) {
-    return kf1.customPrompt.trim();
-  }
 
   const mode = getProjectProgressionMode(project);
-  const resolvedAspect =
+  const resolvedAspect: NativeAspectKey =
     targetAspect ??
     (project.aspectRatio === '9:16'
       ? '9:16'
       : project.aspectRatio === '16:9'
         ? '16:9'
         : project.activeAspectSet ?? '16:9');
+
+  const aspectCustom = project.aspectSets?.[resolvedAspect]?.stages?.[0]?.customPrompt;
+  const effectiveCustom =
+    aspectCustom && aspectCustom.trim().length > 0
+      ? aspectCustom.trim()
+      : resolvedAspect === '16:9' || !project.aspectSets
+        ? kf1.customPrompt?.trim() || ''
+        : '';
+  if (effectiveCustom.length > 0) {
+    return effectiveCustom;
+  }
 
   const aspectLabel =
     resolvedAspect === '9:16'
@@ -173,8 +181,23 @@ export function compileLockedCameraPrompt(
   if (stageIndex === 0) {
     return compileMasterAnchorPrompt(project, targetAspect);
   }
-  if (stage.customPrompt && stage.customPrompt.trim().length > 0) {
-    return stage.customPrompt.trim();
+  const resolvedAspect: NativeAspectKey =
+    targetAspect ??
+    (project.aspectRatio === '9:16'
+      ? '9:16'
+      : project.aspectRatio === '16:9'
+        ? '16:9'
+        : project.activeAspectSet ?? '16:9');
+  const aspectCustom =
+    project.aspectSets?.[resolvedAspect]?.stages?.[stageIndex]?.customPrompt;
+  const effectiveCustom =
+    aspectCustom && aspectCustom.trim().length > 0
+      ? aspectCustom.trim()
+      : resolvedAspect === '16:9' || !project.aspectSets
+        ? stage.customPrompt?.trim() || ''
+        : '';
+  if (effectiveCustom.length > 0) {
+    return effectiveCustom;
   }
 
   const mode = getProjectProgressionMode(project);

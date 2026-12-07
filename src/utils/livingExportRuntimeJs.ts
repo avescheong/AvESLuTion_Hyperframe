@@ -15,6 +15,7 @@ export interface LivingRuntimeOptions {
   assetPrefix?: string;
   spriteFiles?: string[];
   pureScrollMode?: boolean;
+  deferHydration?: boolean;
 }
 
 export function buildLivingRuntimeJs(
@@ -119,6 +120,7 @@ export function buildLivingRuntimeJs(
 
   const factoryBody = `
   const INSTANCE_ID = ${JSON.stringify(instanceId)};
+  const DEFER_HYDRATION = ${options?.deferHydration ? 'true' : 'false'};
   const STAGES = ${JSON.stringify(stageIds)};
   const STAGE_COPY = ${JSON.stringify(stageCopy)};
   const ASPECT_SETS = ${JSON.stringify(aspectConfig)};
@@ -179,6 +181,11 @@ export function buildLivingRuntimeJs(
     const reducedMotion = Boolean(
       window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches
     );
+    const urlParams =
+      typeof window !== 'undefined' ? new URLSearchParams(window.location.search) : null;
+    const qaMode = Boolean(
+      (sharedCtx && sharedCtx.qaMode) || (urlParams && urlParams.get('qaMode') === '1')
+    );
 
     const hudButtons = Array.from(runway.querySelectorAll('[data-hf-role="stage-dot"]'));
     const aspectButtons = Array.from(runway.querySelectorAll('[data-hf-aspect]'));
@@ -197,8 +204,12 @@ export function buildLivingRuntimeJs(
     const state = {
       aspect: window.innerWidth < 680 ? '9:16' : '16:9',
       imagesByAspect: { '16:9': [], '9:16': [] },
+      loadedAspects: { '16:9': false, '9:16': false },
+      hydrated: false,
+      sharedAssetsLoaded: false,
       spriteImages: [],
       useWebGL: false,
+      isSoftwareGl: false,
       gl: null,
       glProg: null,
       glLocs: {},
@@ -211,6 +222,7 @@ export function buildLivingRuntimeJs(
       manualLockUntil: 0,
       lastStageIdx: -1,
       rafId: null,
+      throttleTimer: null,
       lastNow: 0,
       isVisible: false,
       mouseX: 0,
@@ -222,6 +234,7 @@ export function buildLivingRuntimeJs(
       stageListeners: [],
       resizeObserver: null,
       intersectionObserver: null,
+      prefetchObserver: null,
       audioUnsub: null,
       destroyed: false
     };
@@ -494,6 +507,15 @@ export function buildLivingRuntimeJs(
         gl.uniform1i(state.glLocs.uKfA, 0);
         gl.uniform1i(state.glLocs.uKfB, 1);
         gl.uniform1i(state.glLocs.uMask, 2);
+        try {
+          const dbg = gl.getExtension('WEBGL_debug_renderer_info');
+          const rendererStr = dbg
+            ? String(gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) || '')
+            : String(gl.getParameter(gl.RENDERER) || '');
+          state.isSoftwareGl = /swiftshader|llvmpipe|software|mesa/i.test(rendererStr);
+        } catch (_) {
+          state.isSoftwareGl = false;
+        }
         state.useWebGL = true;
         return true;
       } catch (_) {
@@ -662,33 +684,60 @@ export function buildLivingRuntimeJs(
       }
     }
 
-    function loadAssets() {
-      ['16:9', '9:16'].forEach((k) => {
-        ASPECT_SETS[k].keyframes.forEach((src, idx) => {
-          if (!src) return;
-          const img = new Image();
-          img.decoding = 'async';
-          if (idx === 0 && 'fetchPriority' in img) {
-            img.fetchPriority = 'high';
-          }
-          img.onload = () => {
-            if (state.destroyed) return;
-            state.imagesByAspect[k][idx] = img;
-            uploadTexture(state.glTexturesByAspect[k][idx], img);
-            if (k === state.aspect && idx === 0) {
-              resize();
-              if (!state.isVisible) {
-                renderBase(0, state.currentProgress, CFG.windBase);
-              }
+    function renderSingleQaFrame() {
+      if (state.destroyed) return;
+      pollScrollProgress(performance.now());
+      state.currentProgress = state.targetProgress;
+      const visualP = clamp(state.currentProgress, 0, 1);
+      renderBase(0.5, visualP, CFG.windBase);
+      renderFx(0.5, 0.016, visualP, CFG.windBase, 0);
+      syncHudAndEvents(visualP);
+    }
+
+    function ensureAspectLoaded(aspectKey) {
+      const k = aspectKey === '9:16' ? '9:16' : '16:9';
+      if (state.loadedAspects[k]) return;
+      state.loadedAspects[k] = true;
+      ASPECT_SETS[k].keyframes.forEach((src, idx) => {
+        if (!src) return;
+        const img = new Image();
+        img.decoding = 'async';
+        if (!DEFER_HYDRATION && idx === 0 && 'fetchPriority' in img) {
+          img.fetchPriority = 'high';
+        }
+        img.onload = () => {
+          if (state.destroyed) return;
+          state.imagesByAspect[k][idx] = img;
+          uploadTexture(state.glTexturesByAspect[k][idx], img);
+          if (k === state.aspect && idx === 0) {
+            resize();
+            if (qaMode) {
+              renderSingleQaFrame();
+            } else if (!state.isVisible) {
+              renderBase(0, state.currentProgress, CFG.windBase);
             }
-          };
-          img.src = src;
-        });
+          } else if (qaMode && k === state.aspect) {
+            renderSingleQaFrame();
+          }
+        };
+        img.src = src;
       });
+    }
+
+    function ensureHydrated() {
+      if (state.destroyed) return;
+      state.hydrated = true;
+      ensureAspectLoaded(state.aspect);
+      if (state.sharedAssetsLoaded) return;
+      state.sharedAssetsLoaded = true;
       if (maskSource) {
         const mImg = new Image();
         mImg.decoding = 'async';
-        mImg.onload = () => { if (!state.destroyed) uploadTexture(state.maskTex, mImg); };
+        mImg.onload = () => {
+          if (state.destroyed) return;
+          uploadTexture(state.maskTex, mImg);
+          if (qaMode) renderSingleQaFrame();
+        };
         mImg.src = maskSource;
       }
       SPRITE_SOURCES.forEach((src, idx) => {
@@ -730,8 +779,10 @@ export function buildLivingRuntimeJs(
       state.aspect = next;
       stageEl.setAttribute('data-aspect', next);
       aspectButtons.forEach((b) => b.classList.toggle('active', b.getAttribute('data-hf-aspect') === next));
+      if (state.hydrated) ensureAspectLoaded(next);
       void stageEl.offsetWidth;
       resize();
+      if (qaMode) renderSingleQaFrame();
     }
 
     function pollScrollProgress(now) {
@@ -1243,17 +1294,29 @@ export function buildLivingRuntimeJs(
       state.manualLockUntil = 0;
     }
 
+    function clearScheduledFrames() {
+      if (state.rafId) {
+        cancelAnimationFrame(state.rafId);
+        state.rafId = null;
+      }
+      if (state.throttleTimer) {
+        clearTimeout(state.throttleTimer);
+        state.throttleTimer = null;
+      }
+    }
+
     function render(now) {
       if (state.destroyed || !state.isVisible) {
-        state.rafId = null;
+        clearScheduledFrames();
         return;
       }
+      const frameStart = performance.now();
       const t = now * 0.001;
       const dt = state.lastNow ? Math.min(0.05, (now - state.lastNow) * 0.001) : 0.016;
       state.lastNow = now;
       pollScrollProgress(now);
       if (state.isCharging) state.chargeLevel = Math.min(1, state.chargeLevel + dt * 0.65);
-      state.currentProgress += (state.targetProgress - state.currentProgress) * CFG.lerp;
+      state.currentProgress += (state.targetProgress - state.currentProgress) * (qaMode ? 1 : CFG.lerp);
       state.smoothMouseX += (state.mouseX - state.smoothMouseX) * 0.06;
       const visualP = clamp(state.currentProgress, 0, 1);
       const wind = getWindGust(t);
@@ -1261,47 +1324,92 @@ export function buildLivingRuntimeJs(
       renderFx(t, dt, visualP, wind, -state.smoothMouseX);
       synth.update(visualP, state.chargeLevel);
       syncHudAndEvents(visualP);
-      state.rafId = requestAnimationFrame(render);
+
+      if (qaMode) {
+        state.rafId = null;
+        return;
+      }
+      const frameMs = performance.now() - frameStart;
+      if (state.isSoftwareGl || frameMs > 38) {
+        state.rafId = null;
+        state.throttleTimer = window.setTimeout(() => {
+          state.throttleTimer = null;
+          if (!state.destroyed && state.isVisible) {
+            state.rafId = requestAnimationFrame(render);
+          }
+        }, 64);
+      } else {
+        state.rafId = requestAnimationFrame(render);
+      }
     }
 
-    // MWG v1.0 Off-Screen rAF Gating (±320px viewport band + deterministic iOS fallback)
-    function checkViewportBand() {
+    // MWG v1.0 Off-Screen rAF Gating (±320px viewport band + ±600px lazy hydration prefetch)
+    function checkViewportBand(marginPx = 320) {
       const rect = runway.getBoundingClientRect();
       const vh = window.innerHeight || document.documentElement.clientHeight || 900;
-      return rect.bottom >= -320 && rect.top <= vh + 320;
+      return rect.bottom >= -marginPx && rect.top <= vh + marginPx;
     }
 
     function updateVisibility(nextVisible) {
       if (state.destroyed) return;
       const visible = Boolean(nextVisible);
-      if (visible === state.isVisible) return;
+      if (visible && !state.hydrated) {
+        ensureHydrated();
+      }
+      if (visible === state.isVisible) {
+        if (visible && qaMode) renderSingleQaFrame();
+        return;
+      }
       state.isVisible = visible;
       if (visible) {
         state.lastNow = 0;
-        if (!state.rafId) state.rafId = requestAnimationFrame(render);
-      } else {
-        if (state.rafId) {
-          cancelAnimationFrame(state.rafId);
-          state.rafId = null;
+        if (qaMode) {
+          renderSingleQaFrame();
+        } else if (!state.rafId && !state.throttleTimer) {
+          state.rafId = requestAnimationFrame(render);
         }
+      } else {
+        clearScheduledFrames();
         synth.muteImmediate();
       }
     }
 
     const onViewportChange = () => {
-      updateVisibility(checkViewportBand());
+      if (!state.hydrated && checkViewportBand(600)) {
+        ensureHydrated();
+      }
+      updateVisibility(checkViewportBand(320));
     };
 
     if (typeof IntersectionObserver !== 'undefined') {
       state.intersectionObserver = new IntersectionObserver(
         (entries) => {
           for (const entry of entries) {
-            updateVisibility(entry.isIntersecting || checkViewportBand());
+            updateVisibility(entry.isIntersecting || checkViewportBand(320));
           }
         },
         { rootMargin: '320px 0px 320px 0px', threshold: 0 }
       );
       state.intersectionObserver.observe(runway);
+
+      if (DEFER_HYDRATION) {
+        state.prefetchObserver = new IntersectionObserver(
+          (entries) => {
+            for (const entry of entries) {
+              if (entry.isIntersecting || checkViewportBand(600)) {
+                ensureHydrated();
+                if (state.prefetchObserver) {
+                  state.prefetchObserver.disconnect();
+                  state.prefetchObserver = null;
+                }
+                break;
+              }
+            }
+          },
+          { rootMargin: '600px 0px 600px 0px', threshold: 0 }
+        );
+        state.prefetchObserver.observe(runway);
+      }
     }
 
     if (typeof ResizeObserver !== 'undefined') {
@@ -1310,7 +1418,13 @@ export function buildLivingRuntimeJs(
     }
 
     const onResize = () => {
-      resize();
+      const autoAspect = window.innerWidth < 680 ? '9:16' : '16:9';
+      if (autoAspect !== state.aspect) {
+        setAspect(autoAspect);
+      } else {
+        resize();
+        if (qaMode && state.isVisible) renderSingleQaFrame();
+      }
       onViewportChange();
     };
 
@@ -1326,18 +1440,24 @@ export function buildLivingRuntimeJs(
       getStage: () => STAGES[Math.min(stageMaxIdx, Math.round(state.currentProgress * stageMaxIdx))],
       getAspect: () => state.aspect,
       isVisible: () => state.isVisible,
+      isHydrated: () => state.hydrated,
+      isQaMode: () => qaMode,
+      isSoftwareGl: () => state.isSoftwareGl,
       setAspect,
       triggerSupernova,
       setProgress: (p, lockMs) => {
+        ensureHydrated();
         state.targetProgress = clamp(Number(p) || 0, 0, 1);
         state.manualLockUntil = performance.now() + (lockMs || 2500);
-        if (!state.isVisible) {
+        if (!state.isVisible || qaMode) {
           state.currentProgress = state.targetProgress;
           renderBase(0.5, state.currentProgress, CFG.windBase);
+          if (qaMode) renderFx(0.5, 0.016, state.currentProgress, CFG.windBase, 0);
           syncHudAndEvents(state.currentProgress);
         }
       },
       seekImmediate: (t) => {
+        ensureHydrated();
         state.targetProgress = clamp(Number(t) || 0, 0, 1);
         state.currentProgress = state.targetProgress;
         state.manualLockUntil = performance.now() + 60000;
@@ -1348,9 +1468,10 @@ export function buildLivingRuntimeJs(
       onStageChange: (cb) => { if (typeof cb === 'function') state.stageListeners.push(cb); },
       destroy: () => {
         state.destroyed = true;
-        if (state.rafId) cancelAnimationFrame(state.rafId);
+        clearScheduledFrames();
         if (state.resizeObserver) state.resizeObserver.disconnect();
         if (state.intersectionObserver) state.intersectionObserver.disconnect();
+        if (state.prefetchObserver) state.prefetchObserver.disconnect();
         if (state.audioUnsub) state.audioUnsub();
         window.removeEventListener('scroll', onViewportChange);
         window.removeEventListener('resize', onResize);
@@ -1373,8 +1494,10 @@ export function buildLivingRuntimeJs(
     initWebGL();
     setAspect(state.aspect);
     syncStageCopy(0);
-    loadAssets();
-    updateVisibility(checkViewportBand());
+    if (!DEFER_HYDRATION || checkViewportBand(600)) {
+      ensureHydrated();
+    }
+    updateVisibility(checkViewportBand(320));
     return api;
   }`;
 

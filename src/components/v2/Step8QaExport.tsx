@@ -197,7 +197,7 @@ export function Step8QaExport({
           <button
             type="button"
             onClick={handleSaveTemplateClick}
-            disabled={desktopLoadedCount < 2}
+            disabled={Math.max(desktopLoadedCount, mobileLoadedCount) < 2}
             className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-lg border border-blue-200 dark:border-blue-800 bg-blue-50 dark:bg-blue-950/50 hover:bg-blue-100 dark:hover:bg-blue-900/60 disabled:opacity-40 text-blue-700 dark:text-blue-300 whitespace-nowrap transition-colors"
           >
             {savedAsTemplate ? (
@@ -310,6 +310,15 @@ export function Step8QaExport({
                           src={displaySrc}
                           alt={`9:16 KF${idx + 1} ${st.label}`}
                           className="w-full h-full object-cover"
+                          style={
+                            !st.imageSrc
+                              ? {
+                                  objectPosition: `${Math.round(
+                                    (aspectSets['9:16'].objectPositionX ?? 0.5) * 100
+                                  )}% 50%`,
+                                }
+                              : undefined
+                          }
                         />
                       ) : (
                         <div className="w-full h-full flex items-center justify-center text-[10px] font-mono text-slate-500">

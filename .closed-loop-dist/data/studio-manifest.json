@@ -1,0 +1,42 @@
+{
+  "schemaVersion": "4.1-closed-loop",
+  "generatedAt": "2026-12-07T09:55:59.692Z",
+  "title": "AvEsLuTion Space Showcase (3-Act Closed Loop)",
+  "brandTitle": "AvEsLuTion",
+  "pureScrollMode": true,
+  "includeOrbitalVault": true,
+  "acts": [
+    {
+      "slotId": "slot-act-1",
+      "instanceId": "act-1-sci-fi-sacred-rune-portal",
+      "presetId": "scifi-rune-portal-v3",
+      "title": "Sci-Fi Sacred Rune Portal",
+      "slug": "sci-fi-sacred-rune-portal",
+      "stageCount": 4,
+      "scrollRunwayVh": 400,
+      "navLabel": "Act I · Portal",
+      "bridgeAfter": "cobalt-to-amber",
+      "deferHydration": false
+    },
+    {
+      "slotId": "slot-act-2",
+      "instanceId": "act-2-celestial-sunken-observatory",
+      "presetId": "celestial-sunken-observatory",
+      "title": "Celestial Sunken Observatory",
+      "slug": "celestial-sunken-observatory",
+      "stageCount": 4,
+      "scrollRunwayVh": 420,
+      "navLabel": "Act II · Observatory",
+      "bridgeAfter": "cobalt-to-amber",
+      "deferHydration": true
+    }
+  ],
+  "orbitalVault": {
+    "instanceId": "act-3-product-vault",
+    "title": "Orbital Product Vault",
+    "baseMeteorCount": 6,
+    "reserveCount": 5,
+    "githubOwner": "avescheong",
+    "cutoffDate": "2026-12-01"
+  }
+}

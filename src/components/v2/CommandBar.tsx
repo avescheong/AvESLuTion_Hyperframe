@@ -1,6 +1,7 @@
 import React from 'react';
 import {
   Check,
+  Cloud,
   Download,
   FolderOpen,
   Moon,
@@ -14,6 +15,8 @@ import type {
   StudioMode,
   ThemeMode,
 } from '../../types/livingHyperframe';
+import type { GoogleAccountProfile } from '../../utils/googleDriveAuth';
+import { GoogleSignInButton } from './GoogleDriveSyncDrawer';
 
 export const PIPELINE_STEPS: { id: GuidedStepId; shortLabel: string; title: string }[] = [
   { id: 1, shortLabel: '1. Ideas', title: 'Concept & Idea Scout' },
@@ -42,6 +45,11 @@ interface CommandBarProps {
   onSaveWork: () => void;
   onOpenProjects: () => void;
   onOpenProductSite: () => void;
+  driveUser: GoogleAccountProfile | null;
+  driveConnected: boolean;
+  isSigningIn: boolean;
+  onGoogleSignIn: () => void;
+  onOpenDriveSync: () => void;
 }
 
 export function CommandBar({
@@ -60,6 +68,11 @@ export function CommandBar({
   onSaveWork,
   onOpenProjects,
   onOpenProductSite,
+  driveUser,
+  driveConnected,
+  isSigningIn,
+  onGoogleSignIn,
+  onOpenDriveSync,
 }: CommandBarProps) {
   return (
     <header className="sticky top-0 z-40 bg-white/95 dark:bg-[#0B1120]/95 backdrop-blur-md border-b border-slate-200 dark:border-slate-800 shrink-0">
@@ -101,7 +114,7 @@ export function CommandBar({
 
         {/* Right: Mode Toggles, Theme, Save Work, Projects */}
         <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-          {/* Guided | Page Composer | Pro Mode Toggle */}
+          {/* Guided | Page Composer Mode Toggle */}
           <div
             role="group"
             aria-label="Workspace mode"
@@ -130,18 +143,6 @@ export function CommandBar({
               }`}
             >
               Page Composer
-            </button>
-            <button
-              type="button"
-              onClick={() => onStudioModeChange('pro')}
-              aria-pressed={studioMode === 'pro'}
-              className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
-                studioMode === 'pro'
-                  ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-xs'
-                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
-              }`}
-            >
-              Pro
             </button>
           </div>
 
@@ -213,6 +214,44 @@ export function CommandBar({
             <span>Projects</span>
             <span className="font-mono tabular-nums text-[11px] opacity-80">({projectCount})</span>
           </button>
+
+          {/* Google Account Sign-In / Drive Sync */}
+          {driveConnected && driveUser ? (
+            <button
+              type="button"
+              onClick={onOpenDriveSync}
+              title={`Connected to Google Drive as ${driveUser.email || driveUser.displayName}`}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-lg border border-blue-200 dark:border-blue-800 bg-blue-50 dark:bg-blue-950/50 text-blue-800 dark:text-blue-200 hover:bg-blue-100 dark:hover:bg-blue-900/60 transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
+            >
+              {driveUser.photoURL ? (
+                <img
+                  src={driveUser.photoURL}
+                  alt={driveUser.displayName}
+                  referrerPolicy="no-referrer"
+                  className="w-4 h-4 rounded-full shrink-0"
+                />
+              ) : (
+                <Cloud className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400 shrink-0" />
+              )}
+              <span className="hidden md:inline max-w-[110px] truncate">
+                {driveUser.displayName}
+              </span>
+              <span className="md:hidden">Drive</span>
+            </button>
+          ) : (
+            <GoogleSignInButton
+              compact
+              onClick={driveUser ? onOpenDriveSync : onGoogleSignIn}
+              disabled={isSigningIn}
+              label={
+                isSigningIn
+                  ? 'Signing in...'
+                  : driveUser
+                    ? 'Reconnect Drive'
+                    : 'Sign in with Google'
+              }
+            />
+          )}
         </div>
       </div>
 

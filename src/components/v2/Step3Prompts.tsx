@@ -83,6 +83,15 @@ export function Step3Prompts({
   const [spriteBackdrop, setSpriteBackdrop] = useState<'pure-black' | 'pure-white'>('pure-black');
   const [uploadingKey, setUploadingKey] = useState<string | null>(null);
 
+  useEffect(() => {
+    setSubjectHint(project.conceptSummary);
+    setFocusedUploadSlot(0);
+  }, [project.id, project.conceptSummary]);
+
+  useEffect(() => {
+    setFocusedUploadSlot((prev) => Math.max(0, Math.min(prev, Math.max(0, project.stages.length - 1))));
+  }, [project.stages.length]);
+
   const activeAspectForPrompts: NativeAspectKey =
     activeTab === '9:16' ? '9:16' : '16:9';
 
@@ -120,20 +129,56 @@ export function Step3Prompts({
   };
 
   const handleEditStagePrompt = (idx: number, nextText: string) => {
-    const nextStages = project.stages.map((st, i) =>
+    const sets = ensureDualAspectSets(project);
+    const targetSet = sets[activeAspectForPrompts];
+    const nextAspectStages = targetSet.stages.map((st, i) =>
       i === idx ? { ...st, customPrompt: nextText } : st
     );
-    onUpdateProject({ stages: nextStages });
+    const nextAspectSets = {
+      ...sets,
+      [activeAspectForPrompts]: {
+        ...targetSet,
+        stages: nextAspectStages,
+      },
+    };
+    const patch: Partial<LivingProject> = {
+      aspectSets: nextAspectSets,
+    };
+    if (activeAspectForPrompts === '16:9') {
+      patch.stages = project.stages.map((st, i) =>
+        i === idx ? { ...st, customPrompt: nextText } : st
+      );
+    }
+    onUpdateProject(patch);
   };
 
   const handleStripAllUnsafe = () => {
-    const nextStages = project.stages.map((st, idx) => {
+    const sets = ensureDualAspectSets(project);
+    const targetSet = sets[activeAspectForPrompts];
+    const nextAspectStages = targetSet.stages.map((st, idx) => {
       const current = compiledPrompts[idx];
       const cleaned = stripUnsafePromptPhrases(current);
       return cleaned !== current ? { ...st, customPrompt: cleaned } : st;
     });
-    onUpdateProject({ stages: nextStages });
-    onNotify('Stripped unsafe drift & frozen-particle phrases across all prompts.');
+    const nextAspectSets = {
+      ...sets,
+      [activeAspectForPrompts]: {
+        ...targetSet,
+        stages: nextAspectStages,
+      },
+    };
+    const patch: Partial<LivingProject> = {
+      aspectSets: nextAspectSets,
+    };
+    if (activeAspectForPrompts === '16:9') {
+      patch.stages = project.stages.map((st, idx) => {
+        const current = compiledPrompts[idx];
+        const cleaned = stripUnsafePromptPhrases(current);
+        return cleaned !== current ? { ...st, customPrompt: cleaned } : st;
+      });
+    }
+    onUpdateProject(patch);
+    onNotify(`Stripped unsafe drift & frozen-particle phrases across ${activeAspectForPrompts} prompts.`);
   };
 
   const handleDownloadPack = () => {
@@ -210,7 +255,7 @@ export function Step3Prompts({
             const metrics = await auditKeyframePairInBrowser(
               anchorSrc,
               encoded.dataUrl,
-              project.mask.maskDataUrl
+              aspect === '9:16' ? null : project.mask.maskDataUrl
             );
             updatedStages[slotIdx] = { ...updatedStages[slotIdx], drift: metrics };
           } catch {
@@ -765,7 +810,10 @@ export function Step3Prompts({
                       </div>
 
                       <div className="flex items-center gap-2 shrink-0">
-                        {stage.customPrompt && (
+                        {Boolean(
+                          slotStage.customPrompt ||
+                            (activeAspectForPrompts === '16:9' && stage.customPrompt)
+                        ) && (
                           <button
                             type="button"
                             onClick={(e) => {
