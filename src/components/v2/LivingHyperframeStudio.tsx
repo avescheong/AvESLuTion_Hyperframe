@@ -30,6 +30,7 @@ import {
   saveReferenceTemplate,
   saveStoredProject,
   serializeProjectBackup,
+  setLastActiveProjectId,
 } from '../../utils/projectStorage';
 import {
   clearDriveAccessToken,
@@ -629,6 +630,7 @@ export function LivingHyperframeStudio({
         onClose={() => setProjectsDrawerOpen(false)}
         onSelectProject={(proj) => {
           setActiveProjectId(proj.id);
+          setLastActiveProjectId(proj.id);
           notify(`Switched to "${proj.title}".`);
         }}
         onNewFromReference={() => {

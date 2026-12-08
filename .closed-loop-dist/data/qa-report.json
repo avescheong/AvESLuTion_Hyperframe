@@ -1,12 +1,12 @@
 {
   "schemaVersion": "4.1-closed-loop",
   "mode": "multi",
-  "builtAt": "2026-12-08T14:36:57.614Z",
-  "buildHash": "c1252b058679165a7cd211e2a6db064681e10d21fef196a4938c0522e19e403c",
+  "builtAt": "2026-12-08T16:17:20.842Z",
+  "buildHash": "2963a55050026f5f987d3c4c0f5addd0a7c52bc97705395e8bf43d8c81595cb8",
   "passed": true,
   "outputDir": "/app/applet/.closed-loop-dist",
-  "fileCount": 40,
-  "totalBytes": 2783967,
+  "fileCount": 44,
+  "totalBytes": 2959250,
   "indexHtmlBytes": 10974,
   "deduplicatedSprites": 0,
   "savedBytes": 0,
@@ -143,7 +143,7 @@
         "readyToShip": true,
         "passCount": 5,
         "totalCount": 5,
-        "estimatedZipBytes": 428817,
+        "estimatedZipBytes": 524944,
         "splitHtmlBytes": 3077,
         "checks": [
           {
@@ -171,7 +171,7 @@
             "id": "payload-budget",
             "title": "Payload Budget Gate",
             "status": "pass",
-            "metric": "HTML 3.0 KB · ZIP ~418.8 KB",
+            "metric": "HTML 3.0 KB · ZIP ~512.6 KB",
             "detail": "Lean split index.html is well under 100 KB and complete bundle stays within the 3.05 MB budget."
           },
           {
@@ -208,7 +208,7 @@
             "mae": 9.87,
             "edgeCorrelation": 0.8598,
             "status": "borderline",
-            "overridden": true
+            "overridden": false
           },
           {
             "aspect": "16:9",
@@ -268,7 +268,7 @@
             "id": "camera-lock",
             "title": "Camera-Lock Drift Gate",
             "status": "pass",
-            "metric": "MAE 10.94 · Corr 0.9160",
+            "metric": "MAE 21.05 · Corr 0.6820",
             "detail": "All locked-camera 16:9 & 9:16 stages align cleanly with KF1 within tolerance."
           },
           {
@@ -309,6 +309,10 @@
     "js/core/space-audio-bus.js",
     "js/core/scroll-director.js",
     "js/core/input-router.js",
+    "assets/shared/sprite_faaaf5c5_18127.png",
+    "assets/shared/sprite_38b01047_18343.png",
+    "assets/shared/sprite_73bb5d2f_19495.png",
+    "assets/shared/sprite_e2d9d49b_18520.png",
     "css/act-1-sci-fi-sacred-rune-portal.css",
     "js/acts/act-1-sci-fi-sacred-rune-portal.js",
     "assets/act-1/kf1_dormant.webp",

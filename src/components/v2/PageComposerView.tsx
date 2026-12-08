@@ -26,9 +26,8 @@ import { formatBytes, sanitizeSlug } from '../../utils/hyperframeMath';
 import { triggerFileDownload } from '../../utils/mediaProcessor';
 import type { GoogleAccountProfile } from '../../utils/googleDriveAuth';
 import {
-  DRIVE_STUDIO_FOLDER_NAME,
+  DRIVE_FOLDER_CHANGED_EVENT,
   DriveAuthExpiredError,
-  ensureStudioFolder,
   findExistingDriveFile,
   getSelectedDriveFolder,
   openGoogleDrivePicker,
@@ -147,6 +146,26 @@ export function PageComposerView({
       active = false;
     };
   }, []);
+
+  useEffect(() => {
+    const syncFolder = () => setDriveDestFolder(getSelectedDriveFolder());
+    window.addEventListener(DRIVE_FOLDER_CHANGED_EVENT, syncFolder);
+    return () => window.removeEventListener(DRIVE_FOLDER_CHANGED_EVENT, syncFolder);
+  }, []);
+
+  useEffect(() => {
+    if (!previewOpen && !pendingManifestOverwrite) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      if (pendingManifestOverwrite) {
+        setPendingManifestOverwrite(null);
+      } else if (previewOpen) {
+        setPreviewOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [previewOpen, pendingManifestOverwrite]);
 
   useEffect(() => {
     const valid =
@@ -451,16 +470,13 @@ export function PageComposerView({
           mode: 'folder',
           title: 'Choose destination folder in Google Drive',
         });
-        if (picked) {
-          folder = { id: picked.id, name: picked.name || 'Selected Folder' };
-          setSelectedDriveFolder(folder);
-          setDriveDestFolder(folder);
-        } else {
-          const fallbackId = await ensureStudioFolder(driveToken);
-          folder = { id: fallbackId, name: DRIVE_STUDIO_FOLDER_NAME };
-          setSelectedDriveFolder(folder);
-          setDriveDestFolder(folder);
+        if (!picked) {
+          setIsDrivePushing(false);
+          return;
         }
+        folder = { id: picked.id, name: picked.name || 'Selected Folder' };
+        setSelectedDriveFolder(folder);
+        setDriveDestFolder(folder);
       }
 
       const itemsWithExisting = await Promise.all(

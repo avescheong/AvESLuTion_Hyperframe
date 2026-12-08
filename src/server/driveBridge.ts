@@ -304,23 +304,33 @@ export async function pullDriveWorkspaceToCache(options: {
   };
 
   if (options.projectSlug) {
+    let targetProjectDir: { id: string; name: string; mimeType: string } | null = null;
     const projectsDir = await findChildByName(
       options.accessToken,
       safeRootId,
       DRIVE_SUBFOLDERS.projects,
       true
     );
-    if (!projectsDir) {
-      throw new Error(`Subfolder "${DRIVE_SUBFOLDERS.projects}" not found in Drive root.`);
+    if (projectsDir) {
+      targetProjectDir = await findChildByName(
+        options.accessToken,
+        projectsDir.id,
+        targetSlug,
+        true
+      );
     }
-    const targetProjectDir = await findChildByName(
-      options.accessToken,
-      projectsDir.id,
-      targetSlug,
-      true
-    );
     if (!targetProjectDir) {
-      throw new Error(`Project folder "${DRIVE_SUBFOLDERS.projects}/${targetSlug}" not found in Drive.`);
+      targetProjectDir = await findChildByName(
+        options.accessToken,
+        safeRootId,
+        targetSlug,
+        true
+      );
+    }
+    if (!targetProjectDir) {
+      throw new Error(
+        `Project folder "${targetSlug}" not found inside "${DRIVE_SUBFOLDERS.projects}/" or the selected Drive folder.`
+      );
     }
     await mirrorFolder(targetProjectDir.id, workspaceDir, 0);
   } else {
@@ -337,7 +347,16 @@ export async function pullDriveWorkspaceToCache(options: {
     path.join(workspaceDir, 'project.hfproj.json'),
     path.join(workspaceDir, `${targetSlug}.hfproj.json`),
   ];
-  const detectedProjectPath = candidateProjects.find((p) => fs.existsSync(p));
+  let detectedProjectPath = candidateProjects.find((p) => fs.existsSync(p));
+  if (!detectedProjectPath) {
+    const anyProject = downloadedFiles.find((f) => f.toLowerCase().endsWith('.hfproj.json'));
+    if (anyProject) {
+      const candidate = path.resolve(workspaceDir, anyProject);
+      if (isConfinedPath(candidate, workspaceDir) && fs.existsSync(candidate)) {
+        detectedProjectPath = candidate;
+      }
+    }
+  }
 
   return {
     workspaceDir,
@@ -387,8 +406,19 @@ async function uploadBufferResumableServer(
     }
   );
   const uploadUrl = initResp.headers.get('Location') || initResp.headers.get('location');
-  if (!uploadUrl) {
-    throw new Error(`Resumable upload session did not return Location header for "${fileName}".`);
+  let validUploadUrl = false;
+  if (uploadUrl) {
+    try {
+      const parsed = new URL(uploadUrl);
+      validUploadUrl =
+        parsed.protocol === 'https:' &&
+        (parsed.hostname === 'www.googleapis.com' || parsed.hostname.endsWith('.googleapis.com'));
+    } catch {
+      validUploadUrl = false;
+    }
+  }
+  if (!uploadUrl || !validUploadUrl) {
+    throw new Error(`Resumable upload session did not return a valid Location URL for "${fileName}".`);
   }
 
   const putResp = await fetch(uploadUrl, {

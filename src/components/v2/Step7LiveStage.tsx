@@ -470,7 +470,7 @@ export function Step7LiveStage({
           {/* Top-Center Unobtrusive Stage Pill Bar */}
           <nav
             aria-label="Live stage chapters"
-            className="absolute top-3.5 left-1/2 -translate-x-1/2 z-30 flex items-center gap-1 px-2 py-1 rounded-full bg-slate-950/75 border border-white/25 shadow-md"
+            className="absolute top-3.5 left-1/2 -translate-x-1/2 z-30 flex items-center gap-1 max-w-[calc(100%-1.5rem)] overflow-x-auto no-scrollbar px-2 py-1 rounded-full bg-slate-950/75 border border-white/25 shadow-md"
           >
             {activeStages.map((st, idx) => {
               const isSelected = idx === activeStageIdx;

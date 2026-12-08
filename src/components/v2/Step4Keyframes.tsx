@@ -141,7 +141,13 @@ export function Step4Keyframes({
           if (!st.imageSrc) return st;
           try {
             const metrics = await auditKeyframePairInBrowser(anchor, st.imageSrc, maskForAudit);
-            return { ...st, drift: metrics };
+            const wasVerifiedBaseline = st.drift?.source === 'verified-baseline';
+            return {
+              ...st,
+              drift: metrics,
+              driftOverride:
+                st.driftOverride || (wasVerifiedBaseline && metrics.status === 'warning'),
+            };
           } catch {
             return st;
           }

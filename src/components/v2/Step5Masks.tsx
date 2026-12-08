@@ -169,8 +169,10 @@ export function Step5Masks({
     }
   }, [loupeCoords.nx, loupeCoords.ny, overlayOpacity]);
 
-  // Load KF1 image
+  // Load KF1 image whenever RGB Motion Mask canvas is active
   useEffect(() => {
+    if (studioTab !== 'rgb-motion') return;
+    let cancelled = false;
     if (!kf1Src) {
       kf1ImgRef.current = null;
       redrawComposite();
@@ -179,19 +181,25 @@ export function Step5Masks({
     const img = new Image();
     img.crossOrigin = 'anonymous';
     img.onload = () => {
+      if (cancelled) return;
       kf1ImgRef.current = img;
       redrawComposite();
     };
     img.src = kf1Src;
-  }, [kf1Src, redrawComposite]);
+    return () => {
+      cancelled = true;
+    };
+  }, [kf1Src, redrawComposite, studioTab]);
 
-  // Load current mask into hidden 320x180 working canvas
+  // Load current mask into hidden 320x180 working canvas whenever RGB Motion Mask tab mounts
   useEffect(() => {
+    if (studioTab !== 'rgb-motion') return;
     const maskCanvas = maskCanvasRef.current;
     if (!maskCanvas) return;
     const ctx = maskCanvas.getContext('2d', { willReadFrequently: true });
     if (!ctx) return;
 
+    let cancelled = false;
     if (!project.mask.maskDataUrl) {
       ctx.fillStyle = '#000000';
       ctx.fillRect(0, 0, MASK_WIDTH, MASK_HEIGHT);
@@ -203,6 +211,7 @@ export function Step5Masks({
     const mImg = new Image();
     mImg.crossOrigin = 'anonymous';
     mImg.onload = () => {
+      if (cancelled) return;
       ctx.clearRect(0, 0, MASK_WIDTH, MASK_HEIGHT);
       ctx.fillStyle = '#000000';
       ctx.fillRect(0, 0, MASK_WIDTH, MASK_HEIGHT);
@@ -212,11 +221,15 @@ export function Step5Masks({
       redrawComposite();
     };
     mImg.src = project.mask.maskDataUrl;
-  }, [project.mask.maskDataUrl, redrawComposite]);
+    return () => {
+      cancelled = true;
+    };
+  }, [project.mask.maskDataUrl, redrawComposite, studioTab]);
 
   useEffect(() => {
+    if (studioTab !== 'rgb-motion') return;
     redrawComposite();
-  }, [redrawComposite]);
+  }, [redrawComposite, studioTab]);
 
   const paintAt = (nx: number, ny: number) => {
     const maskCanvas = maskCanvasRef.current;
@@ -400,6 +413,7 @@ export function Step5Masks({
     if (!maskCanvas) return;
     const ctx = maskCanvas.getContext('2d', { willReadFrequently: true });
     if (!ctx) return;
+    pushUndoSnapshot();
     const current = ctx.getImageData(0, 0, MASK_WIDTH, MASK_HEIGHT).data;
     const refined = refineExistingMaskRgba(current, MASK_WIDTH, MASK_HEIGHT, {
       waterMoatPx: project.mask.waterMoatPx,

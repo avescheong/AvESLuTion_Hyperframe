@@ -467,6 +467,7 @@ export class LivingHyperframeRenderer {
     const gl = this.gl;
     if (keyframeSources.length !== this.loadedSrcs.length) {
       this.images.length = keyframeSources.length;
+      this.loadedSrcs.length = keyframeSources.length;
     }
 
     keyframeSources.forEach((src, idx) => {
@@ -484,9 +485,10 @@ export class LivingHyperframeRenderer {
       img.decoding = 'async';
       img.onload = () => {
         if (this.destroyed || this.loadedSrcs[idx] !== src) return;
+        const hadAnyImage = this.images.some(Boolean);
         this.images[idx] = img;
         this.uploadTex(this.kfTextures[idx], img);
-        if (idx === 0) this.resize();
+        if (idx === 0 || !hadAnyImage) this.resize();
       };
       img.src = src;
     });
@@ -1104,6 +1106,20 @@ export class LivingHyperframeRenderer {
     if (this.rafId !== null) {
       cancelAnimationFrame(this.rafId);
       this.rafId = null;
+    }
+    if (this.gl) {
+      for (const tex of this.kfTextures) {
+        if (tex) this.gl.deleteTexture(tex);
+      }
+      this.kfTextures = [];
+      if (this.maskTex) {
+        this.gl.deleteTexture(this.maskTex);
+        this.maskTex = null;
+      }
+      if (this.prog) {
+        this.gl.deleteProgram(this.prog);
+        this.prog = null;
+      }
     }
   }
 }

@@ -776,7 +776,7 @@ export function Step1Ideas({
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
               {aiMode === 'bridge'
                 ? 'Gemini Bridge (Zero-API-Key): Copy the structured prompt into Gemini and paste the JSON response back below.'
-                : 'Direct API: Runs on server-side Gemini 4 Hydrogen without exposing API keys to the browser.'}
+                : 'Direct API: Runs on server-side Gemini API without exposing API keys to the browser.'}
             </p>
           </div>
           <span className="text-xs font-mono text-blue-600 dark:text-blue-400">

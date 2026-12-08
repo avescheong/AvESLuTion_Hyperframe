@@ -14,6 +14,7 @@ import {
   Sparkles,
 } from 'lucide-react';
 import type { StudioMode } from '../types/livingHyperframe';
+import sampleCoastalImg from '../assets/images/sample_coastal_motion_1795823558597.jpg';
 import {
   buildScrimCss,
   calculateScrollBackdropState,
@@ -154,7 +155,7 @@ const HeroInteractivePreview = React.memo(function HeroInteractivePreview({
 
         <div className="relative aspect-[16/10] overflow-hidden bg-[#080C16]">
           <img
-            src="./src/assets/images/sample_coastal_motion_1795823558597.jpg"
+            src={sampleCoastalImg}
             alt="Interactive coastal dawn Hyperframe preview"
             style={{
               transform: `translate3d(${heroCam.translateXPercent}%, ${heroCam.translateYPercent}%, 0) scale(${heroCam.scale}) rotate(${heroCam.rotateDeg}deg)`,
@@ -255,13 +256,34 @@ export function ProductWebsite({ onLaunchStudio }: ProductWebsiteProps) {
           </a>
 
           <nav aria-label="Product navigation" className="hidden md:flex items-center gap-6 text-xs font-medium text-slate-600">
-            <a href="#features" className="hover:text-slate-900 transition-colors">
+            <a
+              href="#features"
+              onClick={(e) => {
+                e.preventDefault();
+                document.getElementById('features')?.scrollIntoView({ behavior: 'smooth' });
+              }}
+              className="hover:text-slate-900 transition-colors"
+            >
               Features
             </a>
-            <a href="#workflow" className="hover:text-slate-900 transition-colors">
+            <a
+              href="#workflow"
+              onClick={(e) => {
+                e.preventDefault();
+                document.getElementById('workflow')?.scrollIntoView({ behavior: 'smooth' });
+              }}
+              className="hover:text-slate-900 transition-colors"
+            >
               Workflow
             </a>
-            <a href="#ecosystem" className="hover:text-slate-900 transition-colors">
+            <a
+              href="#ecosystem"
+              onClick={(e) => {
+                e.preventDefault();
+                document.getElementById('ecosystem')?.scrollIntoView({ behavior: 'smooth' });
+              }}
+              className="hover:text-slate-900 transition-colors"
+            >
               Ecosystem
             </a>
             <a

@@ -642,7 +642,7 @@ export function Step2KfPlan({
         <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-3.5">
           {project.stages.map((stage, idx) => (
             <div
-              key={`${stage.stageId}-${idx}`}
+              key={idx}
               className="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-900/50 p-3.5 space-y-2.5 flex flex-col justify-between"
             >
               <div className="space-y-2.5">

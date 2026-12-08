@@ -12,6 +12,7 @@ import {
   escapeDriveQueryValue,
   externalizeProjectAssets,
   extractDriveFolderId,
+  isTrustedGoogleUploadUrl,
   rehydrateExternalizedProject,
 } from './googleDriveSync';
 
@@ -71,6 +72,7 @@ describe('Option B & Phase 2: Google Drive Sync, Picker, Resumable & Archive Hel
     });
     assert.equal(resumable.method, 'POST');
     assert.ok(resumable.url.includes('uploadType=resumable'));
+    assert.ok(resumable.url.includes('supportsAllDrives=true'));
     assert.equal(resumable.headers['X-Upload-Content-Type'], 'application/zip');
     assert.equal(resumable.headers['X-Upload-Content-Length'], '8500000');
 
@@ -81,7 +83,22 @@ describe('Option B & Phase 2: Google Drive Sync, Picker, Resumable & Archive Hel
       existingFileId: 'file_999',
     });
     assert.equal(resumablePatch.method, 'PATCH');
-    assert.ok(resumablePatch.url.includes('/file_999?uploadType=resumable'));
+    assert.ok(resumablePatch.url.includes('/file_999?uploadType=resumable&supportsAllDrives=true'));
+  });
+
+  it('validates Google resumable upload session URLs against trusted googleapis.com origins', () => {
+    assert.equal(
+      isTrustedGoogleUploadUrl('https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&upload_id=abc'),
+      true
+    );
+    assert.equal(
+      isTrustedGoogleUploadUrl('https://content.googleapis.com/upload/drive/v3/files?upload_id=xyz'),
+      true
+    );
+    assert.equal(isTrustedGoogleUploadUrl('http://www.googleapis.com/upload/drive/v3/files'), false);
+    assert.equal(isTrustedGoogleUploadUrl('https://evil.example.com/upload'), false);
+    assert.equal(isTrustedGoogleUploadUrl('https://www.googleapis.com.evil.example/upload'), false);
+    assert.equal(isTrustedGoogleUploadUrl('not-a-url'), false);
   });
 
   it('builds Archive-Never-Delete PATCH URLs targeting 99_Archive_Superseded', () => {
@@ -89,6 +106,7 @@ describe('Option B & Phase 2: Google Drive Sync, Picker, Resumable & Archive Hel
     const url = buildArchiveMoveUrl('file_abc', 'archive_dir_99', 'old_parent_01');
     assert.ok(url.includes('/files/file_abc?'));
     assert.ok(url.includes('addParents=archive_dir_99'));
+    assert.ok(url.includes('supportsAllDrives=true'));
     assert.ok(url.includes('removeParents=old_parent_01'));
   });
 

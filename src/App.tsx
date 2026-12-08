@@ -15,7 +15,13 @@ function parseLocationHash(): {
     return { view: 'app', studioMode: 'guided' };
   }
   const raw = window.location.hash.replace(/^#/, '').toLowerCase();
-  if (raw === 'home' || raw === 'website') {
+  if (
+    raw === 'home' ||
+    raw === 'website' ||
+    raw === 'features' ||
+    raw === 'workflow' ||
+    raw === 'ecosystem'
+  ) {
     return { view: 'website', studioMode: 'guided' };
   }
   if (raw === 'composer') {

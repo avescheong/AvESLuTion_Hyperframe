@@ -105,6 +105,16 @@ export async function deleteStoredProject(id: string): Promise<void> {
       }
     });
   }
+
+  try {
+    const list = await listStoredProjects();
+    window.localStorage.setItem(
+      FALLBACK_LS_KEY,
+      JSON.stringify(list.filter((p) => p.id !== id))
+    );
+  } catch {
+    // ignore storage errors
+  }
 }
 
 export function buildTemplateFromProject(project: LivingProject): SavedReferenceTemplate {
@@ -365,6 +375,14 @@ export function getLastActiveProjectId(): string | null {
     return window.localStorage.getItem(ACTIVE_ID_KEY);
   } catch {
     return null;
+  }
+}
+
+export function setLastActiveProjectId(id: string): void {
+  try {
+    window.localStorage.setItem(ACTIVE_ID_KEY, id);
+  } catch {
+    // ignore storage errors
   }
 }
 

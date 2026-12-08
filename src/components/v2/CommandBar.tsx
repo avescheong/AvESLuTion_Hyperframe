@@ -77,23 +77,20 @@ export function CommandBar({
   return (
     <header className="sticky top-0 z-40 bg-white/95 dark:bg-[#0B1120]/95 backdrop-blur-md border-b border-slate-200 dark:border-slate-800 shrink-0">
       {/* Tier 1: Brand + Breadcrumb + Global Studio Controls */}
-      <div className="h-14 px-3 sm:px-5 lg:px-6 flex items-center justify-between gap-3">
+      <div className="h-14 px-2.5 sm:px-5 lg:px-6 flex items-center justify-between gap-1.5 sm:gap-3 min-w-0">
         {/* Left: Brand & Project Breadcrumb */}
-        <div className="flex items-center gap-2.5 min-w-0">
+        <div className="flex items-center gap-2 min-w-0 shrink-0">
           <button
             type="button"
             onClick={onOpenProductSite}
             title="View product overview"
-            className="inline-flex items-center gap-2.5 text-left rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 shrink-0"
+            className="inline-flex items-center gap-2 text-left rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 shrink-0"
           >
             <img
               src="./assets/aistudio/aveslution-logo-cobalt_dd8bafcc.svg"
               alt="AvESLuTion logo"
               className="w-7 h-7 rounded-md shrink-0"
             />
-            <span className="sm:hidden font-display text-xs font-bold tracking-tight text-slate-900 dark:text-slate-100 whitespace-nowrap">
-              HF v4
-            </span>
             <span className="hidden sm:flex flex-col leading-none">
               <span className="font-display text-sm font-bold tracking-tight text-slate-900 dark:text-slate-100 whitespace-nowrap">
                 AvESLuTion Hyperframe
@@ -113,7 +110,7 @@ export function CommandBar({
         </div>
 
         {/* Right: Mode Toggles, Theme, Save Work, Projects */}
-        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+        <div className="flex items-center gap-1 sm:gap-2 min-w-0 shrink-0">
           {/* Guided | Page Composer Mode Toggle */}
           <div
             role="group"
@@ -124,7 +121,7 @@ export function CommandBar({
               type="button"
               onClick={() => onStudioModeChange('guided')}
               aria-pressed={studioMode === 'guided'}
-              className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
+              className={`px-2 sm:px-2.5 py-1 text-[11px] sm:text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
                 studioMode === 'guided'
                   ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-xs'
                   : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
@@ -136,13 +133,14 @@ export function CommandBar({
               type="button"
               onClick={() => onStudioModeChange('composer')}
               aria-pressed={studioMode === 'composer'}
-              className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
+              className={`px-2 sm:px-2.5 py-1 text-[11px] sm:text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
                 studioMode === 'composer'
                   ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-xs'
                   : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
               }`}
             >
-              Page Composer
+              <span className="sm:hidden">Composer</span>
+              <span className="hidden sm:inline">Page Composer</span>
             </button>
           </div>
 
@@ -189,9 +187,9 @@ export function CommandBar({
             type="button"
             onClick={onToggleTheme}
             aria-label={theme === 'light' ? 'Switch to dark theme' : 'Switch to light theme'}
-            className="p-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
+            className="p-1.5 sm:p-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
           >
-            {theme === 'light' ? <Moon className="w-4 h-4" /> : <Sun className="w-4 h-4" />}
+            {theme === 'light' ? <Moon className="w-3.5 h-3.5 sm:w-4 sm:h-4" /> : <Sun className="w-3.5 h-3.5 sm:w-4 sm:h-4" />}
           </button>
 
           {/* Save Work (.hfproj.json) */}
@@ -208,11 +206,12 @@ export function CommandBar({
           <button
             type="button"
             onClick={onOpenProjects}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg bg-slate-900 dark:bg-blue-600 text-white hover:bg-slate-800 dark:hover:bg-blue-500 transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
+            aria-label={`Projects (${projectCount})`}
+            className="inline-flex items-center gap-1 sm:gap-1.5 px-2 sm:px-3 py-1.5 text-[11px] sm:text-xs font-medium rounded-lg bg-slate-900 dark:bg-blue-600 text-white hover:bg-slate-800 dark:hover:bg-blue-500 transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
           >
-            <FolderOpen className="w-3.5 h-3.5" />
-            <span>Projects</span>
-            <span className="font-mono tabular-nums text-[11px] opacity-80">({projectCount})</span>
+            <FolderOpen className="w-3.5 h-3.5 shrink-0" />
+            <span className="hidden sm:inline">Projects</span>
+            <span className="font-mono tabular-nums text-[11px] opacity-90">({projectCount})</span>
           </button>
 
           {/* Google Account Sign-In / Drive Sync */}
@@ -221,7 +220,7 @@ export function CommandBar({
               type="button"
               onClick={onOpenDriveSync}
               title={`Connected to Google Drive as ${driveUser.email || driveUser.displayName}`}
-              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-lg border border-blue-200 dark:border-blue-800 bg-blue-50 dark:bg-blue-950/50 text-blue-800 dark:text-blue-200 hover:bg-blue-100 dark:hover:bg-blue-900/60 transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
+              className="inline-flex items-center gap-1.5 px-2 sm:px-2.5 py-1.5 text-[11px] sm:text-xs font-medium rounded-lg border border-blue-200 dark:border-blue-800 bg-blue-50 dark:bg-blue-950/50 text-blue-800 dark:text-blue-200 hover:bg-blue-100 dark:hover:bg-blue-900/60 transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
             >
               {driveUser.photoURL ? (
                 <img

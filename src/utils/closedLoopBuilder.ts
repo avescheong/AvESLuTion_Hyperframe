@@ -728,8 +728,24 @@ export async function runClosedLoopVmBuild(
   materialized.push({ path: 'data/qa-report.json', bytes: qaReportBytes });
 
   if (!passed && !options.allowWarnings) {
+    const reasons: string[] = [];
+    if (!multiActQa.allPassed) {
+      reasons.push(`multi-act QA ${multiActQa.passCount}/${multiActQa.totalCount}`);
+    }
+    for (const act of perActQa) {
+      const unapproved = act.liveDriftAudit?.unapprovedWarningCount ?? 0;
+      if (unapproved > 0) {
+        reasons.push(`Act ${act.actIndex} "${act.title}" has ${unapproved} unapproved drift warning(s)`);
+      } else if (!act.readyToShip || act.failCount > 0) {
+        reasons.push(`Act ${act.actIndex} "${act.title}" failed ${act.failCount} QA check(s)`);
+      }
+    }
+    if (indexHtmlBytes === 0 || indexHtmlBytes >= 500_000) {
+      reasons.push(`index.html size (${indexHtmlBytes} bytes) out of budget`);
+    }
+    const reasonDetail = reasons.length > 0 ? `: ${reasons.join('; ')}` : '';
     throw new Error(
-      `Closed-loop QA gate blocked promotion (${multiActQa.passCount}/${multiActQa.totalCount} multi-act checks passed). Existing site untouched.`
+      `Closed-loop QA gate blocked promotion (${multiActQa.passCount}/${multiActQa.totalCount} multi-act checks passed${reasonDetail}). Existing site untouched.`
     );
   }
 

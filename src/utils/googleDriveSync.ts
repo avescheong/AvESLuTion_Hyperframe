@@ -16,9 +16,22 @@ export const DRIVE_SUBFOLDERS = {
 
 export const PINNED_DRIVE_FOLDER_STORAGE_KEY = 'aveslution_hf_pinned_drive_folder_v1';
 export const SELECTED_DRIVE_FOLDER_NAME_KEY = 'aveslution_hf_selected_drive_folder_name_v1';
+export const DRIVE_FOLDER_CHANGED_EVENT = 'aveslution-drive-folder-changed';
 
 const DRIVE_FILES_API = 'https://www.googleapis.com/drive/v3/files';
 const DRIVE_UPLOAD_API = 'https://www.googleapis.com/upload/drive/v3/files';
+
+export function isTrustedGoogleUploadUrl(rawUrl: string): boolean {
+  try {
+    const parsed = new URL(rawUrl);
+    return (
+      parsed.protocol === 'https:' &&
+      (parsed.hostname === 'www.googleapis.com' || parsed.hostname.endsWith('.googleapis.com'))
+    );
+  } catch {
+    return false;
+  }
+}
 
 export interface SelectedDriveFolder {
   id: string;
@@ -117,6 +130,7 @@ export function setSelectedDriveFolder(folder: SelectedDriveFolder | null): Sele
     if (!folder || !folder.id.trim()) {
       window.localStorage.removeItem(PINNED_DRIVE_FOLDER_STORAGE_KEY);
       window.localStorage.removeItem(SELECTED_DRIVE_FOLDER_NAME_KEY);
+      window.dispatchEvent(new CustomEvent(DRIVE_FOLDER_CHANGED_EVENT, { detail: null }));
       return null;
     }
     const parsedId = extractDriveFolderId(folder.id);
@@ -124,7 +138,9 @@ export function setSelectedDriveFolder(folder: SelectedDriveFolder | null): Sele
     const cleanName = folder.name.trim() || `Folder (${parsedId.slice(0, 8)}...)`;
     window.localStorage.setItem(PINNED_DRIVE_FOLDER_STORAGE_KEY, parsedId);
     window.localStorage.setItem(SELECTED_DRIVE_FOLDER_NAME_KEY, cleanName);
-    return { id: parsedId, name: cleanName };
+    const next = { id: parsedId, name: cleanName };
+    window.dispatchEvent(new CustomEvent(DRIVE_FOLDER_CHANGED_EVENT, { detail: next }));
+    return next;
   } catch {
     return null;
   }
@@ -199,8 +215,8 @@ export function buildResumableSessionRequest(options: {
 } {
   const fields = 'id,name,mimeType,modifiedTime,size,webViewLink,parents';
   const url = options.existingFileId
-    ? `${DRIVE_UPLOAD_API}/${encodeURIComponent(options.existingFileId)}?uploadType=resumable&fields=${fields}`
-    : `${DRIVE_UPLOAD_API}?uploadType=resumable&fields=${fields}`;
+    ? `${DRIVE_UPLOAD_API}/${encodeURIComponent(options.existingFileId)}?uploadType=resumable&supportsAllDrives=true&fields=${fields}`
+    : `${DRIVE_UPLOAD_API}?uploadType=resumable&supportsAllDrives=true&fields=${fields}`;
   return {
     url,
     method: options.existingFileId ? 'PATCH' : 'POST',
@@ -223,6 +239,7 @@ export function buildArchiveMoveUrl(
 ): string {
   const params = new URLSearchParams({
     addParents: archiveFolderId,
+    supportsAllDrives: 'true',
     fields: 'id,name,parents',
   });
   if (removeParentId && removeParentId !== archiveFolderId) {
@@ -267,7 +284,7 @@ export async function ensureStudioFolder(
   const candidatePin = pinnedFolderId ?? getPinnedDriveFolderId();
   if (candidatePin) {
     try {
-      const checkUrl = `${DRIVE_FILES_API}/${encodeURIComponent(candidatePin)}?fields=id,name,mimeType,trashed`;
+      const checkUrl = `${DRIVE_FILES_API}/${encodeURIComponent(candidatePin)}?supportsAllDrives=true&fields=id,name,mimeType,trashed`;
       const checkResp = await driveFetch(checkUrl, accessToken);
       const info = (await checkResp.json()) as {
         id?: string;
@@ -284,7 +301,7 @@ export async function ensureStudioFolder(
 
   const escaped = escapeDriveQueryValue(DRIVE_STUDIO_FOLDER_NAME);
   const query = `name='${escaped}' and mimeType='${DRIVE_FOLDER_MIME}' and trashed=false`;
-  const listUrl = `${DRIVE_FILES_API}?q=${encodeURIComponent(query)}&fields=files(id,name)&pageSize=5&spaces=drive`;
+  const listUrl = `${DRIVE_FILES_API}?q=${encodeURIComponent(query)}&fields=files(id,name)&pageSize=5&spaces=drive&supportsAllDrives=true&includeItemsFromAllDrives=true`;
 
   const listResp = await driveFetch(listUrl, accessToken);
   const listData = (await listResp.json()) as { files?: Array<{ id: string; name: string }> };
@@ -293,7 +310,7 @@ export async function ensureStudioFolder(
     return existing.id;
   }
 
-  const createResp = await driveFetch(`${DRIVE_FILES_API}?fields=id,name`, accessToken, {
+  const createResp = await driveFetch(`${DRIVE_FILES_API}?supportsAllDrives=true&fields=id,name`, accessToken, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json; charset=UTF-8' },
     body: JSON.stringify({
@@ -316,7 +333,7 @@ export async function ensureSubfolder(
   const escapedParent = escapeDriveQueryValue(parentFolderId);
   const escapedName = escapeDriveQueryValue(subfolderName);
   const query = `'${escapedParent}' in parents and name='${escapedName}' and mimeType='${DRIVE_FOLDER_MIME}' and trashed=false`;
-  const listUrl = `${DRIVE_FILES_API}?q=${encodeURIComponent(query)}&fields=files(id,name)&pageSize=5`;
+  const listUrl = `${DRIVE_FILES_API}?q=${encodeURIComponent(query)}&fields=files(id,name)&pageSize=5&supportsAllDrives=true&includeItemsFromAllDrives=true`;
 
   const listResp = await driveFetch(listUrl, accessToken);
   const listData = (await listResp.json()) as { files?: Array<{ id: string; name: string }> };
@@ -324,7 +341,7 @@ export async function ensureSubfolder(
     return listData.files[0].id;
   }
 
-  const createResp = await driveFetch(`${DRIVE_FILES_API}?fields=id,name`, accessToken, {
+  const createResp = await driveFetch(`${DRIVE_FILES_API}?supportsAllDrives=true&fields=id,name`, accessToken, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json; charset=UTF-8' },
     body: JSON.stringify({
@@ -348,7 +365,7 @@ export async function listDriveFolderChildren(
   const escapedFolder = escapeDriveQueryValue(parentFolderId);
   const folderFilter = includeFolders ? '' : ` and mimeType!='${DRIVE_FOLDER_MIME}'`;
   const query = `'${escapedFolder}' in parents and trashed=false${folderFilter}`;
-  const url = `${DRIVE_FILES_API}?q=${encodeURIComponent(query)}&orderBy=modifiedTime desc&pageSize=100&fields=files(id,name,mimeType,modifiedTime,size,webViewLink,parents)`;
+  const url = `${DRIVE_FILES_API}?q=${encodeURIComponent(query)}&orderBy=modifiedTime desc&pageSize=100&supportsAllDrives=true&includeItemsFromAllDrives=true&fields=files(id,name,mimeType,modifiedTime,size,webViewLink,parents)`;
 
   const resp = await driveFetch(url, accessToken);
   const data = (await resp.json()) as {
@@ -414,7 +431,7 @@ export async function findExistingDriveFile(
   const escapedFolder = escapeDriveQueryValue(folderId);
   const escapedName = escapeDriveQueryValue(fileName);
   const query = `'${escapedFolder}' in parents and name='${escapedName}' and trashed=false`;
-  const url = `${DRIVE_FILES_API}?q=${encodeURIComponent(query)}&pageSize=1&fields=files(id,name,mimeType,modifiedTime,size,webViewLink,parents)`;
+  const url = `${DRIVE_FILES_API}?q=${encodeURIComponent(query)}&pageSize=1&supportsAllDrives=true&includeItemsFromAllDrives=true&fields=files(id,name,mimeType,modifiedTime,size,webViewLink,parents)`;
 
   const resp = await driveFetch(url, accessToken);
   const data = (await resp.json()) as {
@@ -471,8 +488,8 @@ export async function uploadBinaryResumableToDrive(
   });
 
   const uploadUrl = initResp.headers.get('Location') || initResp.headers.get('location');
-  if (!uploadUrl) {
-    throw new Error(`Google Drive resumable upload did not return a session Location URL for "${fileName}".`);
+  if (!uploadUrl || !isTrustedGoogleUploadUrl(uploadUrl)) {
+    throw new Error(`Google Drive resumable upload did not return a valid session URL for "${fileName}".`);
   }
 
   const uploadBody = new Uint8Array(bytes.byteLength);
@@ -541,8 +558,8 @@ export async function saveJsonToDrive(
 
   const { body, contentTypeHeader } = buildMultipartUploadBody(metadata, jsonContent);
   const endpoint = existingFileId
-    ? `${DRIVE_UPLOAD_API}/${encodeURIComponent(existingFileId)}?uploadType=multipart&fields=id,name,mimeType,modifiedTime,size,webViewLink,parents`
-    : `${DRIVE_UPLOAD_API}?uploadType=multipart&fields=id,name,mimeType,modifiedTime,size,webViewLink,parents`;
+    ? `${DRIVE_UPLOAD_API}/${encodeURIComponent(existingFileId)}?uploadType=multipart&supportsAllDrives=true&fields=id,name,mimeType,modifiedTime,size,webViewLink,parents`
+    : `${DRIVE_UPLOAD_API}?uploadType=multipart&supportsAllDrives=true&fields=id,name,mimeType,modifiedTime,size,webViewLink,parents`;
 
   const resp = await driveFetch(endpoint, accessToken, {
     method: existingFileId ? 'PATCH' : 'POST',
@@ -575,7 +592,7 @@ export async function downloadDriveJsonFile(
   accessToken: string,
   fileId: string
 ): Promise<string> {
-  const url = `${DRIVE_FILES_API}/${encodeURIComponent(fileId)}?alt=media`;
+  const url = `${DRIVE_FILES_API}/${encodeURIComponent(fileId)}?alt=media&supportsAllDrives=true`;
   const resp = await driveFetch(url, accessToken);
   return resp.text();
 }
@@ -584,7 +601,7 @@ export async function downloadDriveBinaryFile(
   accessToken: string,
   fileId: string
 ): Promise<{ bytes: Uint8Array; mimeType: string }> {
-  const url = `${DRIVE_FILES_API}/${encodeURIComponent(fileId)}?alt=media`;
+  const url = `${DRIVE_FILES_API}/${encodeURIComponent(fileId)}?alt=media&supportsAllDrives=true`;
   const resp = await driveFetch(url, accessToken);
   const mimeType = resp.headers.get('Content-Type') || 'application/octet-stream';
   const buf = await resp.arrayBuffer();
@@ -743,7 +760,7 @@ export async function getDriveFolderMetadata(
   accessToken: string,
   folderId: string
 ): Promise<SelectedDriveFolder | null> {
-  const url = `${DRIVE_FILES_API}/${encodeURIComponent(folderId)}?fields=id,name,mimeType,trashed`;
+  const url = `${DRIVE_FILES_API}/${encodeURIComponent(folderId)}?supportsAllDrives=true&fields=id,name,mimeType,trashed`;
   const resp = await driveFetch(url, accessToken);
   const info = (await resp.json()) as {
     id?: string;
@@ -776,7 +793,7 @@ export async function createDriveFolder(
   if (parentFolderId) {
     metadata.parents = [parentFolderId];
   }
-  const resp = await driveFetch(`${DRIVE_FILES_API}?fields=id,name`, accessToken, {
+  const resp = await driveFetch(`${DRIVE_FILES_API}?supportsAllDrives=true&fields=id,name`, accessToken, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json; charset=UTF-8' },
     body: JSON.stringify(metadata),
@@ -939,16 +956,21 @@ export function loadGooglePickerApi(): Promise<void> {
   }
 
   pickerScriptPromise = new Promise<void>((resolve, reject) => {
+    const fail = (err: Error) => {
+      pickerScriptPromise = null;
+      reject(err);
+    };
+
     const onScriptLoaded = () => {
       if (!window.gapi?.load) {
-        reject(new Error('Google API loader (gapi) did not initialize.'));
+        fail(new Error('Google API loader (gapi) did not initialize.'));
         return;
       }
       window.gapi.load('picker', () => {
         if (window.google?.picker) {
           resolve();
         } else {
-          reject(new Error('Google Picker library failed to load.'));
+          fail(new Error('Google Picker library failed to load.'));
         }
       });
     };
@@ -959,7 +981,7 @@ export function loadGooglePickerApi(): Promise<void> {
         onScriptLoaded();
       } else {
         existing.addEventListener('load', onScriptLoaded, { once: true });
-        existing.addEventListener('error', () => reject(new Error('Failed to load Google Picker script.')), {
+        existing.addEventListener('error', () => fail(new Error('Failed to load Google Picker script.')), {
           once: true,
         });
       }
@@ -972,8 +994,7 @@ export function loadGooglePickerApi(): Promise<void> {
     script.defer = true;
     script.onload = onScriptLoaded;
     script.onerror = () => {
-      pickerScriptPromise = null;
-      reject(new Error('Failed to load Google Picker script (https://apis.google.com/js/api.js).'));
+      fail(new Error('Failed to load Google Picker script (https://apis.google.com/js/api.js).'));
     };
     document.head.appendChild(script);
   });
@@ -998,8 +1019,8 @@ export async function openGoogleDrivePicker(
         : new pickerApi.DocsView(pickerApi.ViewId.DOCS);
 
     view.setIncludeFolders(true);
+    view.setSelectFolderEnabled(true);
     if (options.mode === 'folder') {
-      view.setSelectFolderEnabled(true);
       view.setMimeTypes(DRIVE_FOLDER_MIME);
     }
 

@@ -23,6 +23,7 @@ import type { LivingProject } from '../../types/livingHyperframe';
 import { formatBytes, sanitizeSlug } from '../../utils/hyperframeMath';
 import type { GoogleAccountProfile } from '../../utils/googleDriveAuth';
 import {
+  DRIVE_FOLDER_CHANGED_EVENT,
   DRIVE_FOLDER_MIME,
   DRIVE_STUDIO_FOLDER_NAME,
   DRIVE_SUBFOLDERS,
@@ -68,13 +69,21 @@ export function GoogleSignInButton({
   label = 'Sign in with Google',
   compact = false,
 }: GoogleSignInButtonProps) {
+  const shortCompactLabel =
+    label === 'Sign in with Google'
+      ? 'Sign in'
+      : label === 'Reconnect Drive'
+        ? 'Drive'
+        : label;
+
   return (
     <button
       type="button"
       onClick={onClick}
       disabled={disabled}
-      className={`inline-flex items-center justify-center gap-2 rounded-lg border border-[#747775]/50 dark:border-slate-600 bg-white dark:bg-[#131314] text-[#1F1F1F] dark:text-[#E3E3E3] hover:bg-[#F8F9FA] dark:hover:bg-[#1F2430] active:bg-[#E8EAED] disabled:opacity-50 shadow-xs transition-colors font-medium whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 ${
-        compact ? 'px-2.5 py-1.5 text-xs' : 'px-4 py-2.5 text-sm'
+      aria-label={label}
+      className={`inline-flex items-center justify-center gap-1.5 sm:gap-2 rounded-lg border border-[#747775]/50 dark:border-slate-600 bg-white dark:bg-[#131314] text-[#1F1F1F] dark:text-[#E3E3E3] hover:bg-[#F8F9FA] dark:hover:bg-[#1F2430] active:bg-[#E8EAED] disabled:opacity-50 shadow-xs transition-colors font-medium whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 ${
+        compact ? 'px-2 sm:px-2.5 py-1.5 text-[11px] sm:text-xs' : 'px-4 py-2.5 text-sm'
       }`}
     >
       <svg
@@ -102,7 +111,14 @@ export function GoogleSignInButton({
         />
         <path fill="none" d="M0 0h48v48H0z" />
       </svg>
-      <span>{label}</span>
+      {compact ? (
+        <>
+          <span className="sm:hidden">{shortCompactLabel}</span>
+          <span className="hidden sm:inline">{label}</span>
+        </>
+      ) : (
+        <span>{label}</span>
+      )}
     </button>
   );
 }
@@ -212,9 +228,41 @@ export function GoogleDriveSyncDrawer({
   );
 
   useEffect(() => {
+    const syncStoredFolder = () => {
+      const latest = getSelectedDriveFolder();
+      setSelectedFolder((prev) => {
+        if (prev?.id === latest?.id && prev?.name === latest?.name) return prev;
+        return latest;
+      });
+    };
+    if (open) {
+      syncStoredFolder();
+    }
+    window.addEventListener(DRIVE_FOLDER_CHANGED_EVENT, syncStoredFolder);
+    return () => window.removeEventListener(DRIVE_FOLDER_CHANGED_EVENT, syncStoredFolder);
+  }, [open]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        if (confirmAction) {
+          setConfirmAction(null);
+        } else {
+          onClose();
+        }
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [open, confirmAction, onClose]);
+
+  useEffect(() => {
     if (open && accessToken) {
       if (selectedFolder?.id) {
-        refreshFolderContents(selectedFolder);
+        void refreshFolderContents(selectedFolder);
+      } else {
+        setFolderItems([]);
       }
     }
     if (!accessToken) {
@@ -222,16 +270,12 @@ export function GoogleDriveSyncDrawer({
     }
   }, [open, accessToken, selectedFolder, refreshFolderContents]);
 
-  const applyDestinationFolder = useCallback(
-    async (folder: SelectedDriveFolder) => {
-      setSelectedDriveFolder(folder);
-      setSelectedFolder(folder);
-      setFolderTool('none');
-      setErrorText('');
-      await refreshFolderContents(folder);
-    },
-    [refreshFolderContents]
-  );
+  const applyDestinationFolder = useCallback(async (folder: SelectedDriveFolder) => {
+    setSelectedDriveFolder(folder);
+    setSelectedFolder(folder);
+    setFolderTool('none');
+    setErrorText('');
+  }, []);
 
   const handleChooseFolderViaPicker = async () => {
     if (!accessToken) return;
@@ -568,6 +612,11 @@ export function GoogleDriveSyncDrawer({
       role="dialog"
       aria-modal="true"
       aria-label="Google Account & Drive Sync"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) {
+          onClose();
+        }
+      }}
     >
       <div className="w-full max-w-md bg-white dark:bg-[#0E1525] border-l border-slate-200 dark:border-slate-800 h-full flex flex-col shadow-2xl">
         {/* Header */}
