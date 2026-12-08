@@ -30,12 +30,18 @@ import {
   DriveAuthExpiredError,
   ensureStudioFolder,
   findExistingDriveFile,
+  getSelectedDriveFolder,
+  openGoogleDrivePicker,
   saveJsonToDrive,
+  setSelectedDriveFolder,
+  uploadBinaryResumableToDrive,
+  type SelectedDriveFolder,
 } from '../../utils/googleDriveSync';
 import {
   buildMultiActModularZip,
   buildMultiActPreviewHtml,
   createDefaultThreeActComposition,
+  generateCompositionJson,
   generateStudioManifestJson,
   runMultiActQaCheck,
   type MultiActCompositionConfig,
@@ -82,9 +88,23 @@ export function PageComposerView({
   const [previewViewport, setPreviewViewport] = useState<'desktop' | 'mobile'>('desktop');
   const [isVmBuilding, setIsVmBuilding] = useState(false);
   const [isDrivePushing, setIsDrivePushing] = useState(false);
+  const [driveDestFolder, setDriveDestFolder] = useState<SelectedDriveFolder | null>(() =>
+    getSelectedDriveFolder()
+  );
+  const [driveSelection, setDriveSelection] = useState({
+    compositionJson: true,
+    studioManifest: true,
+    vaultManifest: true,
+    modularZip: false,
+  });
   const [pendingManifestOverwrite, setPendingManifestOverwrite] = useState<{
-    folderId: string;
-    items: Array<{ fileName: string; json: string; existingFileId?: string }>;
+    folder: SelectedDriveFolder;
+    items: Array<{
+      fileName: string;
+      kind: 'json' | 'zip';
+      json?: string;
+      existingFileId?: string;
+    }>;
   } | null>(null);
   const [vmBuildInfo, setVmBuildInfo] = useState<{
     buildHash: string;
@@ -101,7 +121,12 @@ export function PageComposerView({
   useEffect(() => {
     let active = true;
     fetch('/api/closed-loop/status')
-      .then((r) => (r.ok ? r.json() : null))
+      .then(async (r) => {
+        if (!r.ok) return null;
+        const ct = r.headers.get('content-type') || '';
+        if (!ct.includes('application/json')) return null;
+        return r.json();
+      })
       .then((data) => {
         if (!active || !data?.built || !data.report) return;
         const rpt = data.report;
@@ -179,6 +204,7 @@ export function PageComposerView({
       list.push('js/acts/github-sync-adapter.js');
       list.push('data/vault-manifest.json');
     }
+    list.push('data/composition.hfcomp.json');
     list.push('data/studio-manifest.json');
     list.push('data/qa-report.json (VM build)');
     list.push('assets/shared/sprite_*.png (deduplicated)');
@@ -285,6 +311,12 @@ export function PageComposerView({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ composition }),
       });
+      const ct = resp.headers.get('content-type') || '';
+      if (!ct.includes('application/json')) {
+        throw new Error(
+          'VM Closed-Loop API is unavailable on static hosting. Export the Modular ZIP or run the self-hosted Node server / CLI.'
+        );
+      }
       const data = await resp.json();
       if (!resp.ok || !data?.ok || !data.report) {
         throw new Error(data?.error || 'VM closed-loop build failed.');
@@ -311,24 +343,62 @@ export function PageComposerView({
     }
   };
 
+  const handleChooseComposerDriveFolder = async () => {
+    if (!driveToken) {
+      onGoogleSignIn?.();
+      return;
+    }
+    try {
+      const picked = await openGoogleDrivePicker(driveToken, {
+        mode: 'folder',
+        title: 'Choose where in Google Drive to save Page Composer outputs',
+      });
+      if (!picked) return;
+      const folder: SelectedDriveFolder = { id: picked.id, name: picked.name || 'Selected Folder' };
+      setSelectedDriveFolder(folder);
+      setDriveDestFolder(folder);
+      onNotify(`Page Composer Drive destination set to "${folder.name}".`);
+    } catch (err) {
+      if (err instanceof DriveAuthExpiredError) {
+        onDriveTokenExpired?.();
+      }
+      onNotify(err instanceof Error ? err.message : 'Could not open Google Drive folder picker.');
+    }
+  };
+
   const executeDriveManifestPush = async (
-    folderId: string,
-    items: Array<{ fileName: string; json: string; existingFileId?: string }>
+    folder: SelectedDriveFolder,
+    items: Array<{
+      fileName: string;
+      kind: 'json' | 'zip';
+      json?: string;
+      existingFileId?: string;
+    }>
   ) => {
     if (!driveToken) return;
     setIsDrivePushing(true);
     try {
       for (const item of items) {
-        await saveJsonToDrive(driveToken, folderId, item.fileName, item.json, item.existingFileId);
+        if (item.kind === 'zip') {
+          const res = await buildMultiActModularZip(composition);
+          await uploadBinaryResumableToDrive(
+            driveToken,
+            folder.id,
+            item.fileName,
+            res.zipBytes,
+            'application/zip',
+            item.existingFileId
+          );
+        } else if (item.json !== undefined) {
+          await saveJsonToDrive(driveToken, folder.id, item.fileName, item.json, item.existingFileId);
+        }
       }
-      onNotify(
-        `Synced ${items.map((i) => i.fileName).join(' & ')} to Google Drive (${DRIVE_STUDIO_FOLDER_NAME}).`
-      );
+      onNotify(`Saved ${items.map((i) => i.fileName).join(', ')} to "${folder.name}" in Google Drive.`);
     } catch (err) {
       if (err instanceof DriveAuthExpiredError) {
         onDriveTokenExpired?.();
       }
-      onNotify(err instanceof Error ? err.message : 'Failed to push manifests to Google Drive.');
+      onNotify(err instanceof Error ? err.message : 'Failed to save selected files to Google Drive.');
     } finally {
       setIsDrivePushing(false);
     }
@@ -339,34 +409,69 @@ export function PageComposerView({
       onGoogleSignIn?.();
       return;
     }
+    const planned: Array<{ fileName: string; kind: 'json' | 'zip'; json?: string }> = [];
+    if (driveSelection.compositionJson) {
+      planned.push({
+        fileName: 'composition.hfcomp.json',
+        kind: 'json',
+        json: generateCompositionJson(composition),
+      });
+    }
+    if (driveSelection.studioManifest) {
+      planned.push({
+        fileName: 'studio-manifest.json',
+        kind: 'json',
+        json: generateStudioManifestJson(composition),
+      });
+    }
+    if (driveSelection.vaultManifest && composition.includeOrbitalVault) {
+      planned.push({
+        fileName: 'vault-manifest.json',
+        kind: 'json',
+        json: generateVaultManifestJson(composition.orbitalVault),
+      });
+    }
+    if (driveSelection.modularZip) {
+      const slug = sanitizeSlug(composition.title) || 'aveslution-multi-act';
+      planned.push({
+        fileName: `${slug}-v4-modular.zip`,
+        kind: 'zip',
+      });
+    }
+    if (planned.length === 0) {
+      onNotify('Select at least one file to save to Google Drive.');
+      return;
+    }
+
     setIsDrivePushing(true);
     try {
-      const folderId = await ensureStudioFolder(driveToken);
-      const planned: Array<{ fileName: string; json: string }> = [
-        { fileName: 'studio-manifest.json', json: generateStudioManifestJson(composition) },
-      ];
-      if (composition.includeOrbitalVault) {
-        planned.push({
-          fileName: 'vault-manifest.json',
-          json: generateVaultManifestJson(composition.orbitalVault),
+      let folder = driveDestFolder || getSelectedDriveFolder();
+      if (!folder) {
+        const picked = await openGoogleDrivePicker(driveToken, {
+          mode: 'folder',
+          title: 'Choose destination folder in Google Drive',
         });
+        if (picked) {
+          folder = { id: picked.id, name: picked.name || 'Selected Folder' };
+          setSelectedDriveFolder(folder);
+          setDriveDestFolder(folder);
+        } else {
+          const fallbackId = await ensureStudioFolder(driveToken);
+          folder = { id: fallbackId, name: DRIVE_STUDIO_FOLDER_NAME };
+          setSelectedDriveFolder(folder);
+          setDriveDestFolder(folder);
+        }
       }
 
       const itemsWithExisting = await Promise.all(
         planned.map(async (item) => {
-          const existing = await findExistingDriveFile(driveToken, folderId, item.fileName);
+          const existing = await findExistingDriveFile(driveToken, folder!.id, item.fileName);
           return { ...item, existingFileId: existing?.id };
         })
       );
 
-      const willOverwrite = itemsWithExisting.some((i) => Boolean(i.existingFileId));
-      if (willOverwrite) {
-        setPendingManifestOverwrite({ folderId, items: itemsWithExisting });
-        setIsDrivePushing(false);
-        return;
-      }
-
-      await executeDriveManifestPush(folderId, itemsWithExisting);
+      setPendingManifestOverwrite({ folder, items: itemsWithExisting });
+      setIsDrivePushing(false);
     } catch (err) {
       if (err instanceof DriveAuthExpiredError) {
         onDriveTokenExpired?.();
@@ -843,54 +948,109 @@ export function PageComposerView({
             </ul>
           </section>
 
-          {/* Google Drive Closed-Loop Sync Card */}
-          <section className="bg-white dark:bg-[#0E1525] border border-slate-200 dark:border-slate-800 rounded-xl p-5 space-y-3">
+          {/* Google Drive User-Directed Save Card */}
+          <section className="bg-white dark:bg-[#0E1525] border border-slate-200 dark:border-slate-800 rounded-xl p-5 space-y-3.5">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <Cloud className="w-4 h-4 text-blue-600 dark:text-blue-400" />
                 <h2 className="font-display text-sm font-bold text-slate-900 dark:text-white">
-                  Google Drive Cloud Sync
+                  Save to Google Drive
                 </h2>
               </div>
               {driveUser && driveToken && (
-                <span className="text-[11px] font-mono text-emerald-600 dark:text-emerald-400">
-                  Connected
-                </span>
-              )}
-            </div>
-            <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
-              Push <code className="font-mono">studio-manifest.json</code> and{' '}
-              <code className="font-mono">vault-manifest.json</code> into your{' '}
-              <code className="font-mono">{DRIVE_STUDIO_FOLDER_NAME}</code> Google Drive folder so
-              other devices or an Agent VM can pull updates.
-            </p>
-            {driveUser && driveToken ? (
-              <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
-                  onClick={handlePushManifestsToDrive}
-                  disabled={isDrivePushing}
-                  className="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white whitespace-nowrap"
+                  onClick={handleChooseComposerDriveFolder}
+                  className="text-[11px] font-semibold text-blue-600 dark:text-blue-400 hover:underline truncate max-w-[160px]"
+                  title="Choose destination folder in Google Drive"
                 >
-                  {isDrivePushing ? (
-                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                  ) : (
-                    <CloudUpload className="w-3.5 h-3.5" />
-                  )}
-                  <span>{isDrivePushing ? 'Syncing...' : 'Push Manifests to Drive'}</span>
+                  {driveDestFolder ? `Folder: ${driveDestFolder.name}` : 'Choose Folder'}
                 </button>
-                {onOpenDriveSync && (
+              )}
+            </div>
+
+            {driveUser && driveToken ? (
+              <div className="space-y-3">
+                <div className="space-y-1.5 text-xs text-slate-700 dark:text-slate-300">
+                  <label className="flex items-center gap-2 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={driveSelection.compositionJson}
+                      onChange={(e) =>
+                        setDriveSelection((s) => ({ ...s, compositionJson: e.target.checked }))
+                      }
+                      className="h-3.5 w-3.5 rounded border-slate-300 text-blue-600"
+                    />
+                    <span className="font-mono text-[11px]">composition.hfcomp.json</span>
+                  </label>
+                  <label className="flex items-center gap-2 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={driveSelection.studioManifest}
+                      onChange={(e) =>
+                        setDriveSelection((s) => ({ ...s, studioManifest: e.target.checked }))
+                      }
+                      className="h-3.5 w-3.5 rounded border-slate-300 text-blue-600"
+                    />
+                    <span className="font-mono text-[11px]">studio-manifest.json</span>
+                  </label>
+                  {composition.includeOrbitalVault && (
+                    <label className="flex items-center gap-2 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={driveSelection.vaultManifest}
+                        onChange={(e) =>
+                          setDriveSelection((s) => ({ ...s, vaultManifest: e.target.checked }))
+                        }
+                        className="h-3.5 w-3.5 rounded border-slate-300 text-blue-600"
+                      />
+                      <span className="font-mono text-[11px]">vault-manifest.json</span>
+                    </label>
+                  )}
+                  <label className="flex items-center gap-2 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={driveSelection.modularZip}
+                      onChange={(e) =>
+                        setDriveSelection((s) => ({ ...s, modularZip: e.target.checked }))
+                      }
+                      className="h-3.5 w-3.5 rounded border-slate-300 text-blue-600"
+                    />
+                    <span className="text-[11px]">Complete Modular Website ZIP (.zip)</span>
+                  </label>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
                   <button
                     type="button"
-                    onClick={onOpenDriveSync}
-                    className="px-3 py-2 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 whitespace-nowrap"
+                    onClick={handlePushManifestsToDrive}
+                    disabled={isDrivePushing}
+                    className="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white whitespace-nowrap"
                   >
-                    Manage Files
+                    {isDrivePushing ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <CloudUpload className="w-3.5 h-3.5" />
+                    )}
+                    <span>{isDrivePushing ? 'Saving...' : 'Save Selected to Drive'}</span>
                   </button>
-                )}
+                  {onOpenDriveSync && (
+                    <button
+                      type="button"
+                      onClick={onOpenDriveSync}
+                      className="px-3 py-2 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 whitespace-nowrap"
+                    >
+                      Browse Drive
+                    </button>
+                  )}
+                </div>
               </div>
             ) : (
-              <div>
+              <div className="space-y-3">
+                <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
+                  Sign in with Google to pick any Drive folder and choose which manifests or complete
+                  website ZIP packages to save.
+                </p>
                 <GoogleSignInButton
                   compact
                   onClick={() => (driveUser ? onOpenDriveSync?.() : onGoogleSignIn?.())}
@@ -902,7 +1062,7 @@ export function PageComposerView({
         </div>
       </div>
 
-      {/* Explicit Confirmation Modal Before Overwriting Existing Google Drive Manifests */}
+      {/* Explicit Confirmation Modal Before Saving / Updating Google Drive Files */}
       {pendingManifestOverwrite && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/70 backdrop-blur-xs"
@@ -918,17 +1078,22 @@ export function PageComposerView({
                   id="drive-manifest-overwrite-title"
                   className="text-sm font-bold text-slate-900 dark:text-white"
                 >
-                  Update existing manifests in Google Drive?
+                  Save selected files to Google Drive?
                 </h3>
                 <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
-                  The following file(s) already exist in <code className="font-mono">{DRIVE_STUDIO_FOLDER_NAME}</code>:{' '}
-                  <strong>
-                    {pendingManifestOverwrite.items
-                      .filter((i) => i.existingFileId)
-                      .map((i) => i.fileName)
-                      .join(', ')}
-                  </strong>
-                  . Confirm to overwrite them with your latest Page Composer setup.
+                  Destination folder:{' '}
+                  <strong className="font-semibold">{pendingManifestOverwrite.folder.name}</strong>.
+                  Files:{' '}
+                  <span className="font-mono">
+                    {pendingManifestOverwrite.items.map((i) => i.fileName).join(', ')}
+                  </span>
+                  {pendingManifestOverwrite.items.some((i) => i.existingFileId)
+                    ? ` (will update existing: ${pendingManifestOverwrite.items
+                        .filter((i) => i.existingFileId)
+                        .map((i) => i.fileName)
+                        .join(', ')})`
+                    : ''}
+                  .
                 </p>
               </div>
             </div>
@@ -945,11 +1110,11 @@ export function PageComposerView({
                 onClick={() => {
                   const pending = pendingManifestOverwrite;
                   setPendingManifestOverwrite(null);
-                  executeDriveManifestPush(pending.folderId, pending.items);
+                  executeDriveManifestPush(pending.folder, pending.items);
                 }}
                 className="px-3.5 py-1.5 text-xs font-semibold rounded-lg bg-blue-600 hover:bg-blue-700 text-white"
               >
-                Confirm Overwrite
+                Confirm Save
               </button>
             </div>
           </div>

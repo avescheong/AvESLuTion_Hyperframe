@@ -20,6 +20,12 @@ export interface LivingExportOptions extends LivingRuntimeOptions {
   omitGlobalBodyCss?: boolean;
 }
 
+export type LivingAssetResolver = (src: string) => Promise<Uint8Array>;
+
+export function escapeInlineScriptContent(code: string): string {
+  return code.replace(/<\/script/gi, '<\\/script');
+}
+
 function escapeHtml(text: string): string {
   return text
     .replace(/&/g, '&amp;')
@@ -471,7 +477,7 @@ export function generateLivingHtml(
   const scriptAssets =
     mode === 'split'
       ? `  <script src="./hyperframe.js" defer></script>`
-      : `  <script>\n${generateLivingJs(project, inlineAssets, options)}\n  </script>`;
+      : `  <script>\n${escapeInlineScriptContent(generateLivingJs(project, inlineAssets, options))}\n  </script>`;
 
   return `<!DOCTYPE html>
 <html lang="en">
@@ -879,8 +885,39 @@ async function resolveSrcToBytes(src: string): Promise<Uint8Array> {
   return new Uint8Array(buf);
 }
 
-async function resolveSrcToDataUrl(src: string): Promise<string> {
+function detectMimeFromBytes(src: string, bytes: Uint8Array): string {
+  if (bytes[0] === 0x52 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x46) {
+    return 'image/webp';
+  }
+  if (bytes[0] === 0x89 && bytes[1] === 0x50) return 'image/png';
+  if (bytes[0] === 0xff && bytes[1] === 0xd8) return 'image/jpeg';
+  if (/\.webp(\?|$)/i.test(src)) return 'image/webp';
+  if (/\.jpe?g(\?|$)/i.test(src)) return 'image/jpeg';
+  return 'image/png';
+}
+
+function bytesToBase64(bytes: Uint8Array): string {
+  if (typeof Buffer !== 'undefined') {
+    return Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString('base64');
+  }
+  let binary = '';
+  const chunk = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunk) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
+  }
+  return btoa(binary);
+}
+
+async function resolveSrcToDataUrl(
+  src: string,
+  resolveAsset?: LivingAssetResolver
+): Promise<string> {
   if (src.startsWith('data:')) return src;
+  if (resolveAsset) {
+    const bytes = await resolveAsset(src);
+    const mime = detectMimeFromBytes(src, bytes);
+    return `data:${mime};base64,${bytesToBase64(bytes)}`;
+  }
   const resp = await fetch(src);
   if (!resp.ok) throw new Error(`Failed to fetch asset: ${src}`);
   const blob = await resp.blob();
@@ -892,7 +929,11 @@ async function resolveSrcToDataUrl(src: string): Promise<string> {
   });
 }
 
-export async function buildProductionSplitZip(project: LivingProject): Promise<Uint8Array> {
+export async function buildSingleActFileMap(
+  project: LivingProject,
+  options?: { resolveAsset?: LivingAssetResolver }
+): Promise<ZipEntryInput[]> {
+  const resolveBytes = options?.resolveAsset ?? resolveSrcToBytes;
   const aspectSets = ensureDualAspectSets(project);
   const entries: ZipEntryInput[] = [
     { path: 'index.html', data: generateLivingHtml(project, 'split') },
@@ -908,7 +949,7 @@ export async function buildProductionSplitZip(project: LivingProject): Promise<U
     const st = aspectSets['16:9'].stages[i];
     if (!st.imageSrc) continue;
     const filename = `assets/kf${i + 1}_${sanitizeSlug(st.stageId || st.label) || i + 1}.webp`;
-    const bytes = await resolveSrcToBytes(st.imageSrc);
+    const bytes = await resolveBytes(st.imageSrc);
     entries.push({ path: filename, data: bytes });
   }
 
@@ -917,13 +958,13 @@ export async function buildProductionSplitZip(project: LivingProject): Promise<U
     const st = aspectSets['9:16'].stages[i];
     if (!st.imageSrc) continue;
     const filename = `assets/mobile/kf${i + 1}_${sanitizeSlug(st.stageId || st.label) || i + 1}.webp`;
-    const bytes = await resolveSrcToBytes(st.imageSrc);
+    const bytes = await resolveBytes(st.imageSrc);
     entries.push({ path: filename, data: bytes });
   }
 
   // RGB Motion Mask
   if (project.mask.maskDataUrl) {
-    const maskBytes = await resolveSrcToBytes(project.mask.maskDataUrl);
+    const maskBytes = await resolveBytes(project.mask.maskDataUrl);
     entries.push({ path: 'assets/motion_mask.png', data: maskBytes });
   }
 
@@ -932,31 +973,42 @@ export async function buildProductionSplitZip(project: LivingProject): Promise<U
   for (let i = 0; i < sprites.length; i++) {
     const sp = sprites[i];
     if (!sp.dataUrl) continue;
-    const bytes = await resolveSrcToBytes(sp.dataUrl);
+    const bytes = await resolveBytes(sp.dataUrl);
     entries.push({ path: `assets/sprites/sprite_${i + 1}.png`, data: bytes });
   }
 
+  return entries;
+}
+
+export async function buildProductionSplitZip(
+  project: LivingProject,
+  options?: { resolveAsset?: LivingAssetResolver }
+): Promise<Uint8Array> {
+  const entries = await buildSingleActFileMap(project, options);
   return createZipArchive(entries);
 }
 
-export async function buildSelfContainedOfflineHtml(project: LivingProject): Promise<string> {
+export async function buildSelfContainedOfflineHtml(
+  project: LivingProject,
+  options?: { resolveAsset?: LivingAssetResolver }
+): Promise<string> {
   const aspectSets = ensureDualAspectSets(project);
   const keyframes = await Promise.all(
     aspectSets['16:9'].stages.map((st) =>
-      st.imageSrc ? resolveSrcToDataUrl(st.imageSrc) : Promise.resolve('')
+      st.imageSrc ? resolveSrcToDataUrl(st.imageSrc, options?.resolveAsset) : Promise.resolve('')
     )
   );
   const mobileKeyframes = await Promise.all(
     aspectSets['9:16'].stages.map((st) =>
-      st.imageSrc ? resolveSrcToDataUrl(st.imageSrc) : Promise.resolve('')
+      st.imageSrc ? resolveSrcToDataUrl(st.imageSrc, options?.resolveAsset) : Promise.resolve('')
     )
   );
   const mask = project.mask.maskDataUrl
-    ? await resolveSrcToDataUrl(project.mask.maskDataUrl)
+    ? await resolveSrcToDataUrl(project.mask.maskDataUrl, options?.resolveAsset)
     : '';
   const sprites = await Promise.all(
     (project.fx.spriteEmitter?.sprites ?? []).map((sp) =>
-      sp.dataUrl ? resolveSrcToDataUrl(sp.dataUrl) : Promise.resolve('')
+      sp.dataUrl ? resolveSrcToDataUrl(sp.dataUrl, options?.resolveAsset) : Promise.resolve('')
     )
   );
 
@@ -971,8 +1023,11 @@ export async function buildSelfContainedOfflineHtml(project: LivingProject): Pro
 /**
  * Wraps the self-contained single-file HTML inside a .zip so cloud drives / email clients never strip inline JS.
  */
-export async function buildStandalonePreviewZip(project: LivingProject): Promise<Uint8Array> {
-  const html = await buildSelfContainedOfflineHtml(project);
+export async function buildStandalonePreviewZip(
+  project: LivingProject,
+  options?: { resolveAsset?: LivingAssetResolver }
+): Promise<Uint8Array> {
+  const html = await buildSelfContainedOfflineHtml(project, options);
   const slug = sanitizeSlug(project.slug || project.title) || 'hyperframe';
   return createZipArchive([
     { path: `${slug}-standalone-preview.html`, data: html },

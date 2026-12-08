@@ -96,7 +96,7 @@ function buildZip(entries) {
     out.writeUInt16LE(0, offset + 32);
     out.writeUInt16LE(0, offset + 34);
     out.writeUInt16LE(0, offset + 36);
-    out.writeUInt32LE(0, offset + 38);
+    out.writeUInt32LE(0x20, offset + 38); // MS-DOS FILE_ATTRIBUTE_ARCHIVE for Windows Explorer
     out.writeUInt32LE(offsets[i], offset + 42);
     offset += 46;
     item.nameBuf.copy(out, offset);

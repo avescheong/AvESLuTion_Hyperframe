@@ -142,7 +142,7 @@ describe('Option A: Closed-Loop Runtime Hardening & Headless VM Builder', () => 
       });
 
       assert.equal(report.passed, true);
-      assert.equal(report.multiActQa.passCount, 8);
+      assert.equal(report.multiActQa?.passCount, 8);
       assert.match(report.buildHash, /^[a-f0-9]{64}$/);
       assert.ok(fs.existsSync(path.join(outDir, 'index.html')));
       assert.ok(fs.existsSync(path.join(outDir, 'data', 'vault-manifest.json')));
@@ -159,6 +159,152 @@ describe('Option A: Closed-Loop Runtime Hardening & Headless VM Builder', () => 
         fs.readFileSync(path.join(outDir, 'data', 'qa-report.json'), 'utf8')
       );
       assert.equal(qaReportOnDisk.buildHash, report.buildHash);
+    } finally {
+      fs.rmSync(tmpBase, { recursive: true, force: true });
+    }
+  });
+
+  it('Phase 1: emits composition.hfcomp.json and hydrates summary studio-manifest.json via projectsDir', async () => {
+    const tmpBase = fs.mkdtempSync(path.join(os.tmpdir(), 'aveslution-phase1-manifest-'));
+    try {
+      const comp = createDefaultThreeActComposition();
+      const { generateCompositionJson, generateStudioManifestJson } = await import('./multiActExporter');
+      const { loadCompositionManifestFromDisk } = await import('./closedLoopBuilder');
+      const { serializeProjectBackup } = await import('./projectStorage');
+
+      // 1. Canonical composition.hfcomp.json round-trip
+      const compPath = path.join(tmpBase, 'composition.hfcomp.json');
+      fs.writeFileSync(compPath, generateCompositionJson(comp), 'utf8');
+      const loadedFull = loadCompositionManifestFromDisk({ manifestPath: compPath });
+      assert.equal(loadedFull.acts.length, comp.acts.length);
+      assert.equal(loadedFull.acts[0].project.title, comp.acts[0].project.title);
+
+      // 2. Summary studio-manifest.json hydration via --projects-dir
+      const projectsDir = path.join(tmpBase, 'projects');
+      fs.mkdirSync(projectsDir, { recursive: true });
+      for (const slot of comp.acts) {
+        fs.writeFileSync(
+          path.join(projectsDir, `${slot.project.slug}.hfproj.json`),
+          serializeProjectBackup(slot.project),
+          'utf8'
+        );
+      }
+      const summaryPath = path.join(tmpBase, 'studio-manifest.json');
+      fs.writeFileSync(summaryPath, generateStudioManifestJson(comp), 'utf8');
+      const hydrated = loadCompositionManifestFromDisk({ manifestPath: summaryPath, projectsDir });
+      assert.equal(hydrated.acts.length, comp.acts.length);
+      assert.equal(hydrated.acts[1].project.slug, comp.acts[1].project.slug);
+    } finally {
+      fs.rmSync(tmpBase, { recursive: true, force: true });
+    }
+  });
+
+  it('Phase 1: runs single-act closed-loop build with --emit-zip, --emit-preview-html, and escaped </script>', async () => {
+    const tmpBase = fs.mkdtempSync(path.join(os.tmpdir(), 'aveslution-phase1-single-'));
+    const outDir = path.join(tmpBase, 'out');
+    const publicDir = path.resolve(process.cwd(), 'public');
+    try {
+      const { createShowcaseMasterpieceProject } = await import('./livingCatalog');
+      const { runClosedLoopSingleActBuild } = await import('./closedLoopBuilder');
+      const project = createShowcaseMasterpieceProject();
+      // Inject a </script> string in stage subline to verify escaping in single-file HTML preview
+      project.stages[0].subline = 'Safe </script> check';
+
+      const report = await runClosedLoopSingleActBuild({
+        project,
+        outputDir: outDir,
+        allowedAssetRoots: [publicDir],
+        emitZip: true,
+        emitPreviewHtml: true,
+      });
+
+      assert.equal(report.mode, 'single');
+      assert.equal(report.passed, true);
+      assert.ok(report.indexHtmlBytes > 0 && report.indexHtmlBytes < 500_000);
+      assert.ok(report.emittedZipPath && fs.existsSync(report.emittedZipPath));
+      assert.ok(report.emittedPreviewHtmlPath && fs.existsSync(report.emittedPreviewHtmlPath));
+
+      // Verify ZIP magic bytes (PK\x03\x04)
+      const zipBuf = fs.readFileSync(report.emittedZipPath);
+      assert.equal(zipBuf[0], 0x50);
+      assert.equal(zipBuf[1], 0x4b);
+      assert.equal(zipBuf[2], 0x03);
+      assert.equal(zipBuf[3], 0x04);
+
+      // Verify preview HTML has only ONE closing </script> tag (escaped inside JS payload)
+      const previewHtml = fs.readFileSync(report.emittedPreviewHtmlPath, 'utf8');
+      const closingMatches = previewHtml.match(/<\/script>/gi) ?? [];
+      assert.equal(closingMatches.length, 1);
+      assert.ok(previewHtml.includes('data:image/'));
+      // Verify live pixel drift audit ran on real WebP plates
+      assert.ok((report.perActQa[0].liveDriftAudit?.checkedPairs ?? 0) >= 6);
+    } finally {
+      fs.rmSync(tmpBase, { recursive: true, force: true });
+    }
+  });
+
+  it('Phase 4: live headless drift audit blocks unapproved geometry-shifted plates via sharp', async () => {
+    const tmpBase = fs.mkdtempSync(path.join(os.tmpdir(), 'aveslution-phase4-drift-'));
+    const outDir = path.join(tmpBase, 'out');
+    const publicDir = path.resolve(process.cwd(), 'public');
+    try {
+      const { default: sharp } = await import('sharp');
+      const { createShowcaseMasterpieceProject } = await import('./livingCatalog');
+      const { runClosedLoopSingleActBuild } = await import('./closedLoopBuilder');
+
+      // Generate two deliberately mismatched high-contrast synthetic PNG plates
+      const w = 160;
+      const h = 90;
+      const bufA = Buffer.alloc(w * h * 4, 255);
+      const bufB = Buffer.alloc(w * h * 4, 255);
+      for (let y = 0; y < h; y++) {
+        for (let x = 0; x < w; x++) {
+          const o = (y * w + x) * 4;
+          const darkA = x < 60 && y > 20 ? 15 : 235;
+          const darkB = x > 100 && y < 65 ? 15 : 235;
+          bufA[o] = bufA[o + 1] = bufA[o + 2] = darkA;
+          bufB[o] = bufB[o + 1] = bufB[o + 2] = darkB;
+        }
+      }
+      const pngA = await sharp(bufA, { raw: { width: w, height: h, channels: 4 } }).png().toBuffer();
+      const pngB = await sharp(bufB, { raw: { width: w, height: h, channels: 4 } }).png().toBuffer();
+
+      const project = createShowcaseMasterpieceProject();
+      const dataUrlA = `data:image/png;base64,${pngA.toString('base64')}`;
+      const dataUrlB = `data:image/png;base64,${pngB.toString('base64')}`;
+
+      // Replace KF1 and KF2 with shifted non-preset plates (source: computed, no driftOverride)
+      if (project.aspectSets?.['16:9']?.stages) {
+        project.aspectSets['16:9'].stages[0].imageSrc = dataUrlA;
+        project.aspectSets['16:9'].stages[1].imageSrc = dataUrlB;
+        project.aspectSets['16:9'].stages[1].drift = undefined;
+        project.aspectSets['16:9'].stages[1].driftOverride = false;
+      }
+      project.stages[0].imageSrc = dataUrlA;
+      project.stages[1].imageSrc = dataUrlB;
+      project.stages[1].drift = undefined;
+      project.stages[1].driftOverride = false;
+
+      // Without --allow-warnings, shifted plate MUST block promotion
+      await assert.rejects(
+        () =>
+          runClosedLoopSingleActBuild({
+            project,
+            outputDir: outDir,
+            allowedAssetRoots: [publicDir],
+          }),
+        /unapproved drift warnings/i
+      );
+
+      // With allowWarnings: true, build succeeds and records the warning pair in qa-report.json
+      const warnedReport = await runClosedLoopSingleActBuild({
+        project,
+        outputDir: outDir,
+        allowedAssetRoots: [publicDir],
+        allowWarnings: true,
+      });
+      assert.equal(warnedReport.passed, false);
+      assert.ok((warnedReport.perActQa[0].liveDriftAudit?.unapprovedWarningCount ?? 0) >= 1);
     } finally {
       fs.rmSync(tmpBase, { recursive: true, force: true });
     }

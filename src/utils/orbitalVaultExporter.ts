@@ -1245,6 +1245,8 @@ export function generateOrbitalVaultStandaloneHtml(config: OrbitalVaultConfig): 
   const html = generateOrbitalVaultSectionHtml(config);
   const js = generateOrbitalVaultRuntimeJs(config, { inlineGithubAdapter: true });
 
+  const safeJs = js.replace(/<\/script/gi, '<\\/script');
+
   return `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -1260,7 +1262,7 @@ ${css}
 <body>
 ${html}
   <script type="module">
-${js}
+${safeJs}
     const root = document.querySelector('[data-hf-id="${escapeHtml(id)}"]');
     if (root) mountAct(root, {});
   </script>

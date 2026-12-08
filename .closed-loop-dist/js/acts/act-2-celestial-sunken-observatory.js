@@ -1376,6 +1376,19 @@
     window.HyperframeInstances = window.HyperframeInstances || {};
     window.HyperframeInstances[localId] = api;
 
+    // Guard against host-page ancestor overflow-x: hidden breaking position: sticky
+    (function ensureStickyAncestors() {
+      if (typeof window === 'undefined' || !window.getComputedStyle) return;
+      let ancestor = rootEl.parentElement;
+      while (ancestor && ancestor !== document.documentElement) {
+        const cs = window.getComputedStyle(ancestor);
+        if (cs.overflowX === 'hidden') {
+          ancestor.style.overflowX = 'clip';
+        }
+        ancestor = ancestor.parentElement;
+      }
+    })();
+
     initWebGL();
     setAspect(state.aspect);
     syncStageCopy(0);

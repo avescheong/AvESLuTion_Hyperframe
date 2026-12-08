@@ -142,7 +142,7 @@ export function createZipArchive(entries: ZipEntryInput[], timestamp = new Date(
     view.setUint16(offset + 32, 0, true); // Comment length
     view.setUint16(offset + 34, 0, true); // Disk number start
     view.setUint16(offset + 36, 0, true); // Internal attrs
-    view.setUint32(offset + 38, 0, true); // External attrs
+    view.setUint32(offset + 38, 0x20, true); // External attrs (MS-DOS FILE_ATTRIBUTE_ARCHIVE)
     view.setUint32(offset + 42, offsets[i], true); // Local header offset
     offset += 46;
 

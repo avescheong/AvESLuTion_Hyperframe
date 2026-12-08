@@ -1,11 +1,13 @@
 {
   "schemaVersion": "4.1-closed-loop",
-  "builtAt": "2026-12-07T09:55:59.713Z",
-  "buildHash": "06614931fe0a5cef752c67be6a5ad25edc9b6eb933ac37f7b15e41d6d4a669ff",
+  "mode": "multi",
+  "builtAt": "2026-12-08T14:36:57.614Z",
+  "buildHash": "c1252b058679165a7cd211e2a6db064681e10d21fef196a4938c0522e19e403c",
   "passed": true,
   "outputDir": "/app/applet/.closed-loop-dist",
-  "fileCount": 43,
-  "totalBytes": 2802526,
+  "fileCount": 40,
+  "totalBytes": 2783967,
+  "indexHtmlBytes": 10974,
   "deduplicatedSprites": 0,
   "savedBytes": 0,
   "multiActQa": {
@@ -72,11 +74,76 @@
       "passCount": 5,
       "failCount": 0,
       "warnCount": 0,
+      "liveDriftAudit": {
+        "checkedPairs": 6,
+        "lockedCount": 0,
+        "borderlineCount": 0,
+        "warningCount": 6,
+        "unapprovedWarningCount": 0,
+        "maxMae": 18.42,
+        "minEdgeCorrelation": 0.1997,
+        "pairs": [
+          {
+            "aspect": "16:9",
+            "stageId": "core-ring",
+            "label": "Core Ring",
+            "mae": 4.47,
+            "edgeCorrelation": 0.376,
+            "status": "warning",
+            "overridden": true
+          },
+          {
+            "aspect": "16:9",
+            "stageId": "hexagram",
+            "label": "Hexagram",
+            "mae": 8.03,
+            "edgeCorrelation": 0.2802,
+            "status": "warning",
+            "overridden": true
+          },
+          {
+            "aspect": "16:9",
+            "stageId": "full-portal",
+            "label": "Full Portal",
+            "mae": 16.99,
+            "edgeCorrelation": 0.2089,
+            "status": "warning",
+            "overridden": true
+          },
+          {
+            "aspect": "9:16",
+            "stageId": "core-ring",
+            "label": "Core Ring",
+            "mae": 4.89,
+            "edgeCorrelation": 0.4111,
+            "status": "warning",
+            "overridden": true
+          },
+          {
+            "aspect": "9:16",
+            "stageId": "hexagram",
+            "label": "Hexagram",
+            "mae": 8.53,
+            "edgeCorrelation": 0.2896,
+            "status": "warning",
+            "overridden": true
+          },
+          {
+            "aspect": "9:16",
+            "stageId": "full-portal",
+            "label": "Full Portal",
+            "mae": 18.42,
+            "edgeCorrelation": 0.1997,
+            "status": "warning",
+            "overridden": true
+          }
+        ]
+      },
       "report": {
         "readyToShip": true,
         "passCount": 5,
         "totalCount": 5,
-        "estimatedZipBytes": 524421,
+        "estimatedZipBytes": 428817,
         "splitHtmlBytes": 3077,
         "checks": [
           {
@@ -104,7 +171,7 @@
             "id": "payload-budget",
             "title": "Payload Budget Gate",
             "status": "pass",
-            "metric": "HTML 3.0 KB · ZIP ~512.1 KB",
+            "metric": "HTML 3.0 KB · ZIP ~418.8 KB",
             "detail": "Lean split index.html is well under 100 KB and complete bundle stays within the 3.05 MB budget."
           },
           {
@@ -125,11 +192,76 @@
       "passCount": 5,
       "failCount": 0,
       "warnCount": 0,
+      "liveDriftAudit": {
+        "checkedPairs": 6,
+        "lockedCount": 0,
+        "borderlineCount": 2,
+        "warningCount": 4,
+        "unapprovedWarningCount": 0,
+        "maxMae": 21.05,
+        "minEdgeCorrelation": 0.5509,
+        "pairs": [
+          {
+            "aspect": "16:9",
+            "stageId": "core-ring",
+            "label": "Core Ring",
+            "mae": 9.87,
+            "edgeCorrelation": 0.8598,
+            "status": "borderline",
+            "overridden": true
+          },
+          {
+            "aspect": "16:9",
+            "stageId": "hexagram",
+            "label": "Hexagram",
+            "mae": 16.4,
+            "edgeCorrelation": 0.682,
+            "status": "warning",
+            "overridden": true
+          },
+          {
+            "aspect": "16:9",
+            "stageId": "eclipse-apex",
+            "label": "Eclipse Apex",
+            "mae": 21.05,
+            "edgeCorrelation": 0.6907,
+            "status": "warning",
+            "overridden": true
+          },
+          {
+            "aspect": "9:16",
+            "stageId": "core-ring",
+            "label": "Core Ring",
+            "mae": 7.6,
+            "edgeCorrelation": 0.8542,
+            "status": "borderline",
+            "overridden": true
+          },
+          {
+            "aspect": "9:16",
+            "stageId": "hexagram",
+            "label": "Hexagram",
+            "mae": 13.31,
+            "edgeCorrelation": 0.5725,
+            "status": "warning",
+            "overridden": true
+          },
+          {
+            "aspect": "9:16",
+            "stageId": "eclipse-apex",
+            "label": "Eclipse Apex",
+            "mae": 19.65,
+            "edgeCorrelation": 0.5509,
+            "status": "warning",
+            "overridden": true
+          }
+        ]
+      },
       "report": {
         "readyToShip": true,
         "passCount": 5,
         "totalCount": 5,
-        "estimatedZipBytes": 2169261,
+        "estimatedZipBytes": 2169784,
         "splitHtmlBytes": 2748,
         "checks": [
           {
@@ -177,10 +309,6 @@
     "js/core/space-audio-bus.js",
     "js/core/scroll-director.js",
     "js/core/input-router.js",
-    "assets/shared/sprite_faaaf5c5_18127.png",
-    "assets/shared/sprite_38b01047_18343.png",
-    "assets/shared/sprite_73bb5d2f_19495.png",
-    "assets/shared/sprite_e2d9d49b_18520.png",
     "css/act-1-sci-fi-sacred-rune-portal.css",
     "js/acts/act-1-sci-fi-sacred-rune-portal.js",
     "assets/act-1/kf1_dormant.webp",
@@ -209,6 +337,7 @@
     "js/acts/act-vault.js",
     "data/vault-manifest.json",
     "data/studio-manifest.json",
+    "data/composition.hfcomp.json",
     "js/main.js",
     "index.html",
     "netlify.toml",

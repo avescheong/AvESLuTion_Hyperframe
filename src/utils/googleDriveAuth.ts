@@ -1,4 +1,4 @@
-import { getApp, getApps, initializeApp } from 'firebase/app';
+import { getApp, getApps, initializeApp, type FirebaseOptions } from 'firebase/app';
 import {
   getAuth,
   GoogleAuthProvider,
@@ -8,9 +8,12 @@ import {
   type Unsubscribe,
   type User,
 } from 'firebase/auth';
-import firebaseConfig from '../../firebase-applet-config.json';
+import defaultFirebaseConfig from '../../firebase-applet-config.json';
 
-export const DRIVE_SCOPES = ['https://www.googleapis.com/auth/drive.file'] as const;
+export const DRIVE_SCOPES = [
+  'https://www.googleapis.com/auth/drive.file',
+  'https://www.googleapis.com/auth/drive.metadata.readonly',
+] as const;
 
 export interface GoogleAccountProfile {
   uid: string;
@@ -19,7 +22,20 @@ export interface GoogleAccountProfile {
   photoURL: string | null;
 }
 
-const app = getApps().length > 0 ? getApp() : initializeApp(firebaseConfig);
+function resolveFirebaseConfig(): FirebaseOptions {
+  const env = (import.meta as unknown as { env?: Record<string, string | undefined> }).env ?? {};
+  const base = defaultFirebaseConfig as Record<string, string | undefined>;
+  return {
+    apiKey: env.VITE_FIREBASE_API_KEY?.trim() || base.apiKey,
+    authDomain: env.VITE_FIREBASE_AUTH_DOMAIN?.trim() || base.authDomain,
+    projectId: env.VITE_FIREBASE_PROJECT_ID?.trim() || base.projectId,
+    storageBucket: env.VITE_FIREBASE_STORAGE_BUCKET?.trim() || base.storageBucket,
+    messagingSenderId: env.VITE_FIREBASE_MESSAGING_SENDER_ID?.trim() || base.messagingSenderId,
+    appId: env.VITE_FIREBASE_APP_ID?.trim() || base.appId,
+  };
+}
+
+const app = getApps().length > 0 ? getApp() : initializeApp(resolveFirebaseConfig());
 const auth = getAuth(app);
 
 const provider = new GoogleAuthProvider();

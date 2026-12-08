@@ -34,4 +34,6 @@ test('createZipArchive writes valid PKZIP local headers, central directory, and 
   // Central directory signature at recorded start offset
   const centralStart = view.getUint32(eocdOffset + 16, true);
   assert.equal(view.getUint32(centralStart, true), 0x02014b50);
+  // MS-DOS FILE_ATTRIBUTE_ARCHIVE (0x20) for Windows Explorer compatibility
+  assert.equal(view.getUint32(centralStart + 38, true), 0x20);
 });

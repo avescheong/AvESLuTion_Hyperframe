@@ -1,0 +1,19 @@
+services:
+  aveslution-hyperframe:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: aveslution-hyperframe
+    restart: unless-stopped
+    ports:
+      - "${PORT:-3000}:3000"
+    env_file:
+      - .env
+    environment:
+      - NODE_ENV=production
+      - PORT=3000
+    volumes:
+      - ./closed-loop-dist:/app/.closed-loop-dist
+      - ./closed-loop-cache:/app/.closed-loop-cache
+      # Optional: mount a Google Service Account JSON key read-only for unattended Drive builds
+      # - ./secrets/drive-service-account.json:/run/secrets/drive-sa.json:ro

@@ -1,32 +1,55 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   AlertTriangle,
+  Archive,
+  Check,
   Cloud,
   CloudDownload,
   CloudUpload,
+  FileArchive,
+  FileCode2,
   FileJson,
-  FolderSync,
+  Folder,
+  FolderOpen,
+  FolderPlus,
+  Link2,
   Loader2,
   LogOut,
+  Package,
   RefreshCw,
-  Trash2,
   X,
 } from 'lucide-react';
 import type { LivingProject } from '../../types/livingHyperframe';
-import { formatBytes } from '../../utils/hyperframeMath';
+import { formatBytes, sanitizeSlug } from '../../utils/hyperframeMath';
 import type { GoogleAccountProfile } from '../../utils/googleDriveAuth';
 import {
+  DRIVE_FOLDER_MIME,
   DRIVE_STUDIO_FOLDER_NAME,
+  DRIVE_SUBFOLDERS,
   DriveAuthExpiredError,
+  archiveDriveFile,
   buildDriveProjectFileName,
-  deleteDriveFile,
+  createDriveFolder,
   downloadDriveJsonFile,
   ensureStudioFolder,
+  extractDriveFolderId,
   findExistingDriveFile,
-  listDriveStudioFiles,
+  getDriveFolderMetadata,
+  getSelectedDriveFolder,
+  importExternalizedProjectFromDrive,
+  listDriveFolderChildren,
+  openGoogleDrivePicker,
   saveJsonToDrive,
+  setSelectedDriveFolder,
+  syncExternalizedProjectToFolder,
+  uploadBinaryResumableToDrive,
   type DriveStudioFile,
+  type SelectedDriveFolder,
 } from '../../utils/googleDriveSync';
+import {
+  buildProductionSplitZip,
+  buildSelfContainedOfflineHtml,
+} from '../../utils/livingExporter';
 import { parseProjectBackup, serializeProjectBackup } from '../../utils/projectStorage';
 
 interface GoogleSignInButtonProps {
@@ -84,16 +107,22 @@ export function GoogleSignInButton({
   );
 }
 
+interface SaveSelectionState {
+  projectJson: boolean;
+  externalizedFolder: boolean;
+  netlifyZip: boolean;
+  previewHtml: boolean;
+}
+
 interface PendingConfirmAction {
-  kind: 'overwrite-project' | 'delete-file';
+  kind: 'save-selected' | 'archive-file';
   title: string;
   description: string;
   confirmLabel: string;
-  destructive?: boolean;
   file?: DriveStudioFile;
-  folderId?: string;
-  fileName?: string;
-  payloadJson?: string;
+  destination?: SelectedDriveFolder;
+  selection?: SaveSelectionState;
+  existingNames?: string[];
 }
 
 interface GoogleDriveSyncDrawerProps {
@@ -123,12 +152,30 @@ export function GoogleDriveSyncDrawer({
   onLoadDriveProject,
   onNotify,
 }: GoogleDriveSyncDrawerProps) {
-  const [folderId, setFolderId] = useState<string>('');
-  const [files, setFiles] = useState<DriveStudioFile[]>([]);
+  const [selectedFolder, setSelectedFolder] = useState<SelectedDriveFolder | null>(() =>
+    getSelectedDriveFolder()
+  );
+  const [folderItems, setFolderItems] = useState<DriveStudioFile[]>([]);
   const [loadingFiles, setLoadingFiles] = useState(false);
   const [busyAction, setBusyAction] = useState<string>('');
   const [errorText, setErrorText] = useState<string>('');
   const [confirmAction, setConfirmAction] = useState<PendingConfirmAction | null>(null);
+
+  // User-controlled inline folder tools
+  const [folderTool, setFolderTool] = useState<'none' | 'create' | 'paste'>('none');
+  const [newFolderName, setNewFolderName] = useState('');
+  const [pasteFolderInput, setPasteFolderInput] = useState('');
+
+  // User-controlled "What to save" checklist
+  const [selection, setSelection] = useState<SaveSelectionState>({
+    projectJson: true,
+    externalizedFolder: false,
+    netlifyZip: false,
+    previewHtml: false,
+  });
+
+  const projectSlug = sanitizeSlug(activeProject.slug || activeProject.title) || 'hyperframe-project';
+  const selectedCount = Object.values(selection).filter(Boolean).length;
 
   const handleDriveError = useCallback(
     (err: unknown, fallback: string) => {
@@ -142,62 +189,236 @@ export function GoogleDriveSyncDrawer({
     [onTokenExpired]
   );
 
-  const refreshFiles = useCallback(async () => {
-    if (!accessToken) return;
-    setLoadingFiles(true);
-    setErrorText('');
-    try {
-      const res = await listDriveStudioFiles(accessToken, folderId || undefined);
-      setFolderId(res.folderId);
-      setFiles(res.files);
-    } catch (err) {
-      handleDriveError(err, 'Failed to list files from Google Drive.');
-    } finally {
-      setLoadingFiles(false);
-    }
-  }, [accessToken, folderId, handleDriveError]);
+  const refreshFolderContents = useCallback(
+    async (targetFolder?: SelectedDriveFolder | null) => {
+      if (!accessToken) return;
+      const folder = targetFolder === undefined ? selectedFolder : targetFolder;
+      if (!folder?.id) {
+        setFolderItems([]);
+        return;
+      }
+      setLoadingFiles(true);
+      setErrorText('');
+      try {
+        const children = await listDriveFolderChildren(accessToken, folder.id, true);
+        setFolderItems(children);
+      } catch (err) {
+        handleDriveError(err, 'Failed to read contents of the selected Google Drive folder.');
+      } finally {
+        setLoadingFiles(false);
+      }
+    },
+    [accessToken, selectedFolder, handleDriveError]
+  );
 
   useEffect(() => {
     if (open && accessToken) {
-      refreshFiles();
+      if (selectedFolder?.id) {
+        refreshFolderContents(selectedFolder);
+      }
     }
     if (!accessToken) {
-      setFiles([]);
-      setFolderId('');
+      setFolderItems([]);
     }
-  }, [open, accessToken, refreshFiles]);
+  }, [open, accessToken, selectedFolder, refreshFolderContents]);
 
-  const handleSaveActiveProject = async () => {
+  const applyDestinationFolder = useCallback(
+    async (folder: SelectedDriveFolder) => {
+      setSelectedDriveFolder(folder);
+      setSelectedFolder(folder);
+      setFolderTool('none');
+      setErrorText('');
+      await refreshFolderContents(folder);
+    },
+    [refreshFolderContents]
+  );
+
+  const handleChooseFolderViaPicker = async () => {
     if (!accessToken) return;
-    setBusyAction('saving');
+    setBusyAction('picking-folder');
     setErrorText('');
     try {
-      const targetFolder = folderId || (await ensureStudioFolder(accessToken));
-      setFolderId(targetFolder);
-      const fileName = buildDriveProjectFileName(activeProject.slug || activeProject.title);
-      const payloadJson = serializeProjectBackup(activeProject);
-      const existing = await findExistingDriveFile(accessToken, targetFolder, fileName);
+      const picked = await openGoogleDrivePicker(accessToken, {
+        mode: 'folder',
+        title: 'Choose where in Google Drive to save or browse',
+      });
+      if (!picked) return;
+      await applyDestinationFolder({ id: picked.id, name: picked.name || 'Selected Folder' });
+      onNotify(`Selected Google Drive folder "${picked.name}".`);
+    } catch (err) {
+      handleDriveError(err, 'Could not open Google Picker for folders.');
+    } finally {
+      setBusyAction('');
+    }
+  };
 
-      if (existing) {
-        // Explicit user confirmation required before overwriting existing Google Drive data
-        setConfirmAction({
-          kind: 'overwrite-project',
-          title: 'Overwrite existing Drive file?',
-          description: `"${existing.name}" already exists in your Google Drive folder "${DRIVE_STUDIO_FOLDER_NAME}" (last updated ${existing.modifiedTime ? new Date(existing.modifiedTime).toLocaleString() : 'earlier'}). Replace its contents with your current "${activeProject.title}" project?`,
-          confirmLabel: 'Overwrite File',
-          file: existing,
-          folderId: targetFolder,
-          fileName,
-          payloadJson,
+  const handleUseDefaultFolder = async () => {
+    if (!accessToken) return;
+    setBusyAction('default-folder');
+    setErrorText('');
+    try {
+      const id = await ensureStudioFolder(accessToken, null);
+      await applyDestinationFolder({ id, name: DRIVE_STUDIO_FOLDER_NAME });
+      onNotify(`Using "${DRIVE_STUDIO_FOLDER_NAME}" folder in Google Drive.`);
+    } catch (err) {
+      handleDriveError(err, 'Could not open or create default Drive folder.');
+    } finally {
+      setBusyAction('');
+    }
+  };
+
+  const handleCreateCustomFolder = async () => {
+    if (!accessToken) return;
+    const clean = newFolderName.trim();
+    if (!clean) {
+      setErrorText('Enter a name for your new Google Drive folder.');
+      return;
+    }
+    setBusyAction('creating-folder');
+    setErrorText('');
+    try {
+      const created = await createDriveFolder(accessToken, clean, selectedFolder?.id || null);
+      setNewFolderName('');
+      await applyDestinationFolder(created);
+      onNotify(
+        selectedFolder
+          ? `Created "${created.name}" inside "${selectedFolder.name}".`
+          : `Created "${created.name}" in Google Drive.`
+      );
+    } catch (err) {
+      handleDriveError(err, 'Failed to create new Google Drive folder.');
+    } finally {
+      setBusyAction('');
+    }
+  };
+
+  const handlePasteFolderLink = async () => {
+    if (!accessToken) return;
+    const extracted = extractDriveFolderId(pasteFolderInput);
+    if (!extracted) {
+      setErrorText('Paste a valid Google Drive folder URL or folder ID.');
+      return;
+    }
+    setBusyAction('resolving-folder');
+    setErrorText('');
+    try {
+      const meta = await getDriveFolderMetadata(accessToken, extracted);
+      const folder: SelectedDriveFolder = meta || {
+        id: extracted,
+        name: `Folder (${extracted.slice(0, 8)}...)`,
+      };
+      setPasteFolderInput('');
+      await applyDestinationFolder(folder);
+      onNotify(`Connected Google Drive folder "${folder.name}".`);
+    } catch (err) {
+      handleDriveError(err, 'Could not access that Google Drive folder ID.');
+    } finally {
+      setBusyAction('');
+    }
+  };
+
+  const handleRequestSaveSelected = async () => {
+    if (!accessToken || selectedCount === 0) return;
+    setBusyAction('checking-save');
+    setErrorText('');
+    try {
+      let target = selectedFolder;
+      if (!target) {
+        // Let user pick a folder right away if they haven't chosen one yet
+        const picked = await openGoogleDrivePicker(accessToken, {
+          mode: 'folder',
+          title: 'Choose destination folder for your selected files',
         });
-        return;
+        if (!picked) {
+          setBusyAction('');
+          return;
+        }
+        target = { id: picked.id, name: picked.name || 'Selected Folder' };
+        setSelectedDriveFolder(target);
+        setSelectedFolder(target);
       }
 
-      await saveJsonToDrive(accessToken, targetFolder, fileName, payloadJson);
-      await refreshFiles();
-      onNotify(`Saved "${fileName}" to Google Drive (${DRIVE_STUDIO_FOLDER_NAME}).`);
+      const plannedNames: string[] = [];
+      const existingNames: string[] = [];
+
+      if (selection.projectJson) {
+        const name = buildDriveProjectFileName(activeProject.slug || activeProject.title);
+        plannedNames.push(name);
+        if (await findExistingDriveFile(accessToken, target.id, name)) existingNames.push(name);
+      }
+      if (selection.externalizedFolder) {
+        const name = `${projectSlug}/ (binary plates + JSON)`;
+        plannedNames.push(name);
+        if (await findExistingDriveFile(accessToken, target.id, projectSlug)) {
+          existingNames.push(`${projectSlug}/`);
+        }
+      }
+      if (selection.netlifyZip) {
+        const name = `${projectSlug}-netlify.zip`;
+        plannedNames.push(name);
+        if (await findExistingDriveFile(accessToken, target.id, name)) existingNames.push(name);
+      }
+      if (selection.previewHtml) {
+        const name = `${projectSlug}-preview.html`;
+        plannedNames.push(name);
+        if (await findExistingDriveFile(accessToken, target.id, name)) existingNames.push(name);
+      }
+
+      const overwriteNote =
+        existingNames.length > 0
+          ? ` Existing item(s) to update: ${existingNames.join(', ')}.`
+          : '';
+
+      setConfirmAction({
+        kind: 'save-selected',
+        title: `Save ${plannedNames.length} item${plannedNames.length > 1 ? 's' : ''} to Google Drive?`,
+        description: `Destination folder: "${target.name}". Items: ${plannedNames.join(', ')}.${overwriteNote}`,
+        confirmLabel: existingNames.length > 0 ? 'Save & Update' : 'Save to Drive',
+        destination: target,
+        selection: { ...selection },
+        existingNames,
+      });
     } catch (err) {
-      handleDriveError(err, 'Failed to save project to Google Drive.');
+      handleDriveError(err, 'Failed to prepare Google Drive save.');
+    } finally {
+      setBusyAction('');
+    }
+  };
+
+  const handleOpenAnyFromDrive = async () => {
+    if (!accessToken) return;
+    setBusyAction('picking-file');
+    setErrorText('');
+    try {
+      const picked = await openGoogleDrivePicker(accessToken, {
+        mode: 'file',
+        title: 'Choose any .hfproj.json file or project folder to open',
+      });
+      if (!picked) return;
+      if (picked.mimeType === DRIVE_FOLDER_MIME) {
+        const loaded = await importExternalizedProjectFromDrive(accessToken, picked.id);
+        onLoadDriveProject({
+          ...loaded,
+          id: `hf-drive-${picked.id.slice(0, 12)}-${Date.now()}`,
+        });
+        onNotify(`Opened project "${loaded.title}" from "${picked.name}".`);
+        onClose();
+        return;
+      }
+      const rawJson = await downloadDriveJsonFile(accessToken, picked.id);
+      const parsed = parseProjectBackup(rawJson);
+      if (!parsed.ok) {
+        setErrorText(`"${picked.name}" is not a valid Hyperframe .hfproj.json project file.`);
+        return;
+      }
+      onLoadDriveProject({
+        ...parsed.project,
+        id: `hf-drive-${picked.id.slice(0, 12)}-${Date.now()}`,
+      });
+      onNotify(`Opened "${parsed.project.title}" from Google Drive.`);
+      onClose();
+    } catch (err) {
+      handleDriveError(err, 'Could not open selected item from Google Drive.');
     } finally {
       setBusyAction('');
     }
@@ -214,12 +435,11 @@ export function GoogleDriveSyncDrawer({
         setErrorText(parsed.error);
         return;
       }
-      const loaded: LivingProject = {
+      onLoadDriveProject({
         ...parsed.project,
         id: `hf-drive-${file.id.slice(0, 12)}-${Date.now()}`,
-      };
-      onLoadDriveProject(loaded);
-      onNotify(`Loaded "${loaded.title}" from Google Drive.`);
+      });
+      onNotify(`Loaded "${parsed.project.title}" from Google Drive.`);
       onClose();
     } catch (err) {
       handleDriveError(err, `Failed to load "${file.name}" from Google Drive.`);
@@ -228,13 +448,38 @@ export function GoogleDriveSyncDrawer({
     }
   };
 
-  const handleRequestDeleteFile = (file: DriveStudioFile) => {
+  const handleBrowseOrLoadSubfolder = async (folder: DriveStudioFile, mode: 'browse' | 'load') => {
+    if (!accessToken) return;
+    if (mode === 'browse') {
+      await applyDestinationFolder({ id: folder.id, name: folder.name });
+      return;
+    }
+    setBusyAction(`load-folder:${folder.id}`);
+    setErrorText('');
+    try {
+      const loaded = await importExternalizedProjectFromDrive(accessToken, folder.id);
+      onLoadDriveProject({
+        ...loaded,
+        id: `hf-drive-${folder.id.slice(0, 12)}-${Date.now()}`,
+      });
+      onNotify(`Loaded project bundle "${loaded.title}" from "${folder.name}".`);
+      onClose();
+    } catch (err) {
+      handleDriveError(
+        err,
+        `Folder "${folder.name}" does not contain a project.hfproj.json file. Click Open to browse inside it.`
+      );
+    } finally {
+      setBusyAction('');
+    }
+  };
+
+  const handleRequestArchiveFile = (file: DriveStudioFile) => {
     setConfirmAction({
-      kind: 'delete-file',
-      title: 'Delete file from Google Drive?',
-      description: `Permanently delete "${file.name}" from your "${DRIVE_STUDIO_FOLDER_NAME}" Google Drive folder? This action cannot be undone.`,
-      confirmLabel: 'Delete Permanently',
-      destructive: true,
+      kind: 'archive-file',
+      title: 'Move item to Archive?',
+      description: `Move "${file.name}" into "${DRIVE_SUBFOLDERS.archive}/" inside "${selectedFolder?.name || DRIVE_STUDIO_FOLDER_NAME}"? Nothing is permanently deleted.`,
+      confirmLabel: 'Move to Archive',
       file,
     });
   };
@@ -246,20 +491,62 @@ export function GoogleDriveSyncDrawer({
     setBusyAction(action.kind);
     setErrorText('');
     try {
-      if (action.kind === 'overwrite-project' && action.file && action.folderId && action.fileName && action.payloadJson) {
-        await saveJsonToDrive(
-          accessToken,
-          action.folderId,
-          action.fileName,
-          action.payloadJson,
-          action.file.id
-        );
-        await refreshFiles();
-        onNotify(`Updated "${action.fileName}" in Google Drive.`);
-      } else if (action.kind === 'delete-file' && action.file) {
-        await deleteDriveFile(accessToken, action.file.id);
-        await refreshFiles();
-        onNotify(`Deleted "${action.file.name}" from Google Drive.`);
+      if (action.kind === 'save-selected' && action.destination && action.selection) {
+        const dest = action.destination;
+        const sel = action.selection;
+        const savedSummary: string[] = [];
+
+        if (sel.projectJson) {
+          const fileName = buildDriveProjectFileName(activeProject.slug || activeProject.title);
+          const payloadJson = serializeProjectBackup(activeProject);
+          const existing = await findExistingDriveFile(accessToken, dest.id, fileName);
+          await saveJsonToDrive(accessToken, dest.id, fileName, payloadJson, existing?.id);
+          savedSummary.push(fileName);
+        }
+
+        if (sel.externalizedFolder) {
+          const res = await syncExternalizedProjectToFolder(accessToken, dest.id, activeProject);
+          savedSummary.push(`${res.slug}/ (${res.uploadedAssets} assets)`);
+        }
+
+        if (sel.netlifyZip) {
+          const zipBytes = await buildProductionSplitZip(activeProject);
+          const zipName = `${projectSlug}-netlify.zip`;
+          const existingZip = await findExistingDriveFile(accessToken, dest.id, zipName);
+          await uploadBinaryResumableToDrive(
+            accessToken,
+            dest.id,
+            zipName,
+            zipBytes,
+            'application/zip',
+            existingZip?.id
+          );
+          savedSummary.push(zipName);
+        }
+
+        if (sel.previewHtml) {
+          const html = await buildSelfContainedOfflineHtml(activeProject);
+          const htmlBytes = new TextEncoder().encode(html);
+          const htmlName = `${projectSlug}-preview.html`;
+          const existingHtml = await findExistingDriveFile(accessToken, dest.id, htmlName);
+          await uploadBinaryResumableToDrive(
+            accessToken,
+            dest.id,
+            htmlName,
+            htmlBytes,
+            'text/html; charset=UTF-8',
+            existingHtml?.id
+          );
+          savedSummary.push(htmlName);
+        }
+
+        await refreshFolderContents(dest);
+        onNotify(`Saved ${savedSummary.join(', ')} to "${dest.name}" in Google Drive.`);
+      } else if (action.kind === 'archive-file' && action.file) {
+        const rootId = selectedFolder?.id || (await ensureStudioFolder(accessToken));
+        await archiveDriveFile(accessToken, rootId, action.file.id, action.file.parentId);
+        await refreshFolderContents(selectedFolder);
+        onNotify(`Archived "${action.file.name}" into ${DRIVE_SUBFOLDERS.archive}/.`);
       }
     } catch (err) {
       handleDriveError(err, 'Google Drive operation failed.');
@@ -269,6 +556,11 @@ export function GoogleDriveSyncDrawer({
   };
 
   if (!open) return null;
+
+  const subfolders = folderItems.filter(
+    (item) => item.mimeType === DRIVE_FOLDER_MIME && item.name !== DRIVE_SUBFOLDERS.archive
+  );
+  const regularFiles = folderItems.filter((item) => item.mimeType !== DRIVE_FOLDER_MIME);
 
   return (
     <div
@@ -284,17 +576,17 @@ export function GoogleDriveSyncDrawer({
             <Cloud className="w-5 h-5 text-blue-600 dark:text-blue-400 shrink-0" />
             <div className="min-w-0">
               <h2 className="font-display text-base font-bold text-slate-900 dark:text-white truncate">
-                Google Drive Sync
+                Google Drive
               </h2>
-              <p className="text-[11px] font-mono text-slate-500 dark:text-slate-400 truncate">
-                Folder: {DRIVE_STUDIO_FOLDER_NAME}
+              <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                {selectedFolder ? `Folder: ${selectedFolder.name}` : 'Choose any folder & files'}
               </p>
             </div>
           </div>
           <button
             type="button"
             onClick={onClose}
-            aria-label="Close Google Drive sync drawer"
+            aria-label="Close Google Drive drawer"
             className="p-1.5 rounded-lg text-slate-500 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800"
           >
             <X className="w-4 h-4" />
@@ -303,7 +595,6 @@ export function GoogleDriveSyncDrawer({
 
         {/* Body */}
         <div className="flex-1 overflow-y-auto p-5 space-y-5">
-          {/* Account Card */}
           {!user || !accessToken ? (
             <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/60 p-5 space-y-4">
               <div className="space-y-1.5">
@@ -314,8 +605,8 @@ export function GoogleDriveSyncDrawer({
                 </h3>
                 <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
                   {user
-                    ? 'For your security, Drive access tokens stay in memory only and reset after a page reload. Sign in again to reconnect your Drive folder.'
-                    : 'Save and reload Hyperframe projects, Page Composer manifests, and dynamic product vault feeds directly in your own Google Drive. This app only accesses files it creates inside AvEsLuTion_HyperFrame.'}
+                    ? 'For your security, Drive sessions stay in memory only and reset on reload. Sign in again to choose your folder and files.'
+                    : 'Sign in to pick any Google Drive folder you want, choose exactly which project files or exports to save, or open existing Hyperframe projects from anywhere in your Drive.'}
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-2.5">
@@ -344,17 +635,18 @@ export function GoogleDriveSyncDrawer({
             </div>
           ) : (
             <>
-              <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/60 p-4 flex items-center justify-between gap-3">
-                <div className="flex items-center gap-3 min-w-0">
+              {/* Signed-In Account Bar */}
+              <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/60 p-3.5 flex items-center justify-between gap-3">
+                <div className="flex items-center gap-2.5 min-w-0">
                   {user.photoURL ? (
                     <img
                       src={user.photoURL}
                       alt={user.displayName}
                       referrerPolicy="no-referrer"
-                      className="w-9 h-9 rounded-full border border-slate-200 dark:border-slate-700 shrink-0"
+                      className="w-8 h-8 rounded-full border border-slate-200 dark:border-slate-700 shrink-0"
                     />
                   ) : (
-                    <div className="w-9 h-9 rounded-full bg-blue-600 text-white text-xs font-bold flex items-center justify-center shrink-0">
+                    <div className="w-8 h-8 rounded-full bg-blue-600 text-white text-xs font-bold flex items-center justify-center shrink-0">
                       {user.displayName.slice(0, 1).toUpperCase()}
                     </div>
                   )}
@@ -377,75 +669,330 @@ export function GoogleDriveSyncDrawer({
                 </button>
               </div>
 
-              {/* Sync Active Project Card */}
-              <div className="rounded-xl border border-blue-200 dark:border-blue-900/70 bg-blue-50/70 dark:bg-blue-950/25 p-4 space-y-3">
-                <div className="flex items-start justify-between gap-2">
-                  <div className="min-w-0">
-                    <p className="text-[10px] font-mono uppercase text-blue-700 dark:text-blue-400">
-                      Active Studio Project
+              {/* STEP 1: CHOOSE WHERE */}
+              <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/60 p-4 space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <p className="text-[10px] font-mono uppercase tracking-wider text-blue-600 dark:text-blue-400">
+                      1. Choose Where
                     </p>
-                    <p className="text-sm font-bold text-slate-900 dark:text-white truncate mt-0.5">
-                      {activeProject.title}
-                    </p>
-                    <p className="text-[11px] font-mono text-slate-500 dark:text-slate-400 truncate">
-                      {buildDriveProjectFileName(activeProject.slug || activeProject.title)}
+                    <p className="text-sm font-bold text-slate-900 dark:text-white mt-0.5 truncate">
+                      {selectedFolder ? selectedFolder.name : 'No folder chosen yet'}
                     </p>
                   </div>
-                  <FolderSync className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0 mt-1" />
-                </div>
-
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={handleSaveActiveProject}
-                    disabled={Boolean(busyAction)}
-                    className="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white"
-                  >
-                    {busyAction === 'saving' || busyAction === 'overwrite-project' ? (
-                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                    ) : (
-                      <CloudUpload className="w-3.5 h-3.5" />
-                    )}
-                    <span>Sync Project to Drive</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={refreshFiles}
-                    disabled={loadingFiles}
-                    aria-label="Refresh Drive files"
-                    className="p-2 rounded-lg border border-blue-200 dark:border-blue-800 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-50"
-                  >
-                    <RefreshCw className={`w-3.5 h-3.5 ${loadingFiles ? 'animate-spin' : ''}`} />
-                  </button>
-                </div>
-              </div>
-
-              {/* Synced Drive Files List */}
-              <div className="space-y-2.5">
-                <div className="flex items-center justify-between">
-                  <h3 className="text-xs font-mono uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                    Synced Drive Files ({files.length})
-                  </h3>
-                  {loadingFiles && (
-                    <span className="text-[11px] text-slate-500 inline-flex items-center gap-1">
-                      <Loader2 className="w-3 h-3 animate-spin" />
-                      Syncing...
-                    </span>
+                  {selectedFolder && (
+                    <button
+                      type="button"
+                      onClick={() => refreshFolderContents(selectedFolder)}
+                      disabled={loadingFiles}
+                      aria-label="Refresh folder contents"
+                      className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800"
+                    >
+                      <RefreshCw className={`w-3.5 h-3.5 ${loadingFiles ? 'animate-spin' : ''}`} />
+                    </button>
                   )}
                 </div>
 
-                {files.length === 0 && !loadingFiles ? (
-                  <div className="rounded-xl border border-dashed border-slate-200 dark:border-slate-800 p-6 text-center space-y-1">
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={handleChooseFolderViaPicker}
+                    disabled={Boolean(busyAction)}
+                    className="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg bg-slate-900 dark:bg-blue-600 hover:bg-slate-800 dark:hover:bg-blue-500 text-white disabled:opacity-50"
+                  >
+                    {busyAction === 'picking-folder' ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <FolderOpen className="w-3.5 h-3.5" />
+                    )}
+                    <span>{selectedFolder ? 'Change Folder' : 'Choose Folder in Drive'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setFolderTool((t) => (t === 'create' ? 'none' : 'create'))}
+                    disabled={Boolean(busyAction)}
+                    className="inline-flex items-center gap-1 px-2.5 py-2 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800"
+                  >
+                    <FolderPlus className="w-3.5 h-3.5" />
+                    <span>New</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setFolderTool((t) => (t === 'paste' ? 'none' : 'paste'))}
+                    disabled={Boolean(busyAction)}
+                    aria-label="Paste Google Drive folder link or ID"
+                    className="inline-flex items-center gap-1 px-2.5 py-2 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800"
+                  >
+                    <Link2 className="w-3.5 h-3.5" />
+                    <span>Link</span>
+                  </button>
+                </div>
+
+                {!selectedFolder && (
+                  <button
+                    type="button"
+                    onClick={handleUseDefaultFolder}
+                    disabled={Boolean(busyAction)}
+                    className="text-[11px] font-medium text-blue-600 dark:text-blue-400 hover:underline"
+                  >
+                    Or use default “{DRIVE_STUDIO_FOLDER_NAME}” folder
+                  </button>
+                )}
+
+                {folderTool === 'create' && (
+                  <div className="pt-1 flex items-center gap-2">
+                    <input
+                      type="text"
+                      value={newFolderName}
+                      onChange={(e) => setNewFolderName(e.target.value)}
+                      placeholder={
+                        selectedFolder
+                          ? `New subfolder inside ${selectedFolder.name}...`
+                          : 'New folder name in My Drive...'
+                      }
+                      aria-label="New Google Drive folder name"
+                      className="flex-1 px-2.5 py-1.5 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+                    />
+                    <button
+                      type="button"
+                      onClick={handleCreateCustomFolder}
+                      disabled={Boolean(busyAction)}
+                      className="px-3 py-1.5 text-xs font-semibold rounded-lg bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-50"
+                    >
+                      Create
+                    </button>
+                  </div>
+                )}
+
+                {folderTool === 'paste' && (
+                  <div className="pt-1 flex items-center gap-2">
+                    <input
+                      type="text"
+                      value={pasteFolderInput}
+                      onChange={(e) => setPasteFolderInput(e.target.value)}
+                      placeholder="Paste Google Drive folder URL or ID..."
+                      aria-label="Google Drive folder URL or ID"
+                      className="flex-1 px-2.5 py-1.5 text-xs font-mono rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+                    />
+                    <button
+                      type="button"
+                      onClick={handlePasteFolderLink}
+                      disabled={Boolean(busyAction)}
+                      className="px-3 py-1.5 text-xs font-semibold rounded-lg bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-50"
+                    >
+                      Use
+                    </button>
+                  </div>
+                )}
+              </section>
+
+              {/* STEP 2: CHOOSE WHAT TO SAVE */}
+              <section className="rounded-xl border border-blue-200 dark:border-blue-900/70 bg-blue-50/60 dark:bg-blue-950/20 p-4 space-y-3">
+                <div>
+                  <p className="text-[10px] font-mono uppercase tracking-wider text-blue-700 dark:text-blue-400">
+                    2. Choose What to Save · {activeProject.title}
+                  </p>
+                  <p className="text-[11px] text-slate-600 dark:text-slate-400 mt-0.5">
+                    Pick the exact files you want to upload into your chosen folder.
+                  </p>
+                </div>
+
+                <div className="space-y-2">
+                  <label className="flex items-start gap-2.5 p-2.5 rounded-lg border border-slate-200/80 dark:border-slate-800 bg-white/90 dark:bg-slate-900/70 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={selection.projectJson}
+                      onChange={(e) =>
+                        setSelection((s) => ({ ...s, projectJson: e.target.checked }))
+                      }
+                      className="mt-0.5 h-4 w-4 rounded border-slate-300 text-blue-600"
+                    />
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-900 dark:text-white">
+                        <FileJson className="w-3.5 h-3.5 text-cyan-600 shrink-0" />
+                        <span>Project Backup (.hfproj.json)</span>
+                      </div>
+                      <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                        Editable Studio project file you can reload on any device.
+                      </p>
+                    </div>
+                  </label>
+
+                  <label className="flex items-start gap-2.5 p-2.5 rounded-lg border border-slate-200/80 dark:border-slate-800 bg-white/90 dark:bg-slate-900/70 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={selection.externalizedFolder}
+                      onChange={(e) =>
+                        setSelection((s) => ({ ...s, externalizedFolder: e.target.checked }))
+                      }
+                      className="mt-0.5 h-4 w-4 rounded border-slate-300 text-blue-600"
+                    />
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-900 dark:text-white">
+                        <Package className="w-3.5 h-3.5 text-blue-600 shrink-0" />
+                        <span>Binary Assets Folder ({projectSlug}/)</span>
+                      </div>
+                      <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                        Separate WebP/PNG plates, mask &amp; lean JSON for external tools or VMs.
+                      </p>
+                    </div>
+                  </label>
+
+                  <label className="flex items-start gap-2.5 p-2.5 rounded-lg border border-slate-200/80 dark:border-slate-800 bg-white/90 dark:bg-slate-900/70 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={selection.netlifyZip}
+                      onChange={(e) =>
+                        setSelection((s) => ({ ...s, netlifyZip: e.target.checked }))
+                      }
+                      className="mt-0.5 h-4 w-4 rounded border-slate-300 text-blue-600"
+                    />
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-900 dark:text-white">
+                        <FileArchive className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                        <span>Netlify Website ZIP (.zip)</span>
+                      </div>
+                      <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                        Production split-asset website bundle ready to deploy.
+                      </p>
+                    </div>
+                  </label>
+
+                  <label className="flex items-start gap-2.5 p-2.5 rounded-lg border border-slate-200/80 dark:border-slate-800 bg-white/90 dark:bg-slate-900/70 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={selection.previewHtml}
+                      onChange={(e) =>
+                        setSelection((s) => ({ ...s, previewHtml: e.target.checked }))
+                      }
+                      className="mt-0.5 h-4 w-4 rounded border-slate-300 text-blue-600"
+                    />
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-900 dark:text-white">
+                        <FileCode2 className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
+                        <span>Offline Preview HTML (.html)</span>
+                      </div>
+                      <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                        Single self-contained HTML file that opens offline in any browser.
+                      </p>
+                    </div>
+                  </label>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={handleRequestSaveSelected}
+                  disabled={Boolean(busyAction) || selectedCount === 0}
+                  className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2.5 text-xs font-semibold rounded-lg bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white"
+                >
+                  {busyAction === 'save-selected' || busyAction === 'checking-save' ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <CloudUpload className="w-3.5 h-3.5" />
+                  )}
+                  <span>
+                    {selectedCount === 0
+                      ? 'Select at least one item'
+                      : selectedFolder
+                        ? `Save ${selectedCount} Item${selectedCount > 1 ? 's' : ''} to "${selectedFolder.name}"`
+                        : `Choose Folder & Save ${selectedCount} Item${selectedCount > 1 ? 's' : ''}`}
+                  </span>
+                </button>
+              </section>
+
+              {/* STEP 3: OPEN ANYTHING OR BROWSE CHOSEN FOLDER */}
+              <section className="space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <h3 className="text-[10px] font-mono uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                    3. Open From Google Drive
+                  </h3>
+                  <button
+                    type="button"
+                    onClick={handleOpenAnyFromDrive}
+                    disabled={Boolean(busyAction)}
+                    className="inline-flex items-center gap-1 text-xs font-semibold text-blue-600 dark:text-blue-400 hover:underline disabled:opacity-50"
+                  >
+                    {busyAction === 'picking-file' ? (
+                      <Loader2 className="w-3 h-3 animate-spin" />
+                    ) : (
+                      <CloudDownload className="w-3.5 h-3.5" />
+                    )}
+                    <span>Pick Any File in Drive</span>
+                  </button>
+                </div>
+
+                {!selectedFolder ? (
+                  <div className="rounded-xl border border-dashed border-slate-200 dark:border-slate-800 p-5 text-center space-y-1">
                     <p className="text-xs font-semibold text-slate-700 dark:text-slate-300">
-                      No synced files yet
+                      No folder selected to browse
                     </p>
                     <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                      Click “Sync Project to Drive” above or push manifests from Page Composer.
+                      Choose a folder above to see its contents, or click “Pick Any File in Drive”.
+                    </p>
+                  </div>
+                ) : loadingFiles ? (
+                  <div className="rounded-xl border border-slate-200 dark:border-slate-800 p-5 flex items-center justify-center gap-2 text-xs text-slate-500">
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                    <span>Loading “{selectedFolder.name}”...</span>
+                  </div>
+                ) : subfolders.length === 0 && regularFiles.length === 0 ? (
+                  <div className="rounded-xl border border-dashed border-slate-200 dark:border-slate-800 p-5 text-center space-y-1">
+                    <p className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                      “{selectedFolder.name}” is empty
+                    </p>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                      Save your selected items above or pick a different Drive folder.
                     </p>
                   </div>
                 ) : (
                   <div className="space-y-2">
-                    {files.map((file) => (
+                    {subfolders.map((folder) => (
+                      <div
+                        key={folder.id}
+                        className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/60 p-3 flex items-center justify-between gap-2"
+                      >
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <Folder className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0" />
+                          <div className="min-w-0">
+                            <p className="text-xs font-semibold text-slate-900 dark:text-white truncate">
+                              {folder.name}
+                            </p>
+                            <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                              Folder
+                              {folder.modifiedTime
+                                ? ` · ${new Date(folder.modifiedTime).toLocaleDateString()}`
+                                : ''}
+                            </p>
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-1 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => handleBrowseOrLoadSubfolder(folder, 'browse')}
+                            disabled={Boolean(busyAction)}
+                            className="px-2 py-1 text-[11px] font-medium rounded-md border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800"
+                          >
+                            Open
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleBrowseOrLoadSubfolder(folder, 'load')}
+                            disabled={Boolean(busyAction)}
+                            title="Load if this folder contains project.hfproj.json"
+                            className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold rounded-md bg-slate-900 dark:bg-blue-600 text-white hover:bg-slate-800 dark:hover:bg-blue-500 disabled:opacity-50"
+                          >
+                            {busyAction === `load-folder:${folder.id}` ? (
+                              <Loader2 className="w-3 h-3 animate-spin" />
+                            ) : (
+                              <Check className="w-3 h-3" />
+                            )}
+                            <span>Load</span>
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+
+                    {regularFiles.map((file) => (
                       <div
                         key={file.id}
                         className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/60 p-3 flex items-center justify-between gap-2.5"
@@ -457,14 +1004,7 @@ export function GoogleDriveSyncDrawer({
                               {file.name}
                             </p>
                             <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                              {file.kind === 'project'
-                                ? 'Project Backup'
-                                : file.kind === 'vault-manifest'
-                                  ? 'Vault Manifest'
-                                  : file.kind === 'studio-manifest'
-                                    ? 'Studio Manifest'
-                                    : 'Drive File'}{' '}
-                              · {formatBytes(file.sizeBytes)}
+                              {formatBytes(file.sizeBytes)}
                               {file.modifiedTime
                                 ? ` · ${new Date(file.modifiedTime).toLocaleDateString()}`
                                 : ''}
@@ -478,7 +1018,6 @@ export function GoogleDriveSyncDrawer({
                               type="button"
                               onClick={() => handleLoadProjectFile(file)}
                               disabled={Boolean(busyAction)}
-                              title="Load project into Studio"
                               className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold rounded-md bg-slate-900 dark:bg-blue-600 text-white hover:bg-slate-800 dark:hover:bg-blue-500 disabled:opacity-50"
                             >
                               {busyAction === `load:${file.id}` ? (
@@ -491,19 +1030,20 @@ export function GoogleDriveSyncDrawer({
                           )}
                           <button
                             type="button"
-                            onClick={() => handleRequestDeleteFile(file)}
+                            onClick={() => handleRequestArchiveFile(file)}
                             disabled={Boolean(busyAction)}
-                            aria-label={`Delete ${file.name} from Google Drive`}
-                            className="p-1.5 rounded-md text-slate-400 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-950/50 disabled:opacity-40"
+                            aria-label={`Archive ${file.name} to ${DRIVE_SUBFOLDERS.archive}`}
+                            title={`Move to ${DRIVE_SUBFOLDERS.archive}`}
+                            className="p-1.5 rounded-md text-slate-400 hover:text-amber-600 hover:bg-amber-50 dark:hover:bg-amber-950/50 disabled:opacity-40"
                           >
-                            <Trash2 className="w-3.5 h-3.5" />
+                            <Archive className="w-3.5 h-3.5" />
                           </button>
                         </div>
                       </div>
                     ))}
                   </div>
                 )}
-              </div>
+              </section>
             </>
           )}
 
@@ -519,7 +1059,7 @@ export function GoogleDriveSyncDrawer({
         </div>
       </div>
 
-      {/* Explicit User Confirmation Modal for Overwrite / Delete Operations */}
+      {/* Explicit User Confirmation Modal */}
       {confirmAction && (
         <div
           className="fixed inset-0 z-60 flex items-center justify-center p-4 bg-slate-950/70 backdrop-blur-xs"
@@ -529,11 +1069,7 @@ export function GoogleDriveSyncDrawer({
         >
           <div className="w-full max-w-sm rounded-xl bg-white dark:bg-[#0E1525] border border-slate-200 dark:border-slate-700 p-5 shadow-2xl space-y-4">
             <div className="flex items-start gap-3">
-              <AlertTriangle
-                className={`w-5 h-5 shrink-0 mt-0.5 ${
-                  confirmAction.destructive ? 'text-red-500' : 'text-amber-500'
-                }`}
-              />
+              <AlertTriangle className="w-5 h-5 shrink-0 mt-0.5 text-amber-500" />
               <div className="space-y-1">
                 <h3
                   id="drive-confirm-title"
@@ -557,11 +1093,7 @@ export function GoogleDriveSyncDrawer({
               <button
                 type="button"
                 onClick={handleExecuteConfirmedAction}
-                className={`px-3.5 py-1.5 text-xs font-semibold rounded-lg text-white ${
-                  confirmAction.destructive
-                    ? 'bg-red-600 hover:bg-red-700'
-                    : 'bg-blue-600 hover:bg-blue-700'
-                }`}
+                className="px-3.5 py-1.5 text-xs font-semibold rounded-lg text-white bg-blue-600 hover:bg-blue-700"
               >
                 {confirmAction.confirmLabel}
               </button>

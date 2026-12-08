@@ -1,0 +1,67 @@
+{
+  "schemaVersion": "4.1-closed-loop",
+  "product": "AvEsLuTion Hyperframe",
+  "driveWorkspace": {
+    "rootFolderName": "AvEsLuTion_HyperFrame",
+    "referenceFolderId": "1PZZQO3gZiZXd4MFNawkkJQYhS5cKncA_",
+    "subfolders": {
+      "inputs": "01_Inputs",
+      "projects": "02_Projects",
+      "published": "03_Published_Builds",
+      "archive": "99_Archive_Superseded"
+    },
+    "deletePolicy": "archive-never-delete",
+    "resumableUploadThresholdBytes": 4194304,
+    "browserScopes": [
+      "https://www.googleapis.com/auth/drive.file",
+      "https://www.googleapis.com/auth/drive.metadata.readonly"
+    ]
+  },
+  "schemas": {
+    "singleProjectFile": "project.hfproj.json",
+    "canonicalMultiActManifest": "composition.hfcomp.json",
+    "summaryStudioManifest": "studio-manifest.json",
+    "orbitalVaultFeed": "vault-manifest.json",
+    "qaReport": "data/qa-report.json"
+  },
+  "cli": {
+    "entrypoint": "scripts/build-closed-loop.ts",
+    "npmScript": "npm run build:closed-loop",
+    "modes": ["single", "multi"],
+    "flags": [
+      "--mode single|multi",
+      "--project <path.hfproj.json>",
+      "--manifest <composition.hfcomp.json|studio-manifest.json>",
+      "--projects-dir <dir>",
+      "--assets-dir <dir>",
+      "--products <products.json>",
+      "--out <dir>",
+      "--emit-zip",
+      "--emit-preview-html",
+      "--allow-warnings"
+    ]
+  },
+  "serverEndpoints": {
+    "status": "GET /api/closed-loop/status",
+    "build": "POST /api/closed-loop/build",
+    "pullDrive": "POST /api/closed-loop/pull-drive",
+    "buildAndPublishDrive": "POST /api/closed-loop/build-and-publish-drive",
+    "livePreview": "GET /closed-loop-live/",
+    "optionalGuardHeader": "x-closed-loop-token"
+  },
+  "qaGates": {
+    "indexHtmlMaxBytes": 500000,
+    "driftTargets": {
+      "standardMaeMax": 10.0,
+      "standardEdgeCorrelationMin": 0.88,
+      "lightingShiftMaeMax": 18.0,
+      "lightingShiftEdgeCorrelationMin": 0.92,
+      "headlessAuditResolution": {
+        "16:9": [320, 180],
+        "9:16": [180, 320]
+      }
+    },
+    "zipExternalFileAttribute": "0x20",
+    "escapeClosingScriptTag": true
+  }
+}

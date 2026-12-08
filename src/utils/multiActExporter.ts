@@ -6,6 +6,7 @@ import {
   ensureDualAspectSets,
 } from './livingCatalog';
 import {
+  escapeInlineScriptContent,
   generateLivingCss,
   generateLivingJs,
   generateLivingNetlifyToml,
@@ -67,6 +68,7 @@ export interface MultiActFileMapResult {
   savedBytes: number;
   vaultManifestJson: string;
   studioManifestJson: string;
+  compositionJson: string;
 }
 
 export interface MultiActZipResult {
@@ -774,6 +776,23 @@ export function generateStudioManifestJson(config: MultiActCompositionConfig): s
   );
 }
 
+/**
+ * Emits a full canonical MultiActCompositionConfig payload (composition.hfcomp.json)
+ * so headless Agent VMs can rebuild the exact multi-act page without schema loss.
+ */
+export function generateCompositionJson(config: MultiActCompositionConfig): string {
+  return JSON.stringify(
+    {
+      schemaVersion: '4.1-closed-loop',
+      kind: 'multi-act-composition',
+      generatedAt: new Date().toISOString(),
+      composition: config,
+    },
+    null,
+    2
+  );
+}
+
 export async function buildMultiActFileMap(
   config: MultiActCompositionConfig,
   options?: MultiActBuildOptions
@@ -886,9 +905,14 @@ export async function buildMultiActFileMap(
   }
 
   const studioManifestJson = generateStudioManifestJson(config);
+  const compositionJson = generateCompositionJson(config);
   entries.push({
     path: 'data/studio-manifest.json',
     data: studioManifestJson,
+  });
+  entries.push({
+    path: 'data/composition.hfcomp.json',
+    data: compositionJson,
   });
 
   entries.push({ path: 'js/main.js', data: generateMultiActMainJs(config) });
@@ -897,7 +921,7 @@ export async function buildMultiActFileMap(
   entries.push({ path: '_redirects', data: generateLivingRedirects() });
   entries.push({
     path: 'INTEGRATION_README.md',
-    data: `# ${config.title} — Closed-Loop Multi-Act Bundle (AvESLuTion v4.1)\n\nActs: ${config.acts.length}${config.includeOrbitalVault ? ' + Orbital Product Vault' : ''}\nShared AudioBus: js/core/space-audio-bus.js\nClosed-Loop Data Feeds: data/vault-manifest.json, data/studio-manifest.json\nDeduplicated Sprites: ${deduplicatedSprites} (${savedBytes} bytes saved in assets/shared/)\nHeadless QA Mode: append ?qaMode=1 for deterministic single-frame visual inspection.\n\nDeploy directly to Netlify, GitHub Pages, or self-host via any static HTTP server / Agent VM.\n`,
+    data: `# ${config.title} — Closed-Loop Multi-Act Bundle (AvESLuTion v4.1)\n\nActs: ${config.acts.length}${config.includeOrbitalVault ? ' + Orbital Product Vault' : ''}\nShared AudioBus: js/core/space-audio-bus.js\nClosed-Loop Data Feeds: data/composition.hfcomp.json, data/vault-manifest.json, data/studio-manifest.json\nDeduplicated Sprites: ${deduplicatedSprites} (${savedBytes} bytes saved in assets/shared/)\nHeadless QA Mode: append ?qaMode=1 for deterministic single-frame visual inspection.\n\nDeploy directly to Netlify, GitHub Pages, or self-host via any static HTTP server / Agent VM.\n`,
   });
 
   return {
@@ -906,6 +930,7 @@ export async function buildMultiActFileMap(
     savedBytes,
     vaultManifestJson,
     studioManifestJson,
+    compositionJson,
   };
 }
 
@@ -1176,24 +1201,7 @@ if (vEl) { sections.push(vEl); const vm = mountVaultAct(vEl, sharedCtx); if (vm)
     ? `  <link rel="preload" as="image" href="${escapeHtml(firstLcp)}" fetchpriority="high" />\n`
     : '';
 
-  return `<!DOCTYPE html>
-<html lang="en">
-<head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>${escapeHtml(config.title)} — Live Preview</title>
-${lcpTag}  <style>
-${cssParts}
-  </style>
-</head>
-<body id="top">
-${generateShellNavMarkup(config)}
-  <main class="hf-page-main">
-${actSectionMarkup}
-${vaultMarkup}
-  </main>
-  <script type="module">
-${coreInline}
+  const inlineScript = escapeInlineScriptContent(`${coreInline}
 
 ${actMountFactories}
 
@@ -1224,9 +1232,93 @@ if (soundBtn) {
   });
 }
 
-window.AvEsLuTionPage = { audioBus, scrollDirector, inputRouter, instances: mounted };
+window.AvEsLuTionPage = { audioBus, scrollDirector, inputRouter, instances: mounted };`);
+
+  return `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>${escapeHtml(config.title)} — Live Preview</title>
+${lcpTag}  <style>
+${cssParts}
+  </style>
+</head>
+<body id="top">
+${generateShellNavMarkup(config)}
+  <main class="hf-page-main">
+${actSectionMarkup}
+${vaultMarkup}
+  </main>
+  <script type="module">
+${inlineScript}
   </script>
 </body>
 </html>
 `;
+}
+
+function bytesToDataUrl(src: string, bytes: Uint8Array): string {
+  const mime =
+    bytes[0] === 0x52 && bytes[1] === 0x49
+      ? 'image/webp'
+      : bytes[0] === 0x89 && bytes[1] === 0x50
+        ? 'image/png'
+        : bytes[0] === 0xff && bytes[1] === 0xd8
+          ? 'image/jpeg'
+          : /\.webp(\?|$)/i.test(src)
+            ? 'image/webp'
+            : 'image/png';
+  const b64 =
+    typeof Buffer !== 'undefined'
+      ? Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString('base64')
+      : (() => {
+          let bin = '';
+          for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+          return btoa(bin);
+        })();
+  return `data:${mime};base64,${b64}`;
+}
+
+/**
+ * Resolves all local asset paths into inline data URLs so headless CLI builds can emit
+ * a 100% self-contained single-file multi-act HTML preview.
+ */
+export async function buildMultiActOfflinePreviewHtml(
+  config: MultiActCompositionConfig,
+  resolveAsset: AssetResolver
+): Promise<string> {
+  const cloned = JSON.parse(JSON.stringify(config)) as MultiActCompositionConfig;
+  const inlineSrc = async (src: string | undefined): Promise<string | undefined> => {
+    if (!src) return src;
+    if (src.startsWith('data:')) return src;
+    const bytes = await resolveAsset(src);
+    return bytesToDataUrl(src, bytes);
+  };
+
+  for (const slot of cloned.acts) {
+    const sets = ensureDualAspectSets(slot.project);
+    for (const st of sets['16:9'].stages) {
+      st.imageSrc = await inlineSrc(st.imageSrc);
+    }
+    for (const st of sets['9:16'].stages) {
+      st.imageSrc = await inlineSrc(st.imageSrc);
+    }
+    slot.project.stages = sets['16:9'].stages;
+    slot.project.aspectSets = sets;
+    if (slot.project.mask.maskDataUrl) {
+      slot.project.mask.maskDataUrl = (await inlineSrc(slot.project.mask.maskDataUrl)) || '';
+    }
+    if (slot.project.fx.spriteEmitter?.sprites) {
+      for (const sp of slot.project.fx.spriteEmitter.sprites) {
+        if (sp.dataUrl) {
+          sp.dataUrl = (await inlineSrc(sp.dataUrl)) || sp.dataUrl;
+        }
+      }
+    }
+  }
+
+  return buildMultiActPreviewHtml(cloned, {
+    previewExpansion: cloned.orbitalVault.githubExpansion.previewExpansion,
+  });
 }
