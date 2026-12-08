@@ -92,6 +92,7 @@ export function LivingHyperframeStudio({
   const [activeStep, setActiveStep] = useState<GuidedStepId>(1);
   const [projectsDrawerOpen, setProjectsDrawerOpen] = useState(false);
   const [driveDrawerOpen, setDriveDrawerOpen] = useState(false);
+  const [driveLoginNonce, setDriveLoginNonce] = useState(0);
   const [driveUser, setDriveUser] = useState<GoogleAccountProfile | null>(null);
   const [driveToken, setDriveToken] = useState<string | null>(null);
   const [isGoogleSigningIn, setIsGoogleSigningIn] = useState(false);
@@ -130,8 +131,9 @@ export function LivingHyperframeStudio({
       const res = await googleSignIn();
       setDriveUser(res.profile);
       setDriveToken(res.accessToken);
+      setDriveLoginNonce((n) => n + 1);
       setDriveDrawerOpen(true);
-      notify(`Signed in as ${res.profile.displayName}. Google Drive sync is ready.`);
+      notify(`Signed in as ${res.profile.displayName}. Choose what you'd like to do.`);
     } catch (err) {
       notify(err instanceof Error ? err.message : 'Google sign-in failed.');
     } finally {
@@ -656,6 +658,12 @@ export function LivingHyperframeStudio({
         onSignOut={handleGoogleSignOut}
         onTokenExpired={handleDriveTokenExpired}
         activeProject={activeProject}
+        studioMode={studioMode}
+        loginSessionId={driveLoginNonce}
+        onGoToComposer={() => {
+          setDriveDrawerOpen(false);
+          onStudioModeChange('composer');
+        }}
         onLoadDriveProject={(loaded) => {
           handleCreateProject(loaded);
           goToStep(1);

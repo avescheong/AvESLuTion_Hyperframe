@@ -1,8 +1,10 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   Archive,
+  ArrowLeft,
   Check,
+  ChevronRight,
   Cloud,
   CloudDownload,
   CloudUpload,
@@ -12,6 +14,7 @@ import {
   Folder,
   FolderOpen,
   FolderPlus,
+  Layers,
   Link2,
   Loader2,
   LogOut,
@@ -19,7 +22,15 @@ import {
   RefreshCw,
   X,
 } from 'lucide-react';
-import type { LivingProject } from '../../types/livingHyperframe';
+import type { LivingProject, StudioMode } from '../../types/livingHyperframe';
+import {
+  DRIVE_SUBVIEW_TABS,
+  buildPostLoginActions,
+  getInitialDriveDrawerView,
+  resolvePostLoginAction,
+  type DriveDrawerView,
+  type PostLoginActionId,
+} from '../../utils/driveActionChooser';
 import { formatBytes, sanitizeSlug } from '../../utils/hyperframeMath';
 import type { GoogleAccountProfile } from '../../utils/googleDriveAuth';
 import {
@@ -151,6 +162,9 @@ interface GoogleDriveSyncDrawerProps {
   onSignOut: () => Promise<void>;
   onTokenExpired: () => void;
   activeProject: LivingProject;
+  studioMode: StudioMode;
+  loginSessionId: number;
+  onGoToComposer: () => void;
   onLoadDriveProject: (project: LivingProject) => void;
   onNotify: (msg: string) => void;
 }
@@ -165,9 +179,13 @@ export function GoogleDriveSyncDrawer({
   onSignOut,
   onTokenExpired,
   activeProject,
+  studioMode,
+  loginSessionId,
+  onGoToComposer,
   onLoadDriveProject,
   onNotify,
 }: GoogleDriveSyncDrawerProps) {
+  const [activeView, setActiveView] = useState<DriveDrawerView>(() => getInitialDriveDrawerView());
   const [selectedFolder, setSelectedFolder] = useState<SelectedDriveFolder | null>(() =>
     getSelectedDriveFolder()
   );
@@ -192,6 +210,46 @@ export function GoogleDriveSyncDrawer({
 
   const projectSlug = sanitizeSlug(activeProject.slug || activeProject.title) || 'hyperframe-project';
   const selectedCount = Object.values(selection).filter(Boolean).length;
+
+  const postLoginActions = useMemo(
+    () =>
+      buildPostLoginActions({
+        activeProjectTitle: activeProject.title,
+        selectedFolder,
+        studioMode,
+      }),
+    [activeProject.title, selectedFolder, studioMode]
+  );
+
+  // Always let the user choose what to do whenever they freshly log in or reopen the drawer
+  useEffect(() => {
+    if (open) {
+      setActiveView(getInitialDriveDrawerView());
+      setFolderTool('none');
+      setErrorText('');
+    }
+  }, [open, loginSessionId]);
+
+  useEffect(() => {
+    if (!accessToken) {
+      setActiveView(getInitialDriveDrawerView());
+    }
+  }, [accessToken]);
+
+  const handleChooseAction = useCallback(
+    (actionId: PostLoginActionId) => {
+      setErrorText('');
+      const resolved = resolvePostLoginAction(actionId);
+      if (resolved.type === 'view') {
+        setActiveView(resolved.view);
+      } else if (resolved.type === 'composer') {
+        onGoToComposer();
+      } else {
+        onClose();
+      }
+    },
+    [onGoToComposer, onClose]
+  );
 
   const handleDriveError = useCallback(
     (err: unknown, fallback: string) => {
@@ -606,6 +664,259 @@ export function GoogleDriveSyncDrawer({
   );
   const regularFiles = folderItems.filter((item) => item.mimeType !== DRIVE_FOLDER_MIME);
 
+  const renderFolderSelectorSection = (heading: string) => (
+    <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/60 p-4 space-y-3">
+      <div className="flex items-center justify-between gap-2">
+        <div className="min-w-0">
+          <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+            {heading}
+          </p>
+          <p className="text-sm font-bold text-slate-900 dark:text-white mt-0.5 truncate">
+            {selectedFolder ? selectedFolder.name : 'No folder chosen yet'}
+          </p>
+        </div>
+        {selectedFolder && (
+          <button
+            type="button"
+            onClick={() => refreshFolderContents(selectedFolder)}
+            disabled={loadingFiles}
+            aria-label="Refresh folder contents"
+            className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 shrink-0"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${loadingFiles ? 'animate-spin' : ''}`} />
+          </button>
+        )}
+      </div>
+
+      <div className="flex flex-wrap gap-2">
+        <button
+          type="button"
+          onClick={handleChooseFolderViaPicker}
+          disabled={Boolean(busyAction)}
+          className="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg bg-slate-900 dark:bg-blue-600 hover:bg-slate-800 dark:hover:bg-blue-500 text-white disabled:opacity-50"
+        >
+          {busyAction === 'picking-folder' ? (
+            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+          ) : (
+            <FolderOpen className="w-3.5 h-3.5" />
+          )}
+          <span>{selectedFolder ? 'Change Folder' : 'Choose Folder in Drive'}</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => setFolderTool((t) => (t === 'create' ? 'none' : 'create'))}
+          disabled={Boolean(busyAction)}
+          className="inline-flex items-center gap-1 px-2.5 py-2 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800"
+        >
+          <FolderPlus className="w-3.5 h-3.5" />
+          <span>New</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => setFolderTool((t) => (t === 'paste' ? 'none' : 'paste'))}
+          disabled={Boolean(busyAction)}
+          aria-label="Paste Google Drive folder link or ID"
+          className="inline-flex items-center gap-1 px-2.5 py-2 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800"
+        >
+          <Link2 className="w-3.5 h-3.5" />
+          <span>Link</span>
+        </button>
+      </div>
+
+      {!selectedFolder && (
+        <button
+          type="button"
+          onClick={handleUseDefaultFolder}
+          disabled={Boolean(busyAction)}
+          className="text-[11px] font-medium text-blue-600 dark:text-blue-400 hover:underline"
+        >
+          Or use default “{DRIVE_STUDIO_FOLDER_NAME}” folder
+        </button>
+      )}
+
+      {folderTool === 'create' && (
+        <div className="pt-1 flex items-center gap-2">
+          <input
+            type="text"
+            value={newFolderName}
+            onChange={(e) => setNewFolderName(e.target.value)}
+            placeholder={
+              selectedFolder
+                ? `New subfolder inside ${selectedFolder.name}...`
+                : 'New folder name in My Drive...'
+            }
+            aria-label="New Google Drive folder name"
+            className="flex-1 px-2.5 py-1.5 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+          />
+          <button
+            type="button"
+            onClick={handleCreateCustomFolder}
+            disabled={Boolean(busyAction)}
+            className="px-3 py-1.5 text-xs font-semibold rounded-lg bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-50"
+          >
+            Create
+          </button>
+        </div>
+      )}
+
+      {folderTool === 'paste' && (
+        <div className="pt-1 flex items-center gap-2">
+          <input
+            type="text"
+            value={pasteFolderInput}
+            onChange={(e) => setPasteFolderInput(e.target.value)}
+            placeholder="Paste Google Drive folder URL or ID..."
+            aria-label="Google Drive folder URL or ID"
+            className="flex-1 px-2.5 py-1.5 text-xs font-mono rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+          />
+          <button
+            type="button"
+            onClick={handlePasteFolderLink}
+            disabled={Boolean(busyAction)}
+            className="px-3 py-1.5 text-xs font-semibold rounded-lg bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-50"
+          >
+            Use
+          </button>
+        </div>
+      )}
+    </section>
+  );
+
+  const renderFolderContentsList = (emptyHint: string) => {
+    if (!selectedFolder) {
+      return (
+        <div className="rounded-xl border border-dashed border-slate-200 dark:border-slate-800 p-5 text-center space-y-1">
+          <p className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+            No folder selected to browse
+          </p>
+          <p className="text-[11px] text-slate-500 dark:text-slate-400">{emptyHint}</p>
+        </div>
+      );
+    }
+
+    if (loadingFiles) {
+      return (
+        <div className="rounded-xl border border-slate-200 dark:border-slate-800 p-5 flex items-center justify-center gap-2 text-xs text-slate-500">
+          <Loader2 className="w-4 h-4 animate-spin" />
+          <span>Loading “{selectedFolder.name}”...</span>
+        </div>
+      );
+    }
+
+    if (subfolders.length === 0 && regularFiles.length === 0) {
+      return (
+        <div className="rounded-xl border border-dashed border-slate-200 dark:border-slate-800 p-5 text-center space-y-1">
+          <p className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+            “{selectedFolder.name}” is empty
+          </p>
+          <p className="text-[11px] text-slate-500 dark:text-slate-400">
+            Save a project into this folder or choose a different Google Drive folder.
+          </p>
+        </div>
+      );
+    }
+
+    return (
+      <div className="space-y-2">
+        {subfolders.map((folder) => (
+          <div
+            key={folder.id}
+            className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/60 p-3 flex items-center justify-between gap-2"
+          >
+            <div className="flex items-center gap-2.5 min-w-0">
+              <Folder className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0" />
+              <div className="min-w-0">
+                <p className="text-xs font-semibold text-slate-900 dark:text-white truncate">
+                  {folder.name}
+                </p>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                  Folder
+                  {folder.modifiedTime
+                    ? ` · ${new Date(folder.modifiedTime).toLocaleDateString()}`
+                    : ''}
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center gap-1 shrink-0">
+              <button
+                type="button"
+                onClick={() => handleBrowseOrLoadSubfolder(folder, 'browse')}
+                disabled={Boolean(busyAction)}
+                className="px-2 py-1 text-[11px] font-medium rounded-md border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800"
+              >
+                Open
+              </button>
+              <button
+                type="button"
+                onClick={() => handleBrowseOrLoadSubfolder(folder, 'load')}
+                disabled={Boolean(busyAction)}
+                title="Load if this folder contains project.hfproj.json"
+                className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold rounded-md bg-slate-900 dark:bg-blue-600 text-white hover:bg-slate-800 dark:hover:bg-blue-500 disabled:opacity-50"
+              >
+                {busyAction === `load-folder:${folder.id}` ? (
+                  <Loader2 className="w-3 h-3 animate-spin" />
+                ) : (
+                  <Check className="w-3 h-3" />
+                )}
+                <span>Load</span>
+              </button>
+            </div>
+          </div>
+        ))}
+
+        {regularFiles.map((file) => (
+          <div
+            key={file.id}
+            className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/60 p-3 flex items-center justify-between gap-2.5"
+          >
+            <div className="flex items-start gap-2.5 min-w-0">
+              <FileJson className="w-4 h-4 text-cyan-600 dark:text-cyan-400 shrink-0 mt-0.5" />
+              <div className="min-w-0">
+                <p className="text-xs font-semibold text-slate-900 dark:text-white truncate">
+                  {file.name}
+                </p>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+                  {formatBytes(file.sizeBytes)}
+                  {file.modifiedTime
+                    ? ` · ${new Date(file.modifiedTime).toLocaleDateString()}`
+                    : ''}
+                </p>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-1 shrink-0">
+              {file.kind === 'project' && (
+                <button
+                  type="button"
+                  onClick={() => handleLoadProjectFile(file)}
+                  disabled={Boolean(busyAction)}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold rounded-md bg-slate-900 dark:bg-blue-600 text-white hover:bg-slate-800 dark:hover:bg-blue-500 disabled:opacity-50"
+                >
+                  {busyAction === `load:${file.id}` ? (
+                    <Loader2 className="w-3 h-3 animate-spin" />
+                  ) : (
+                    <CloudDownload className="w-3 h-3" />
+                  )}
+                  <span>Load</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => handleRequestArchiveFile(file)}
+                disabled={Boolean(busyAction)}
+                aria-label={`Archive ${file.name} to ${DRIVE_SUBFOLDERS.archive}`}
+                title={`Move to ${DRIVE_SUBFOLDERS.archive}`}
+                className="p-1.5 rounded-md text-slate-400 hover:text-amber-600 hover:bg-amber-50 dark:hover:bg-amber-950/50 disabled:opacity-40"
+              >
+                <Archive className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </div>
+        ))}
+      </div>
+    );
+  };
+
   return (
     <div
       className="fixed inset-0 z-50 flex justify-end bg-slate-950/55 backdrop-blur-xs"
@@ -628,7 +939,15 @@ export function GoogleDriveSyncDrawer({
                 Google Drive
               </h2>
               <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
-                {selectedFolder ? `Folder: ${selectedFolder.name}` : 'Choose any folder & files'}
+                {!user || !accessToken
+                  ? 'Sign in and choose what to do'
+                  : activeView === 'choose'
+                    ? selectedFolder
+                      ? `Connected · ${selectedFolder.name}`
+                      : 'Signed in · Choose an action below'
+                    : selectedFolder
+                      ? `Folder: ${selectedFolder.name}`
+                      : 'Choose any folder & files'}
               </p>
             </div>
           </div>
@@ -654,8 +973,8 @@ export function GoogleDriveSyncDrawer({
                 </h3>
                 <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
                   {user
-                    ? 'For your security, Drive sessions stay in memory only and reset on reload. Sign in again to choose your folder and files.'
-                    : 'Sign in to pick any Google Drive folder you want, choose exactly which project files or exports to save, or open existing Hyperframe projects from anywhere in your Drive.'}
+                    ? 'For your security, Drive sessions stay in memory only and reset on reload. Sign in again, then choose what you want to do.'
+                    : 'Sign in first, then choose what you want to do — save your current project, open an existing file from Drive, manage folders, or keep working in Studio.'}
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-2.5">
@@ -718,381 +1037,328 @@ export function GoogleDriveSyncDrawer({
                 </button>
               </div>
 
-              {/* STEP 1: CHOOSE WHERE */}
-              <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/60 p-4 space-y-3">
-                <div className="flex items-center justify-between gap-2">
-                  <div>
-                    <p className="text-[10px] font-mono uppercase tracking-wider text-blue-600 dark:text-blue-400">
-                      1. Choose Where
-                    </p>
-                    <p className="text-sm font-bold text-slate-900 dark:text-white mt-0.5 truncate">
-                      {selectedFolder ? selectedFolder.name : 'No folder chosen yet'}
-                    </p>
-                  </div>
-                  {selectedFolder && (
-                    <button
-                      type="button"
-                      onClick={() => refreshFolderContents(selectedFolder)}
-                      disabled={loadingFiles}
-                      aria-label="Refresh folder contents"
-                      className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800"
-                    >
-                      <RefreshCw className={`w-3.5 h-3.5 ${loadingFiles ? 'animate-spin' : ''}`} />
-                    </button>
-                  )}
-                </div>
-
-                <div className="flex flex-wrap gap-2">
-                  <button
-                    type="button"
-                    onClick={handleChooseFolderViaPicker}
-                    disabled={Boolean(busyAction)}
-                    className="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg bg-slate-900 dark:bg-blue-600 hover:bg-slate-800 dark:hover:bg-blue-500 text-white disabled:opacity-50"
-                  >
-                    {busyAction === 'picking-folder' ? (
-                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                    ) : (
-                      <FolderOpen className="w-3.5 h-3.5" />
-                    )}
-                    <span>{selectedFolder ? 'Change Folder' : 'Choose Folder in Drive'}</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setFolderTool((t) => (t === 'create' ? 'none' : 'create'))}
-                    disabled={Boolean(busyAction)}
-                    className="inline-flex items-center gap-1 px-2.5 py-2 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800"
-                  >
-                    <FolderPlus className="w-3.5 h-3.5" />
-                    <span>New</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setFolderTool((t) => (t === 'paste' ? 'none' : 'paste'))}
-                    disabled={Boolean(busyAction)}
-                    aria-label="Paste Google Drive folder link or ID"
-                    className="inline-flex items-center gap-1 px-2.5 py-2 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800"
-                  >
-                    <Link2 className="w-3.5 h-3.5" />
-                    <span>Link</span>
-                  </button>
-                </div>
-
-                {!selectedFolder && (
-                  <button
-                    type="button"
-                    onClick={handleUseDefaultFolder}
-                    disabled={Boolean(busyAction)}
-                    className="text-[11px] font-medium text-blue-600 dark:text-blue-400 hover:underline"
-                  >
-                    Or use default “{DRIVE_STUDIO_FOLDER_NAME}” folder
-                  </button>
-                )}
-
-                {folderTool === 'create' && (
-                  <div className="pt-1 flex items-center gap-2">
-                    <input
-                      type="text"
-                      value={newFolderName}
-                      onChange={(e) => setNewFolderName(e.target.value)}
-                      placeholder={
-                        selectedFolder
-                          ? `New subfolder inside ${selectedFolder.name}...`
-                          : 'New folder name in My Drive...'
-                      }
-                      aria-label="New Google Drive folder name"
-                      className="flex-1 px-2.5 py-1.5 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
-                    />
-                    <button
-                      type="button"
-                      onClick={handleCreateCustomFolder}
-                      disabled={Boolean(busyAction)}
-                      className="px-3 py-1.5 text-xs font-semibold rounded-lg bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-50"
-                    >
-                      Create
-                    </button>
-                  </div>
-                )}
-
-                {folderTool === 'paste' && (
-                  <div className="pt-1 flex items-center gap-2">
-                    <input
-                      type="text"
-                      value={pasteFolderInput}
-                      onChange={(e) => setPasteFolderInput(e.target.value)}
-                      placeholder="Paste Google Drive folder URL or ID..."
-                      aria-label="Google Drive folder URL or ID"
-                      className="flex-1 px-2.5 py-1.5 text-xs font-mono rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
-                    />
-                    <button
-                      type="button"
-                      onClick={handlePasteFolderLink}
-                      disabled={Boolean(busyAction)}
-                      className="px-3 py-1.5 text-xs font-semibold rounded-lg bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-50"
-                    >
-                      Use
-                    </button>
-                  </div>
-                )}
-              </section>
-
-              {/* STEP 2: CHOOSE WHAT TO SAVE */}
-              <section className="rounded-xl border border-blue-200 dark:border-blue-900/70 bg-blue-50/60 dark:bg-blue-950/20 p-4 space-y-3">
-                <div>
-                  <p className="text-[10px] font-mono uppercase tracking-wider text-blue-700 dark:text-blue-400">
-                    2. Choose What to Save · {activeProject.title}
-                  </p>
-                  <p className="text-[11px] text-slate-600 dark:text-slate-400 mt-0.5">
-                    Pick the exact files you want to upload into your chosen folder.
-                  </p>
-                </div>
-
-                <div className="space-y-2">
-                  <label className="flex items-start gap-2.5 p-2.5 rounded-lg border border-slate-200/80 dark:border-slate-800 bg-white/90 dark:bg-slate-900/70 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={selection.projectJson}
-                      onChange={(e) =>
-                        setSelection((s) => ({ ...s, projectJson: e.target.checked }))
-                      }
-                      className="mt-0.5 h-4 w-4 rounded border-slate-300 text-blue-600"
-                    />
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-900 dark:text-white">
-                        <FileJson className="w-3.5 h-3.5 text-cyan-600 shrink-0" />
-                        <span>Project Backup (.hfproj.json)</span>
-                      </div>
-                      <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                        Editable Studio project file you can reload on any device.
-                      </p>
-                    </div>
-                  </label>
-
-                  <label className="flex items-start gap-2.5 p-2.5 rounded-lg border border-slate-200/80 dark:border-slate-800 bg-white/90 dark:bg-slate-900/70 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={selection.externalizedFolder}
-                      onChange={(e) =>
-                        setSelection((s) => ({ ...s, externalizedFolder: e.target.checked }))
-                      }
-                      className="mt-0.5 h-4 w-4 rounded border-slate-300 text-blue-600"
-                    />
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-900 dark:text-white">
-                        <Package className="w-3.5 h-3.5 text-blue-600 shrink-0" />
-                        <span>Binary Assets Folder ({projectSlug}/)</span>
-                      </div>
-                      <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                        Separate WebP/PNG plates, mask &amp; lean JSON for external tools or VMs.
-                      </p>
-                    </div>
-                  </label>
-
-                  <label className="flex items-start gap-2.5 p-2.5 rounded-lg border border-slate-200/80 dark:border-slate-800 bg-white/90 dark:bg-slate-900/70 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={selection.netlifyZip}
-                      onChange={(e) =>
-                        setSelection((s) => ({ ...s, netlifyZip: e.target.checked }))
-                      }
-                      className="mt-0.5 h-4 w-4 rounded border-slate-300 text-blue-600"
-                    />
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-900 dark:text-white">
-                        <FileArchive className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                        <span>Netlify Website ZIP (.zip)</span>
-                      </div>
-                      <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                        Production split-asset website bundle ready to deploy.
-                      </p>
-                    </div>
-                  </label>
-
-                  <label className="flex items-start gap-2.5 p-2.5 rounded-lg border border-slate-200/80 dark:border-slate-800 bg-white/90 dark:bg-slate-900/70 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={selection.previewHtml}
-                      onChange={(e) =>
-                        setSelection((s) => ({ ...s, previewHtml: e.target.checked }))
-                      }
-                      className="mt-0.5 h-4 w-4 rounded border-slate-300 text-blue-600"
-                    />
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-900 dark:text-white">
-                        <FileCode2 className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
-                        <span>Offline Preview HTML (.html)</span>
-                      </div>
-                      <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                        Single self-contained HTML file that opens offline in any browser.
-                      </p>
-                    </div>
-                  </label>
-                </div>
-
-                <button
-                  type="button"
-                  onClick={handleRequestSaveSelected}
-                  disabled={Boolean(busyAction) || selectedCount === 0}
-                  className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2.5 text-xs font-semibold rounded-lg bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white"
-                >
-                  {busyAction === 'save-selected' || busyAction === 'checking-save' ? (
-                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                  ) : (
-                    <CloudUpload className="w-3.5 h-3.5" />
-                  )}
-                  <span>
-                    {selectedCount === 0
-                      ? 'Select at least one item'
-                      : selectedFolder
-                        ? `Save ${selectedCount} Item${selectedCount > 1 ? 's' : ''} to "${selectedFolder.name}"`
-                        : `Choose Folder & Save ${selectedCount} Item${selectedCount > 1 ? 's' : ''}`}
-                  </span>
-                </button>
-              </section>
-
-              {/* STEP 3: OPEN ANYTHING OR BROWSE CHOSEN FOLDER */}
-              <section className="space-y-3">
-                <div className="flex items-center justify-between gap-2">
-                  <h3 className="text-[10px] font-mono uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                    3. Open From Google Drive
-                  </h3>
-                  <button
-                    type="button"
-                    onClick={handleOpenAnyFromDrive}
-                    disabled={Boolean(busyAction)}
-                    className="inline-flex items-center gap-1 text-xs font-semibold text-blue-600 dark:text-blue-400 hover:underline disabled:opacity-50"
-                  >
-                    {busyAction === 'picking-file' ? (
-                      <Loader2 className="w-3 h-3 animate-spin" />
-                    ) : (
-                      <CloudDownload className="w-3.5 h-3.5" />
-                    )}
-                    <span>Pick Any File in Drive</span>
-                  </button>
-                </div>
-
-                {!selectedFolder ? (
-                  <div className="rounded-xl border border-dashed border-slate-200 dark:border-slate-800 p-5 text-center space-y-1">
-                    <p className="text-xs font-semibold text-slate-700 dark:text-slate-300">
-                      No folder selected to browse
-                    </p>
-                    <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                      Choose a folder above to see its contents, or click “Pick Any File in Drive”.
+              {activeView === 'choose' ? (
+                /* POST-LOGIN ACTION CHOOSER */
+                <section aria-label="Choose what to do with Google Drive" className="space-y-4">
+                  <div className="space-y-1">
+                    <h3 className="font-display text-base font-bold text-slate-900 dark:text-white">
+                      What would you like to do?
+                    </h3>
+                    <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
+                      Your Google account is connected. Nothing is uploaded or changed until you
+                      pick an action and confirm.
                     </p>
                   </div>
-                ) : loadingFiles ? (
-                  <div className="rounded-xl border border-slate-200 dark:border-slate-800 p-5 flex items-center justify-center gap-2 text-xs text-slate-500">
-                    <Loader2 className="w-4 h-4 animate-spin" />
-                    <span>Loading “{selectedFolder.name}”...</span>
-                  </div>
-                ) : subfolders.length === 0 && regularFiles.length === 0 ? (
-                  <div className="rounded-xl border border-dashed border-slate-200 dark:border-slate-800 p-5 text-center space-y-1">
-                    <p className="text-xs font-semibold text-slate-700 dark:text-slate-300">
-                      “{selectedFolder.name}” is empty
-                    </p>
-                    <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                      Save your selected items above or pick a different Drive folder.
-                    </p>
-                  </div>
-                ) : (
-                  <div className="space-y-2">
-                    {subfolders.map((folder) => (
-                      <div
-                        key={folder.id}
-                        className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/60 p-3 flex items-center justify-between gap-2"
-                      >
-                        <div className="flex items-center gap-2.5 min-w-0">
-                          <Folder className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0" />
-                          <div className="min-w-0">
-                            <p className="text-xs font-semibold text-slate-900 dark:text-white truncate">
-                              {folder.name}
-                            </p>
-                            <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                              Folder
-                              {folder.modifiedTime
-                                ? ` · ${new Date(folder.modifiedTime).toLocaleDateString()}`
-                                : ''}
-                            </p>
+
+                  <div className="space-y-2.5">
+                    {postLoginActions.map((option) => {
+                      const Icon =
+                        option.id === 'save'
+                          ? CloudUpload
+                          : option.id === 'open'
+                            ? CloudDownload
+                            : option.id === 'browse'
+                              ? FolderOpen
+                              : Layers;
+
+                      return (
+                        <button
+                          key={option.id}
+                          type="button"
+                          onClick={() => handleChooseAction(option.id)}
+                          className={`w-full text-left rounded-xl border p-3.5 transition-colors flex items-start gap-3 group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 ${
+                            option.primary
+                              ? 'border-blue-200 dark:border-blue-800/80 bg-blue-50/50 dark:bg-blue-950/25 hover:bg-blue-50 dark:hover:bg-blue-950/40'
+                              : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/60 hover:bg-slate-50 dark:hover:bg-slate-800/70'
+                          }`}
+                        >
+                          <div
+                            className={`w-9 h-9 rounded-lg flex items-center justify-center shrink-0 mt-0.5 ${
+                              option.primary
+                                ? 'bg-blue-600 text-white'
+                                : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200'
+                            }`}
+                          >
+                            <Icon className="w-4 h-4" />
                           </div>
-                        </div>
-                        <div className="flex items-center gap-1 shrink-0">
-                          <button
-                            type="button"
-                            onClick={() => handleBrowseOrLoadSubfolder(folder, 'browse')}
-                            disabled={Boolean(busyAction)}
-                            className="px-2 py-1 text-[11px] font-medium rounded-md border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800"
-                          >
-                            Open
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => handleBrowseOrLoadSubfolder(folder, 'load')}
-                            disabled={Boolean(busyAction)}
-                            title="Load if this folder contains project.hfproj.json"
-                            className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold rounded-md bg-slate-900 dark:bg-blue-600 text-white hover:bg-slate-800 dark:hover:bg-blue-500 disabled:opacity-50"
-                          >
-                            {busyAction === `load-folder:${folder.id}` ? (
-                              <Loader2 className="w-3 h-3 animate-spin" />
-                            ) : (
-                              <Check className="w-3 h-3" />
+                          <div className="min-w-0 flex-1 space-y-1">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="text-xs font-bold text-slate-900 dark:text-white">
+                                {option.title}
+                              </span>
+                              <ChevronRight className="w-4 h-4 text-slate-400 group-hover:text-slate-700 dark:group-hover:text-slate-200 shrink-0 transition-transform group-hover:translate-x-0.5" />
+                            </div>
+                            <p className="text-[11px] text-slate-600 dark:text-slate-400 leading-relaxed">
+                              {option.description}
+                            </p>
+                            {option.meta && (
+                              <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400 truncate">
+                                {option.meta}
+                              </p>
                             )}
-                            <span>Load</span>
-                          </button>
-                        </div>
-                      </div>
-                    ))}
-
-                    {regularFiles.map((file) => (
-                      <div
-                        key={file.id}
-                        className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/60 p-3 flex items-center justify-between gap-2.5"
-                      >
-                        <div className="flex items-start gap-2.5 min-w-0">
-                          <FileJson className="w-4 h-4 text-cyan-600 dark:text-cyan-400 shrink-0 mt-0.5" />
-                          <div className="min-w-0">
-                            <p className="text-xs font-semibold text-slate-900 dark:text-white truncate">
-                              {file.name}
-                            </p>
-                            <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                              {formatBytes(file.sizeBytes)}
-                              {file.modifiedTime
-                                ? ` · ${new Date(file.modifiedTime).toLocaleDateString()}`
-                                : ''}
-                            </p>
                           </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <div className="pt-1">
+                    <button
+                      type="button"
+                      onClick={() => handleChooseAction('continue')}
+                      className="w-full py-2.5 px-3 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-900 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
+                    >
+                      Just keep working in Studio
+                    </button>
+                  </div>
+                </section>
+              ) : (
+                <>
+                  {/* Sub-view Navigation Header */}
+                  <div className="flex items-center justify-between gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setActiveView('choose');
+                        setFolderTool('none');
+                        setErrorText('');
+                      }}
+                      className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white transition-colors rounded-md py-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
+                    >
+                      <ArrowLeft className="w-3.5 h-3.5" />
+                      <span>All options</span>
+                    </button>
+
+                    <div
+                      role="tablist"
+                      aria-label="Google Drive task"
+                      className="inline-flex items-center rounded-lg bg-slate-100 dark:bg-slate-900 p-0.5 border border-slate-200 dark:border-slate-800"
+                    >
+                      {DRIVE_SUBVIEW_TABS.map((tab) => {
+                        const isSelected = activeView === tab.id;
+                        return (
+                          <button
+                            key={tab.id}
+                            type="button"
+                            role="tab"
+                            aria-selected={isSelected}
+                            onClick={() => {
+                              setActiveView(tab.id);
+                              setErrorText('');
+                            }}
+                            className={`px-2.5 py-1 text-[11px] font-medium rounded-md transition-colors whitespace-nowrap ${
+                              isSelected
+                                ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-xs'
+                                : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                            }`}
+                          >
+                            {tab.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* SAVE VIEW */}
+                  {activeView === 'save' && (
+                    <div className="space-y-4">
+                      {renderFolderSelectorSection('Destination folder')}
+
+                      <section className="rounded-xl border border-blue-200 dark:border-blue-900/70 bg-blue-50/50 dark:bg-blue-950/20 p-4 space-y-3">
+                        <div>
+                          <p className="text-xs font-bold text-slate-900 dark:text-white">
+                            Choose what to save · {activeProject.title}
+                          </p>
+                          <p className="text-[11px] text-slate-600 dark:text-slate-400 mt-0.5">
+                            Pick the exact files you want to upload into your chosen folder.
+                          </p>
                         </div>
 
-                        <div className="flex items-center gap-1 shrink-0">
-                          {file.kind === 'project' && (
-                            <button
-                              type="button"
-                              onClick={() => handleLoadProjectFile(file)}
-                              disabled={Boolean(busyAction)}
-                              className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold rounded-md bg-slate-900 dark:bg-blue-600 text-white hover:bg-slate-800 dark:hover:bg-blue-500 disabled:opacity-50"
-                            >
-                              {busyAction === `load:${file.id}` ? (
-                                <Loader2 className="w-3 h-3 animate-spin" />
-                              ) : (
-                                <CloudDownload className="w-3 h-3" />
-                              )}
-                              <span>Load</span>
-                            </button>
+                        <div className="space-y-2">
+                          <label className="flex items-start gap-2.5 p-2.5 rounded-lg border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900/70 cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={selection.projectJson}
+                              onChange={(e) =>
+                                setSelection((s) => ({ ...s, projectJson: e.target.checked }))
+                              }
+                              className="mt-0.5 h-4 w-4 rounded border-slate-300 text-blue-600"
+                            />
+                            <div className="min-w-0 flex-1">
+                              <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-900 dark:text-white">
+                                <FileJson className="w-3.5 h-3.5 text-cyan-600 shrink-0" />
+                                <span>Project Backup (.hfproj.json)</span>
+                              </div>
+                              <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                                Editable Studio project file you can reload on any device.
+                              </p>
+                            </div>
+                          </label>
+
+                          <label className="flex items-start gap-2.5 p-2.5 rounded-lg border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900/70 cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={selection.externalizedFolder}
+                              onChange={(e) =>
+                                setSelection((s) => ({
+                                  ...s,
+                                  externalizedFolder: e.target.checked,
+                                }))
+                              }
+                              className="mt-0.5 h-4 w-4 rounded border-slate-300 text-blue-600"
+                            />
+                            <div className="min-w-0 flex-1">
+                              <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-900 dark:text-white">
+                                <Package className="w-3.5 h-3.5 text-blue-600 shrink-0" />
+                                <span>Binary Assets Folder ({projectSlug}/)</span>
+                              </div>
+                              <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                                Separate WebP/PNG plates, mask &amp; lean JSON for external tools or
+                                VMs.
+                              </p>
+                            </div>
+                          </label>
+
+                          <label className="flex items-start gap-2.5 p-2.5 rounded-lg border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900/70 cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={selection.netlifyZip}
+                              onChange={(e) =>
+                                setSelection((s) => ({ ...s, netlifyZip: e.target.checked }))
+                              }
+                              className="mt-0.5 h-4 w-4 rounded border-slate-300 text-blue-600"
+                            />
+                            <div className="min-w-0 flex-1">
+                              <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-900 dark:text-white">
+                                <FileArchive className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                                <span>Netlify Website ZIP (.zip)</span>
+                              </div>
+                              <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                                Production split-asset website bundle ready to deploy.
+                              </p>
+                            </div>
+                          </label>
+
+                          <label className="flex items-start gap-2.5 p-2.5 rounded-lg border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900/70 cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={selection.previewHtml}
+                              onChange={(e) =>
+                                setSelection((s) => ({ ...s, previewHtml: e.target.checked }))
+                              }
+                              className="mt-0.5 h-4 w-4 rounded border-slate-300 text-blue-600"
+                            />
+                            <div className="min-w-0 flex-1">
+                              <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-900 dark:text-white">
+                                <FileCode2 className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
+                                <span>Offline Preview HTML (.html)</span>
+                              </div>
+                              <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                                Single self-contained HTML file that opens offline in any browser.
+                              </p>
+                            </div>
+                          </label>
+                        </div>
+
+                        <button
+                          type="button"
+                          onClick={handleRequestSaveSelected}
+                          disabled={Boolean(busyAction) || selectedCount === 0}
+                          className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2.5 text-xs font-semibold rounded-lg bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white"
+                        >
+                          {busyAction === 'save-selected' || busyAction === 'checking-save' ? (
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          ) : (
+                            <CloudUpload className="w-3.5 h-3.5" />
                           )}
+                          <span>
+                            {selectedCount === 0
+                              ? 'Select at least one item'
+                              : selectedFolder
+                                ? `Save ${selectedCount} Item${selectedCount > 1 ? 's' : ''} to "${selectedFolder.name}"`
+                                : `Choose Folder & Save ${selectedCount} Item${selectedCount > 1 ? 's' : ''}`}
+                          </span>
+                        </button>
+                      </section>
+                    </div>
+                  )}
+
+                  {/* OPEN VIEW */}
+                  {activeView === 'open' && (
+                    <div className="space-y-4">
+                      <section className="rounded-xl border border-blue-200 dark:border-blue-900/70 bg-blue-50/50 dark:bg-blue-950/20 p-4 space-y-3">
+                        <div className="space-y-1">
+                          <h3 className="text-xs font-bold text-slate-900 dark:text-white">
+                            Open from anywhere in Google Drive
+                          </h3>
+                          <p className="text-[11px] text-slate-600 dark:text-slate-400 leading-relaxed">
+                            Pick any .hfproj.json backup file or an externalized project folder to
+                            load it directly into Studio.
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={handleOpenAnyFromDrive}
+                          disabled={Boolean(busyAction)}
+                          className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2.5 text-xs font-semibold rounded-lg bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white"
+                        >
+                          {busyAction === 'picking-file' ? (
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          ) : (
+                            <CloudDownload className="w-3.5 h-3.5" />
+                          )}
+                          <span>Pick File or Folder in Google Drive</span>
+                        </button>
+                      </section>
+
+                      <section className="space-y-3">
+                        <div className="flex items-center justify-between gap-2">
+                          <h3 className="text-xs font-bold text-slate-900 dark:text-white">
+                            {selectedFolder
+                              ? `Items in "${selectedFolder.name}"`
+                              : 'Browse a folder to load'}
+                          </h3>
                           <button
                             type="button"
-                            onClick={() => handleRequestArchiveFile(file)}
+                            onClick={handleChooseFolderViaPicker}
                             disabled={Boolean(busyAction)}
-                            aria-label={`Archive ${file.name} to ${DRIVE_SUBFOLDERS.archive}`}
-                            title={`Move to ${DRIVE_SUBFOLDERS.archive}`}
-                            className="p-1.5 rounded-md text-slate-400 hover:text-amber-600 hover:bg-amber-50 dark:hover:bg-amber-950/50 disabled:opacity-40"
+                            className="text-xs font-semibold text-blue-600 dark:text-blue-400 hover:underline disabled:opacity-50"
                           >
-                            <Archive className="w-3.5 h-3.5" />
+                            {selectedFolder ? 'Change folder' : 'Choose folder'}
                           </button>
                         </div>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </section>
+                        {renderFolderContentsList(
+                          'Click "Pick File or Folder in Google Drive" above, or choose a folder to browse its saved projects.'
+                        )}
+                      </section>
+                    </div>
+                  )}
+
+                  {/* BROWSE / FOLDERS VIEW */}
+                  {activeView === 'browse' && (
+                    <div className="space-y-4">
+                      {renderFolderSelectorSection('Active Google Drive folder')}
+
+                      <section className="space-y-3">
+                        <div className="flex items-center justify-between gap-2">
+                          <h3 className="text-xs font-bold text-slate-900 dark:text-white">
+                            Folder contents
+                          </h3>
+                          {selectedFolder && (
+                            <span className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+                              {subfolders.length + regularFiles.length} item
+                              {subfolders.length + regularFiles.length === 1 ? '' : 's'}
+                            </span>
+                          )}
+                        </div>
+                        {renderFolderContentsList(
+                          'Choose a folder above, create a new one, or paste a Google Drive folder link to inspect its contents.'
+                        )}
+                      </section>
+                    </div>
+                  )}
+                </>
+              )}
             </>
           )}
 
