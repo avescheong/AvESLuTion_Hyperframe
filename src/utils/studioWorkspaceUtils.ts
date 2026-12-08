@@ -1,0 +1,147 @@
+import type { GuidedStepId, LivingProject } from '../types/livingHyperframe';
+import { sanitizeSlug } from './hyperframeMath';
+
+export const MAX_PROJECT_HISTORY = 25;
+const LAST_STEPS_STORAGE_KEY = 'aveslution_hf_v3_last_steps';
+
+export interface ProjectHistoryState<T> {
+  past: T[];
+  future: T[];
+}
+
+export function createEmptyHistory<T>(): ProjectHistoryState<T> {
+  return { past: [], future: [] };
+}
+
+export function pushHistorySnapshot<T>(
+  history: ProjectHistoryState<T>,
+  snapshot: T,
+  maxSize: number = MAX_PROJECT_HISTORY
+): ProjectHistoryState<T> {
+  const safeMax = Math.max(1, maxSize);
+  const nextPast = [...history.past, snapshot];
+  return {
+    past: nextPast.length > safeMax ? nextPast.slice(nextPast.length - safeMax) : nextPast,
+    future: [],
+  };
+}
+
+export function popUndo<T>(
+  history: ProjectHistoryState<T>,
+  current: T,
+  maxSize: number = MAX_PROJECT_HISTORY
+): { snapshot: T; nextHistory: ProjectHistoryState<T> } | null {
+  if (history.past.length === 0) return null;
+  const snapshot = history.past[history.past.length - 1];
+  const nextPast = history.past.slice(0, -1);
+  const nextFuture = [current, ...history.future].slice(0, Math.max(1, maxSize));
+  return {
+    snapshot,
+    nextHistory: { past: nextPast, future: nextFuture },
+  };
+}
+
+export function popRedo<T>(
+  history: ProjectHistoryState<T>,
+  current: T,
+  maxSize: number = MAX_PROJECT_HISTORY
+): { snapshot: T; nextHistory: ProjectHistoryState<T> } | null {
+  if (history.future.length === 0) return null;
+  const snapshot = history.future[0];
+  const nextFuture = history.future.slice(1);
+  const nextPast = [...history.past, current].slice(-Math.max(1, maxSize));
+  return {
+    snapshot,
+    nextHistory: { past: nextPast, future: nextFuture },
+  };
+}
+
+export function cloneProjectSnapshot(project: LivingProject): LivingProject {
+  try {
+    return structuredClone(project);
+  } catch {
+    return JSON.parse(JSON.stringify(project)) as LivingProject;
+  }
+}
+
+export function normalizeProjectTitle(
+  rawTitle: string,
+  fallbackTitle: string
+): { title: string; slug: string } {
+  const clean = rawTitle.trim().replace(/\s+/g, ' ');
+  const title = clean || fallbackTitle.trim() || 'Untitled Project';
+  const slug = sanitizeSlug(title) || 'hyperframe-project';
+  return { title, slug };
+}
+
+export function filterProjectsByQuery(
+  projects: LivingProject[],
+  query: string
+): LivingProject[] {
+  const q = query.trim().toLowerCase();
+  if (!q) return projects;
+  return projects.filter((proj) => {
+    const haystack = [proj.title, proj.slug, proj.niche, proj.conceptSummary]
+      .filter(Boolean)
+      .join(' ')
+      .toLowerCase();
+    return haystack.includes(q);
+  });
+}
+
+function isValidStepId(value: unknown): value is GuidedStepId {
+  return (
+    typeof value === 'number' &&
+    Number.isInteger(value) &&
+    value >= 1 &&
+    value <= 8
+  );
+}
+
+export function getSavedStepForProject(
+  projectId: string,
+  storage?: Pick<Storage, 'getItem'> | null
+): GuidedStepId {
+  try {
+    const store = storage ?? (typeof window !== 'undefined' ? window.localStorage : null);
+    if (!store) return 1;
+    const raw = store.getItem(LAST_STEPS_STORAGE_KEY);
+    if (!raw) return 1;
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    const candidate = parsed?.[projectId];
+    return isValidStepId(candidate) ? candidate : 1;
+  } catch {
+    return 1;
+  }
+}
+
+export function saveStepForProject(
+  projectId: string,
+  step: GuidedStepId,
+  storage?: Pick<Storage, 'getItem' | 'setItem'> | null
+): void {
+  if (!projectId || !isValidStepId(step)) return;
+  try {
+    const store = storage ?? (typeof window !== 'undefined' ? window.localStorage : null);
+    if (!store) return;
+    let map: Record<string, GuidedStepId> = {};
+    const raw = store.getItem(LAST_STEPS_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        map = { ...(parsed as Record<string, GuidedStepId>) };
+      }
+    }
+    map[projectId] = step;
+    // Keep the stored map compact (last 40 project entries)
+    const keys = Object.keys(map);
+    if (keys.length > 40) {
+      for (const oldKey of keys.slice(0, keys.length - 40)) {
+        delete map[oldKey];
+      }
+    }
+    store.setItem(LAST_STEPS_STORAGE_KEY, JSON.stringify(map));
+  } catch {
+    // ignore storage quota errors
+  }
+}

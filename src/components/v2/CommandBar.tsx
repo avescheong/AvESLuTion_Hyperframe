@@ -1,12 +1,15 @@
-import React from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Check,
   Cloud,
   Download,
   FolderOpen,
   Moon,
+  Pencil,
+  Redo2,
   Sparkles,
   Sun,
+  Undo2,
 } from 'lucide-react';
 import type {
   AiMode,
@@ -31,6 +34,7 @@ export const PIPELINE_STEPS: { id: GuidedStepId; shortLabel: string; title: stri
 
 interface CommandBarProps {
   projectTitle: string;
+  onRenameProject: (nextTitle: string) => void;
   studioMode: StudioMode;
   onStudioModeChange: (mode: StudioMode) => void;
   aiMode: AiMode;
@@ -42,6 +46,11 @@ interface CommandBarProps {
   onSelectStep: (step: GuidedStepId) => void;
   completion: StepCompletionMap;
   projectCount: number;
+  canUndo: boolean;
+  canRedo: boolean;
+  onUndo: () => void;
+  onRedo: () => void;
+  saveStatus: 'idle' | 'saving' | 'saved';
   onSaveWork: () => void;
   onOpenProjects: () => void;
   onOpenProductSite: () => void;
@@ -54,6 +63,7 @@ interface CommandBarProps {
 
 export function CommandBar({
   projectTitle,
+  onRenameProject,
   studioMode,
   onStudioModeChange,
   aiMode,
@@ -65,6 +75,11 @@ export function CommandBar({
   onSelectStep,
   completion,
   projectCount,
+  canUndo,
+  canRedo,
+  onUndo,
+  onRedo,
+  saveStatus,
   onSaveWork,
   onOpenProjects,
   onOpenProductSite,
@@ -74,12 +89,38 @@ export function CommandBar({
   onGoogleSignIn,
   onOpenDriveSync,
 }: CommandBarProps) {
+  const [isRenaming, setIsRenaming] = useState(false);
+  const [draftTitle, setDraftTitle] = useState(projectTitle);
+  const renameInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    setDraftTitle(projectTitle);
+    setIsRenaming(false);
+  }, [projectTitle]);
+
+  useEffect(() => {
+    if (isRenaming) {
+      renameInputRef.current?.focus();
+      renameInputRef.current?.select();
+    }
+  }, [isRenaming]);
+
+  const commitRename = () => {
+    setIsRenaming(false);
+    const trimmed = draftTitle.trim();
+    if (trimmed && trimmed !== projectTitle) {
+      onRenameProject(trimmed);
+    } else {
+      setDraftTitle(projectTitle);
+    }
+  };
+
   return (
     <header className="sticky top-0 z-40 bg-white/95 dark:bg-[#0B1120]/95 backdrop-blur-md border-b border-slate-200 dark:border-slate-800 shrink-0">
       {/* Tier 1: Brand + Breadcrumb + Global Studio Controls */}
       <div className="h-14 px-2.5 sm:px-5 lg:px-6 flex items-center justify-between gap-1.5 sm:gap-3 min-w-0">
-        {/* Left: Brand & Project Breadcrumb */}
-        <div className="flex items-center gap-2 min-w-0 shrink-0">
+        {/* Left: Brand & Editable Project Breadcrumb */}
+        <div className="flex items-center gap-2 min-w-0 shrink">
           <button
             type="button"
             onClick={onOpenProductSite}
@@ -104,13 +145,43 @@ export function CommandBar({
           <span className="text-slate-300 dark:text-slate-700 hidden md:inline" aria-hidden="true">
             /
           </span>
-          <span className="hidden md:inline text-xs font-medium text-slate-600 dark:text-slate-300 truncate max-w-[180px] lg:max-w-[260px]">
-            {projectTitle}
-          </span>
+
+          {isRenaming ? (
+            <input
+              ref={renameInputRef}
+              type="text"
+              value={draftTitle}
+              onChange={(e) => setDraftTitle(e.target.value)}
+              onBlur={commitRename}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  commitRename();
+                } else if (e.key === 'Escape') {
+                  e.preventDefault();
+                  setDraftTitle(projectTitle);
+                  setIsRenaming(false);
+                }
+              }}
+              aria-label="Rename active project"
+              className="hidden md:block text-xs font-medium text-slate-900 dark:text-white bg-slate-100 dark:bg-slate-900 border border-blue-500 rounded-md px-2 py-1 w-[170px] lg:w-[220px] focus:outline-none focus:ring-2 focus:ring-blue-600"
+            />
+          ) : (
+            <button
+              type="button"
+              onClick={() => setIsRenaming(true)}
+              title="Click to rename project"
+              aria-label={`Rename project ${projectTitle}`}
+              className="hidden md:inline-flex items-center gap-1.5 text-xs font-medium text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white px-1.5 py-1 rounded-md hover:bg-slate-100 dark:hover:bg-slate-800/80 transition-colors min-w-0 max-w-[175px] lg:max-w-[230px] group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
+            >
+              <span className="truncate">{projectTitle}</span>
+              <Pencil className="w-3 h-3 text-slate-400 opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 transition-opacity shrink-0" />
+            </button>
+          )}
         </div>
 
-        {/* Right: Mode Toggles, Theme, Save Work, Projects */}
-        <div className="flex items-center gap-1 sm:gap-2 min-w-0 shrink-0">
+        {/* Right: Mode Toggles, Undo/Redo, Theme, Save Work, Projects, Google */}
+        <div className="flex items-center gap-1 sm:gap-1.5 lg:gap-2 min-w-0 shrink-0">
           {/* Guided | Page Composer Mode Toggle */}
           <div
             role="group"
@@ -144,11 +215,11 @@ export function CommandBar({
             </button>
           </div>
 
-          {/* Gemini Bridge | Direct API Toggle (desktop/tablet) */}
+          {/* Gemini Bridge | Direct API Toggle (desktop) */}
           <div
             role="group"
             aria-label="AI workflow mode"
-            className="hidden lg:inline-flex items-center rounded-lg bg-slate-100 dark:bg-slate-900 p-0.5 border border-slate-200 dark:border-slate-800 shrink-0"
+            className="hidden xl:inline-flex items-center rounded-lg bg-slate-100 dark:bg-slate-900 p-0.5 border border-slate-200 dark:border-slate-800 shrink-0"
           >
             <button
               type="button"
@@ -182,6 +253,34 @@ export function CommandBar({
             </button>
           </div>
 
+          {/* Undo / Redo */}
+          <div
+            role="group"
+            aria-label="Edit history"
+            className="hidden sm:inline-flex items-center rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-0.5 shrink-0"
+          >
+            <button
+              type="button"
+              onClick={onUndo}
+              disabled={!canUndo}
+              aria-label="Undo last edit"
+              title="Undo (Ctrl+Z)"
+              className="p-1.5 rounded-md text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-35 disabled:hover:bg-transparent transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
+            >
+              <Undo2 className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={onRedo}
+              disabled={!canRedo}
+              aria-label="Redo edit"
+              title="Redo (Ctrl+Shift+Z)"
+              className="p-1.5 rounded-md text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-35 disabled:hover:bg-transparent transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
+            >
+              <Redo2 className="w-3.5 h-3.5" />
+            </button>
+          </div>
+
           {/* Light / Dark Theme Switch */}
           <button
             type="button"
@@ -189,24 +288,43 @@ export function CommandBar({
             aria-label={theme === 'light' ? 'Switch to dark theme' : 'Switch to light theme'}
             className="p-1.5 sm:p-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
           >
-            {theme === 'light' ? <Moon className="w-3.5 h-3.5 sm:w-4 sm:h-4" /> : <Sun className="w-3.5 h-3.5 sm:w-4 sm:h-4" />}
+            {theme === 'light' ? (
+              <Moon className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+            ) : (
+              <Sun className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+            )}
           </button>
 
-          {/* Save Work (.hfproj.json) */}
+          {/* Save Work (.hfproj.json) with subtle auto-save cue */}
           <button
             type="button"
             onClick={onSaveWork}
-            className="hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
+            title={
+              saveStatus === 'saving'
+                ? 'Auto-saving changes locally — click to download backup'
+                : 'Changes auto-saved locally — click to download .hfproj.json backup'
+            }
+            className="hidden sm:inline-flex items-center gap-1.5 px-2.5 lg:px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
           >
-            <Download className="w-3.5 h-3.5" />
-            <span>Save Work</span>
+            {saveStatus === 'saved' ? (
+              <Check className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+            ) : (
+              <Download className="w-3.5 h-3.5 shrink-0" />
+            )}
+            <span>
+              {saveStatus === 'saving'
+                ? 'Saving...'
+                : saveStatus === 'saved'
+                  ? 'Saved'
+                  : 'Save Work'}
+            </span>
           </button>
 
-          {/* Projects Drawer */}
+          {/* My Projects Drawer */}
           <button
             type="button"
             onClick={onOpenProjects}
-            aria-label={`Projects (${projectCount})`}
+            aria-label={`My Projects (${projectCount})`}
             className="inline-flex items-center gap-1 sm:gap-1.5 px-2 sm:px-3 py-1.5 text-[11px] sm:text-xs font-medium rounded-lg bg-slate-900 dark:bg-blue-600 text-white hover:bg-slate-800 dark:hover:bg-blue-500 transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
           >
             <FolderOpen className="w-3.5 h-3.5 shrink-0" />

@@ -39,6 +39,17 @@ import {
   initGoogleAuth,
   type GoogleAccountProfile,
 } from '../../utils/googleDriveAuth';
+import {
+  cloneProjectSnapshot,
+  createEmptyHistory,
+  getSavedStepForProject,
+  normalizeProjectTitle,
+  popRedo,
+  popUndo,
+  pushHistorySnapshot,
+  saveStepForProject,
+  type ProjectHistoryState,
+} from '../../utils/studioWorkspaceUtils';
 import { triggerFileDownload } from '../../utils/mediaProcessor';
 import { CommandBar } from './CommandBar';
 import { GoogleDriveSyncDrawer } from './GoogleDriveSyncDrawer';
@@ -89,7 +100,9 @@ export function LivingHyperframeStudio({
   });
 
   const [directApiAvailable, setDirectApiAvailable] = useState(false);
-  const [activeStep, setActiveStep] = useState<GuidedStepId>(1);
+  const [activeStep, setActiveStep] = useState<GuidedStepId>(() =>
+    getSavedStepForProject(getLastActiveProjectId() ?? SHOWCASE_MASTERPIECE_ID)
+  );
   const [projectsDrawerOpen, setProjectsDrawerOpen] = useState(false);
   const [driveDrawerOpen, setDriveDrawerOpen] = useState(false);
   const [driveLoginNonce, setDriveLoginNonce] = useState(0);
@@ -102,14 +115,45 @@ export function LivingHyperframeStudio({
   const [savedTemplates, setSavedTemplates] = useState<SavedReferenceTemplate[]>([]);
   const [activeProjectId, setActiveProjectId] = useState<string>(() => projects[0].id);
   const [hydratedDb, setHydratedDb] = useState(false);
-  const [toast, setToast] = useState('');
+  const [saveStatus, setSaveStatus] = useState<'idle' | 'saving' | 'saved'>('idle');
+  const [historyByProject, setHistoryByProject] = useState<
+    Record<string, ProjectHistoryState<LivingProject>>
+  >({});
+  const [toast, setToast] = useState<{
+    message: string;
+    actionLabel?: string;
+    onAction?: () => void;
+  } | null>(null);
   const toastTimerRef = useRef<number | null>(null);
+  const saveResetTimerRef = useRef<number | null>(null);
+  const hasHydratedFirstSaveRef = useRef(false);
+  const lastHistoryPushRef = useRef<{ projectId: string; at: number }>({ projectId: '', at: 0 });
 
-  const notify = useCallback((msg: string) => {
-    setToast(msg);
-    if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
-    toastTimerRef.current = window.setTimeout(() => setToast(''), 3400);
-  }, []);
+  const showToast = useCallback(
+    (
+      message: string,
+      options?: { actionLabel?: string; onAction?: () => void; durationMs?: number }
+    ) => {
+      setToast({
+        message,
+        actionLabel: options?.actionLabel,
+        onAction: options?.onAction,
+      });
+      if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+      toastTimerRef.current = window.setTimeout(
+        () => setToast(null),
+        options?.durationMs ?? (options?.onAction ? 6000 : 3400)
+      );
+    },
+    []
+  );
+
+  const notify = useCallback(
+    (msg: string) => {
+      showToast(msg);
+    },
+    [showToast]
+  );
 
   useEffect(() => {
     const unsubscribe = initGoogleAuth(
@@ -156,6 +200,7 @@ export function LivingHyperframeStudio({
   useEffect(() => {
     return () => {
       if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+      if (saveResetTimerRef.current) window.clearTimeout(saveResetTimerRef.current);
     };
   }, []);
 
@@ -245,10 +290,12 @@ export function LivingHyperframeStudio({
         const lastId = activeId ?? getLastActiveProjectId();
         const found = nextProjects.find((p) => p.id === lastId) ?? nextProjects[0];
         setActiveProjectId(found.id);
+        setActiveStep(getSavedStepForProject(found.id));
       } else {
         const showcase = createShowcaseMasterpieceProject();
         setProjects([showcase]);
         setActiveProjectId(showcase.id);
+        setActiveStep(getSavedStepForProject(showcase.id));
         saveStoredProject(showcase);
       }
       setSavedTemplates(nextTemplates);
@@ -259,6 +306,9 @@ export function LivingHyperframeStudio({
     };
   }, []);
 
+  const projectsRef = useRef(projects);
+  projectsRef.current = projects;
+
   const activeProject = useMemo(
     () => projects.find((p) => p.id === activeProjectId) ?? projects[0],
     [activeProjectId, projects]
@@ -267,16 +317,120 @@ export function LivingHyperframeStudio({
   // Auto-save active project to IndexedDB whenever modified after initial hydration
   useEffect(() => {
     if (!hydratedDb || !activeProject) return;
+    if (!hasHydratedFirstSaveRef.current) {
+      hasHydratedFirstSaveRef.current = true;
+      return;
+    }
+    let cancelled = false;
+    setSaveStatus('saving');
     const timer = window.setTimeout(() => {
-      saveStoredProject(activeProject);
+      void saveStoredProject(activeProject).then(() => {
+        if (cancelled) return;
+        setSaveStatus('saved');
+        if (saveResetTimerRef.current) window.clearTimeout(saveResetTimerRef.current);
+        saveResetTimerRef.current = window.setTimeout(() => {
+          setSaveStatus('idle');
+        }, 2200);
+      });
     }, 280);
-    return () => window.clearTimeout(timer);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
   }, [activeProject, hydratedDb]);
+
+  const activeHistory = historyByProject[activeProject.id] ?? createEmptyHistory<LivingProject>();
+  const canUndo = activeHistory.past.length > 0;
+  const canRedo = activeHistory.future.length > 0;
+
+  const recordHistorySnapshot = useCallback((projectToSave: LivingProject, force = false) => {
+    const now = Date.now();
+    const last = lastHistoryPushRef.current;
+    if (!force && last.projectId === projectToSave.id && now - last.at < 650) {
+      return;
+    }
+    lastHistoryPushRef.current = { projectId: projectToSave.id, at: now };
+    const snap = cloneProjectSnapshot(projectToSave);
+    setHistoryByProject((prev) => ({
+      ...prev,
+      [projectToSave.id]: pushHistorySnapshot(
+        prev[projectToSave.id] ?? createEmptyHistory<LivingProject>(),
+        snap
+      ),
+    }));
+  }, []);
+
+  const handleUndo = useCallback(() => {
+    const current = projects.find((p) => p.id === activeProject.id);
+    if (!current) return;
+    const currentHistory = historyByProject[current.id] ?? createEmptyHistory<LivingProject>();
+    const popped = popUndo(currentHistory, cloneProjectSnapshot(current));
+    if (!popped) return;
+    lastHistoryPushRef.current = { projectId: '', at: 0 };
+    setHistoryByProject((prev) => ({
+      ...prev,
+      [current.id]: popped.nextHistory,
+    }));
+    setProjects((prev) =>
+      prev.map((p) => (p.id === current.id ? { ...popped.snapshot, updatedAt: Date.now() } : p))
+    );
+    notify('Undid last change.');
+  }, [activeProject.id, historyByProject, notify, projects]);
+
+  const handleRedo = useCallback(() => {
+    const current = projects.find((p) => p.id === activeProject.id);
+    if (!current) return;
+    const currentHistory = historyByProject[current.id] ?? createEmptyHistory<LivingProject>();
+    const popped = popRedo(currentHistory, cloneProjectSnapshot(current));
+    if (!popped) return;
+    lastHistoryPushRef.current = { projectId: '', at: 0 };
+    setHistoryByProject((prev) => ({
+      ...prev,
+      [current.id]: popped.nextHistory,
+    }));
+    setProjects((prev) =>
+      prev.map((p) => (p.id === current.id ? { ...popped.snapshot, updatedAt: Date.now() } : p))
+    );
+    notify('Redid change.');
+  }, [activeProject.id, historyByProject, notify, projects]);
+
+  // Global keyboard shortcuts for project Undo / Redo (Ctrl+Z / Ctrl+Shift+Z)
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      const key = e.key.toLowerCase();
+      if (key === 'z' && !e.shiftKey) {
+        if (canUndo) {
+          e.preventDefault();
+          handleUndo();
+        }
+      } else if ((key === 'z' && e.shiftKey) || key === 'y') {
+        if (canRedo) {
+          e.preventDefault();
+          handleRedo();
+        }
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [canUndo, canRedo, handleUndo, handleRedo]);
 
   const completion = useMemo(() => computeStepCompletion(activeProject), [activeProject]);
 
   const handleUpdateProject = useCallback(
     (patch: Partial<LivingProject>) => {
+      const current = projectsRef.current.find((p) => p.id === activeProject.id);
+      if (current) recordHistorySnapshot(current);
       setProjects((prev) =>
         prev.map((proj) => {
           if (proj.id !== activeProject.id) return proj;
@@ -343,41 +497,63 @@ export function LivingHyperframeStudio({
         })
       );
     },
-    [activeProject.id]
+    [activeProject.id, recordHistorySnapshot]
   );
 
   const handleUpdateMask = useCallback(
     (patch: Partial<MotionMaskSettings>) => {
+      const current = projectsRef.current.find((p) => p.id === activeProject.id);
+      if (current) recordHistorySnapshot(current);
       setProjects((prev) =>
-        prev.map((proj) =>
-          proj.id === activeProject.id
-            ? {
-                ...proj,
-                mask: { ...proj.mask, ...patch },
-                updatedAt: Date.now(),
-              }
-            : proj
-        )
+        prev.map((proj) => {
+          if (proj.id !== activeProject.id) return proj;
+          return {
+            ...proj,
+            mask: { ...proj.mask, ...patch },
+            updatedAt: Date.now(),
+          };
+        })
       );
     },
-    [activeProject.id]
+    [activeProject.id, recordHistorySnapshot]
   );
 
   const handleUpdateFx = useCallback(
     (patch: Partial<AmbientFxSettings>) => {
+      const current = projectsRef.current.find((p) => p.id === activeProject.id);
+      if (current) recordHistorySnapshot(current);
       setProjects((prev) =>
-        prev.map((proj) =>
-          proj.id === activeProject.id
-            ? {
-                ...proj,
-                fx: { ...proj.fx, ...patch },
-                updatedAt: Date.now(),
-              }
-            : proj
-        )
+        prev.map((proj) => {
+          if (proj.id !== activeProject.id) return proj;
+          return {
+            ...proj,
+            fx: { ...proj.fx, ...patch },
+            updatedAt: Date.now(),
+          };
+        })
       );
     },
-    [activeProject.id]
+    [activeProject.id, recordHistorySnapshot]
+  );
+
+  const handleRenameProject = useCallback(
+    (projectId: string, nextTitle: string) => {
+      const target = projectsRef.current.find((p) => p.id === projectId);
+      if (!target) return;
+      const normalized = normalizeProjectTitle(nextTitle, target.title);
+      if (normalized.title === target.title) return;
+      recordHistorySnapshot(target, true);
+      const updated: LivingProject = {
+        ...target,
+        title: normalized.title,
+        slug: normalized.slug,
+        updatedAt: Date.now(),
+      };
+      setProjects((prev) => prev.map((proj) => (proj.id === projectId ? updated : proj)));
+      void saveStoredProject(updated);
+      notify(`Renamed project to "${normalized.title}".`);
+    },
+    [notify, recordHistorySnapshot]
   );
 
   const handleCreateProject = useCallback((nextProject: LivingProject) => {
@@ -455,15 +631,38 @@ export function LivingHyperframeStudio({
   const handleDeleteProject = useCallback(
     (id: string) => {
       if (projects.length <= 1) return;
+      const targetIdx = projects.findIndex((p) => p.id === id);
+      const deletedProject = targetIdx >= 0 ? projects[targetIdx] : null;
+      if (!deletedProject) return;
+      const previousActiveId = activeProjectId;
       const remaining = projects.filter((p) => p.id !== id);
       setProjects(remaining);
       deleteStoredProject(id);
       if (activeProjectId === id && remaining[0]) {
         setActiveProjectId(remaining[0].id);
+        setLastActiveProjectId(remaining[0].id);
+        setActiveStep(getSavedStepForProject(remaining[0].id));
       }
-      notify('Deleted project from IndexedDB.');
+      showToast(`Deleted "${deletedProject.title}".`, {
+        actionLabel: 'Undo',
+        onAction: () => {
+          setProjects((curr) => {
+            if (curr.some((p) => p.id === deletedProject.id)) return curr;
+            const restored = [...curr];
+            restored.splice(Math.min(targetIdx, restored.length), 0, deletedProject);
+            return restored;
+          });
+          void saveStoredProject(deletedProject);
+          if (previousActiveId === deletedProject.id) {
+            setActiveProjectId(deletedProject.id);
+            setLastActiveProjectId(deletedProject.id);
+            setActiveStep(getSavedStepForProject(deletedProject.id));
+          }
+          notify(`Restored "${deletedProject.title}".`);
+        },
+      });
     },
-    [activeProjectId, notify, projects]
+    [activeProjectId, notify, projects, showToast]
   );
 
   const handleSaveAsTemplate = useCallback(
@@ -487,22 +686,45 @@ export function LivingHyperframeStudio({
 
   const handleDeleteSavedTemplate = useCallback(
     (templateId: string) => {
+      const idx = savedTemplates.findIndex((t) => t.id === templateId);
+      const removed = idx >= 0 ? savedTemplates[idx] : null;
       setSavedTemplates((prev) => prev.filter((t) => t.id !== templateId));
       deleteSavedTemplate(templateId);
-      notify('Removed saved reference template.');
+      if (removed) {
+        showToast(`Removed template "${removed.title}".`, {
+          actionLabel: 'Undo',
+          onAction: () => {
+            setSavedTemplates((curr) => {
+              if (curr.some((t) => t.id === removed.id)) return curr;
+              const next = [...curr];
+              next.splice(Math.min(idx, next.length), 0, removed);
+              return next;
+            });
+            void saveReferenceTemplate(removed);
+            notify(`Restored template "${removed.title}".`);
+          },
+        });
+      } else {
+        notify('Removed saved reference template.');
+      }
     },
-    [notify]
+    [notify, savedTemplates, showToast]
   );
 
-  const goToStep = (step: GuidedStepId) => {
-    setActiveStep(step);
-    window.scrollTo({ top: 0, behavior: 'smooth' });
-  };
+  const goToStep = useCallback(
+    (step: GuidedStepId) => {
+      setActiveStep(step);
+      saveStepForProject(activeProject.id, step);
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    },
+    [activeProject.id]
+  );
 
   return (
     <div className="min-h-screen flex flex-col bg-[#F6F7F9] dark:bg-[#080C16] text-[#0F172A] dark:text-slate-100 transition-colors">
       <CommandBar
         projectTitle={activeProject.title}
+        onRenameProject={(nextTitle) => handleRenameProject(activeProject.id, nextTitle)}
         studioMode={studioMode}
         onStudioModeChange={onStudioModeChange}
         aiMode={aiMode}
@@ -514,6 +736,11 @@ export function LivingHyperframeStudio({
         onSelectStep={goToStep}
         completion={completion}
         projectCount={projects.length}
+        canUndo={canUndo}
+        canRedo={canRedo}
+        onUndo={handleUndo}
+        onRedo={handleRedo}
+        saveStatus={saveStatus}
         onSaveWork={() => handleSaveWork(activeProject)}
         onOpenProjects={() => setProjectsDrawerOpen(true)}
         onOpenProductSite={onOpenProductSite}
@@ -633,12 +860,14 @@ export function LivingHyperframeStudio({
         onSelectProject={(proj) => {
           setActiveProjectId(proj.id);
           setLastActiveProjectId(proj.id);
+          setActiveStep(getSavedStepForProject(proj.id));
           notify(`Switched to "${proj.title}".`);
         }}
+        onRenameProject={handleRenameProject}
         onNewFromReference={() => {
           handleLoadPreset('tropical-rainforest-lake');
           setProjectsDrawerOpen(false);
-          goToStep(1);
+          setActiveStep(1);
           notify('Created new project from Reference #1.');
         }}
         onSaveAsTemplate={handleSaveAsTemplate}
@@ -646,6 +875,7 @@ export function LivingHyperframeStudio({
         onDeleteProject={handleDeleteProject}
         onExportBackup={handleSaveWork}
         onImportBackup={handleImportBackup}
+        onOpenDriveSync={() => setDriveDrawerOpen(true)}
       />
 
       <GoogleDriveSyncDrawer
@@ -677,10 +907,23 @@ export function LivingHyperframeStudio({
           aria-live="polite"
           className="fixed bottom-5 right-5 z-50 max-w-md w-[calc(100vw-2rem)] sm:w-auto bg-slate-900 dark:bg-slate-800 text-white text-xs font-medium px-4 py-2.5 rounded-lg shadow-lg border border-slate-700 flex items-center gap-3"
         >
-          <span className="leading-snug">{toast}</span>
+          <span className="leading-snug flex-1">{toast.message}</span>
+          {toast.actionLabel && toast.onAction && (
+            <button
+              type="button"
+              onClick={() => {
+                const fn = toast.onAction;
+                setToast(null);
+                fn?.();
+              }}
+              className="px-2.5 py-1 rounded-md bg-blue-600 hover:bg-blue-500 text-white text-[11px] font-semibold shrink-0 transition-colors"
+            >
+              {toast.actionLabel}
+            </button>
+          )}
           <button
             type="button"
-            onClick={() => setToast('')}
+            onClick={() => setToast(null)}
             aria-label="Dismiss notification"
             className="p-0.5 text-slate-400 hover:text-white rounded shrink-0"
           >
