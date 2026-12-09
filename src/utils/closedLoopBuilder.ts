@@ -42,6 +42,7 @@ export interface LiveDriftAuditSummary {
   unapprovedWarningCount: number;
   maxMae: number;
   minEdgeCorrelation: number;
+  decodeErrors: string[];
   pairs: LiveDriftPairResult[];
 }
 
@@ -80,6 +81,7 @@ export interface ClosedLoopVmBuildOptions {
   composition?: MultiActCompositionConfig;
   outputDir: string;
   allowedAssetRoots: string[];
+  actAssetRoots?: Array<string[] | undefined>;
   extraManifestProducts?: unknown[];
   allowWarnings?: boolean;
   emitZip?: boolean;
@@ -199,21 +201,139 @@ export function loadProjectFromDisk(projectFilePath: string): LivingProject {
 }
 
 /**
+ * Rebases relative `./` (and local project-relative) asset references inside a LivingProject
+ * (`stage.imageSrc`, `aspectSets[*].stages[*].imageSrc`, `mask.maskDataUrl`,
+ * `fx.spriteEmitter.sprites[*].dataUrl`) from `projectDir` to be relative to `baseRootDir`
+ * (e.g. `./16x9/kf1.webp` inside `02_Projects/coastal-dawn/` becomes `02_Projects/coastal-dawn/16x9/kf1.webp`).
+ * Preserves `data:` URLs, remote/root URLs, built-in `public/` asset paths, and leaves traversal paths untouched
+ * so the confined asset resolver rejects them explicitly.
+ */
+export function rebaseProjectRelativeAssetPaths(
+  project: LivingProject,
+  projectDir: string,
+  baseRootDir: string
+): LivingProject {
+  const cloned: LivingProject = JSON.parse(JSON.stringify(project)) as LivingProject;
+  const resolvedProjectDir = path.resolve(projectDir);
+  const resolvedBaseRoot = path.resolve(baseRootDir);
+
+  const rebaseSrc = (src: string | null | undefined): string | undefined => {
+    if (!src) return undefined;
+    const trimmed = src.trim();
+    if (
+      !trimmed ||
+      trimmed.startsWith('data:') ||
+      trimmed.startsWith('/') ||
+      /^(https?:|file:|ftp:|javascript:)/i.test(trimmed)
+    ) {
+      return src;
+    }
+
+    const isDotRelative = trimmed.startsWith('./');
+    const cleanRel = trimmed.replace(/^\.\//, '');
+    if (!cleanRel || cleanRel.includes('\0') || cleanRel.split(/[\\/]+/).some((seg) => seg === '..')) {
+      return src;
+    }
+
+    const candidateAbs = path.resolve(resolvedProjectDir, cleanRel);
+    if (!isConfinedPath(candidateAbs, resolvedProjectDir)) {
+      return src;
+    }
+
+    if (isDotRelative || fs.existsSync(candidateAbs)) {
+      if (isConfinedPath(candidateAbs, resolvedBaseRoot)) {
+        const rebased = path.relative(resolvedBaseRoot, candidateAbs).replace(/\\/g, '/');
+        if (rebased && !rebased.startsWith('..')) {
+          return rebased;
+        }
+      }
+    }
+
+    return src;
+  };
+
+  if (Array.isArray(cloned.stages)) {
+    cloned.stages.forEach((stage) => {
+      stage.imageSrc = rebaseSrc(stage.imageSrc);
+    });
+  }
+
+  if (cloned.aspectSets?.['16:9']?.stages) {
+    cloned.aspectSets['16:9'].stages.forEach((stage) => {
+      stage.imageSrc = rebaseSrc(stage.imageSrc);
+    });
+  }
+
+  if (cloned.aspectSets?.['9:16']?.stages) {
+    cloned.aspectSets['9:16'].stages.forEach((stage) => {
+      stage.imageSrc = rebaseSrc(stage.imageSrc);
+    });
+  }
+
+  if (cloned.mask?.maskDataUrl) {
+    cloned.mask.maskDataUrl = rebaseSrc(cloned.mask.maskDataUrl) ?? null;
+  }
+
+  const sprites = cloned.fx?.spriteEmitter?.sprites;
+  if (Array.isArray(sprites)) {
+    sprites.forEach((sprite) => {
+      const next = rebaseSrc(sprite.dataUrl);
+      if (next) sprite.dataUrl = next;
+    });
+  }
+
+  return cloned;
+}
+
+/**
  * Loads either a full canonical `composition.hfcomp.json` (or raw MultiActCompositionConfig)
  * OR hydrates a lightweight `studio-manifest.json` using `--projects-dir` (and optional `vault-manifest.json`).
+ * Automatically rebases each act's relative `./` externalized asset paths relative to its `.hfproj.json` parent directory.
  */
 export function loadCompositionManifestFromDisk(options: {
   manifestPath: string;
   projectsDir?: string;
 }): MultiActCompositionConfig {
   const manifestAbs = path.resolve(options.manifestPath);
+  const manifestDir = path.dirname(manifestAbs);
+  const projectsDir = options.projectsDir ? path.resolve(options.projectsDir) : manifestDir;
   const raw = JSON.parse(fs.readFileSync(manifestAbs, 'utf8')) as Record<string, unknown>;
+
+  const resolveBaseRootForProjectDir = (projectDir: string): string => {
+    if (isConfinedPath(projectDir, manifestDir)) return manifestDir;
+    if (isConfinedPath(projectDir, projectsDir)) return projectsDir;
+    return projectDir;
+  };
+
+  const rebaseCanonicalComposition = (comp: MultiActCompositionConfig): MultiActCompositionConfig => ({
+    ...comp,
+    acts: comp.acts.map((slot, idx) => {
+      const slug = sanitizeSlug(slot.project.slug || slot.project.title || `act-${idx + 1}`);
+      const candidateProjectDir = path.join(projectsDir, slug);
+      if (
+        slug &&
+        isConfinedPath(candidateProjectDir, projectsDir) &&
+        fs.existsSync(candidateProjectDir) &&
+        fs.statSync(candidateProjectDir).isDirectory()
+      ) {
+        return {
+          ...slot,
+          project: rebaseProjectRelativeAssetPaths(
+            slot.project,
+            candidateProjectDir,
+            resolveBaseRootForProjectDir(candidateProjectDir)
+          ),
+        };
+      }
+      return slot;
+    }),
+  });
 
   // 1. Canonical composition.hfcomp.json wrapper
   if (raw.composition && typeof raw.composition === 'object') {
     const comp = raw.composition as Partial<MultiActCompositionConfig>;
     if (Array.isArray(comp.acts) && comp.acts.every((a) => Boolean(a?.project?.stages))) {
-      return comp as MultiActCompositionConfig;
+      return rebaseCanonicalComposition(comp as MultiActCompositionConfig);
     }
   }
 
@@ -223,7 +343,7 @@ export function loadCompositionManifestFromDisk(options: {
     raw.acts.length > 0 &&
     raw.acts.every((a) => Boolean((a as { project?: { stages?: unknown[] } })?.project?.stages))
   ) {
-    return raw as unknown as MultiActCompositionConfig;
+    return rebaseCanonicalComposition(raw as unknown as MultiActCompositionConfig);
   }
 
   // 3. Summary studio-manifest.json hydration
@@ -231,10 +351,6 @@ export function loadCompositionManifestFromDisk(options: {
   if (!Array.isArray(summary.acts) || summary.acts.length === 0) {
     throw new Error('Manifest file does not contain any valid acts.');
   }
-
-  const projectsDir = options.projectsDir
-    ? path.resolve(options.projectsDir)
-    : path.dirname(manifestAbs);
 
   const hydratedActs = summary.acts.map((actMeta, idx) => {
     const slug = sanitizeSlug(actMeta.slug || actMeta.title || `act-${idx + 1}`);
@@ -247,7 +363,12 @@ export function loadCompositionManifestFromDisk(options: {
     let project: LivingProject | null = null;
     for (const candidate of candidates) {
       if (isConfinedPath(candidate, projectsDir) && fs.existsSync(candidate)) {
-        project = loadProjectFromDisk(candidate);
+        const projectDir = path.dirname(candidate);
+        project = rebaseProjectRelativeAssetPaths(
+          loadProjectFromDisk(candidate),
+          projectDir,
+          resolveBaseRootForProjectDir(projectDir)
+        );
         break;
       }
     }
@@ -392,9 +513,19 @@ async function decodePlateToRgba(
   return new Uint8Array(raw.buffer, raw.byteOffset, raw.byteLength);
 }
 
+function projectRequiresDriftAudit(project: LivingProject): boolean {
+  const maxStages = Math.max(
+    project.stages.length,
+    project.aspectSets?.['16:9']?.stages?.length ?? 0,
+    project.aspectSets?.['9:16']?.stages?.length ?? 0
+  );
+  return maxStages >= 2;
+}
+
 /**
  * Decodes real 16:9 and 9:16 plates from disk/data URLs via sharp and runs the exact
  * pixel-level Camera-Lock Drift Auditor (`computeDriftMetricsFromRgba`) headlessly in Node.
+ * Records all resolver or sharp decode failures in `summary.decodeErrors` so QA never false-passes.
  */
 export async function auditProjectPlatesHeadless(
   project: LivingProject,
@@ -405,6 +536,7 @@ export async function auditProjectPlatesHeadless(
   auditedProject.aspectSets = aspectSets;
 
   const pairs: LiveDriftPairResult[] = [];
+  const decodeErrors: string[] = [];
   let lockedCount = 0;
   let borderlineCount = 0;
   let warningCount = 0;
@@ -416,7 +548,9 @@ export async function auditProjectPlatesHeadless(
   if (auditedProject.mask?.maskDataUrl) {
     try {
       rawMaskBytes = await resolver(auditedProject.mask.maskDataUrl);
-    } catch {
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      decodeErrors.push(`Mask resolve failed (${auditedProject.mask.maskDataUrl.slice(0, 80)}): ${msg}`);
       rawMaskBytes = null;
     }
   }
@@ -428,14 +562,22 @@ export async function auditProjectPlatesHeadless(
 
   for (const spec of aspectSpecs) {
     const stages = aspectSets[spec.aspect]?.stages ?? [];
+    const hasAnyPlate = stages.some((st) => Boolean(st.imageSrc));
+    if (!hasAnyPlate || stages.length < 2) continue;
+
     const kf1Src = stages[0]?.imageSrc;
-    if (!kf1Src || stages.length < 2) continue;
+    if (!kf1Src) {
+      decodeErrors.push(`[${spec.aspect}] KF1 is missing imageSrc.`);
+      continue;
+    }
 
     let baseRgba: Uint8Array;
     try {
       const kf1Bytes = await resolver(kf1Src);
       baseRgba = await decodePlateToRgba(kf1Bytes, spec.width, spec.height);
-    } catch {
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      decodeErrors.push(`[${spec.aspect}] KF1 decode failed (${kf1Src.slice(0, 80)}): ${msg}`);
       continue;
     }
 
@@ -443,19 +585,28 @@ export async function auditProjectPlatesHeadless(
     if (rawMaskBytes) {
       try {
         maskRgba = await decodePlateToRgba(rawMaskBytes, spec.width, spec.height);
-      } catch {
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        decodeErrors.push(`[${spec.aspect}] Mask decode failed: ${msg}`);
         maskRgba = null;
       }
     }
 
     for (let i = 1; i < stages.length; i++) {
       const st = stages[i];
-      if (!st.imageSrc) continue;
+      if (!st.imageSrc) {
+        decodeErrors.push(`[${spec.aspect}] Stage ${i + 1} (${st.stageId}) is missing imageSrc.`);
+        continue;
+      }
       let targetRgba: Uint8Array;
       try {
         const stBytes = await resolver(st.imageSrc);
         targetRgba = await decodePlateToRgba(stBytes, spec.width, spec.height);
-      } catch {
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        decodeErrors.push(
+          `[${spec.aspect}] Stage ${i + 1} (${st.stageId}) decode failed (${st.imageSrc.slice(0, 80)}): ${msg}`
+        );
         continue;
       }
 
@@ -510,6 +661,7 @@ export async function auditProjectPlatesHeadless(
       unapprovedWarningCount,
       maxMae: Number(maxMae.toFixed(2)),
       minEdgeCorrelation: Number(minEdgeCorrelation.toFixed(4)),
+      decodeErrors,
       pairs,
     },
   };
@@ -536,12 +688,33 @@ export async function runClosedLoopSingleActBuild(
   const failCount = report.checks.filter((c) => c.status === 'fail').length;
   const warnCount = report.checks.filter((c) => c.status === 'warn').length;
 
+  const decodeBlocked = liveDriftAudit.decodeErrors.length > 0;
+  const zeroPairsBlocked =
+    projectRequiresDriftAudit(project) && liveDriftAudit.checkedPairs === 0;
+  const driftBlocked =
+    liveDriftAudit.unapprovedWarningCount > 0 || decodeBlocked || zeroPairsBlocked;
+
+  if (!options.allowWarnings && (decodeBlocked || zeroPairsBlocked)) {
+    const reasons: string[] = [];
+    if (decodeBlocked) {
+      reasons.push(
+        `${liveDriftAudit.decodeErrors.length} plate decode error(s): ${liveDriftAudit.decodeErrors.slice(0, 3).join('; ')}`
+      );
+    }
+    if (zeroPairsBlocked) {
+      reasons.push('0 drift pairs audited for a multi-stage project');
+    }
+    throw new Error(
+      `Closed-loop single-act QA gate blocked promotion (${reasons.join('; ')}). Existing site untouched.`
+    );
+  }
+
   const perActQa: ClosedLoopPerActQa[] = [
     {
       actIndex: 1,
       title: project.title,
       slug,
-      readyToShip: report.readyToShip,
+      readyToShip: report.readyToShip && !decodeBlocked && !zeroPairsBlocked,
       passCount,
       failCount,
       warnCount,
@@ -559,7 +732,6 @@ export async function runClosedLoopSingleActBuild(
   const indexEntry = materialized.find((m) => m.path === 'index.html');
   const indexHtmlBytes = indexEntry ? indexEntry.bytes.byteLength : 0;
   const indexUnderBudget = indexHtmlBytes > 0 && indexHtmlBytes < 500_000;
-  const driftBlocked = liveDriftAudit.unapprovedWarningCount > 0;
   const passed = report.readyToShip && failCount === 0 && !driftBlocked && indexUnderBudget;
 
   let emittedZipPath: string | undefined;
@@ -607,7 +779,7 @@ export async function runClosedLoopSingleActBuild(
 
   if (!passed && !options.allowWarnings) {
     throw new Error(
-      `Closed-loop single-act QA gate blocked promotion (${passCount}/${report.totalCount} checks passed, ${failCount} failed, ${liveDriftAudit.unapprovedWarningCount} unapproved drift warnings, index.html ${indexHtmlBytes} bytes). Existing site untouched.`
+      `Closed-loop single-act QA gate blocked promotion (${passCount}/${report.totalCount} checks passed, ${failCount} failed, ${liveDriftAudit.unapprovedWarningCount} unapproved drift warnings, ${liveDriftAudit.decodeErrors.length} decode errors, ${liveDriftAudit.checkedPairs} audited pairs, index.html ${indexHtmlBytes} bytes). Existing site untouched.`
     );
   }
 
@@ -629,34 +801,71 @@ export async function runClosedLoopVmBuild(
 ): Promise<ClosedLoopBuildReport> {
   const baseComposition = options.composition ?? createDefaultThreeActComposition();
   const resolvedOutDir = path.resolve(options.outputDir);
-  const resolver = createConfinedDiskAssetResolver(options.allowedAssetRoots);
+  const combinedAssetRoots = Array.from(
+    new Set([
+      ...options.allowedAssetRoots,
+      ...(options.actAssetRoots?.flatMap((roots) => roots ?? []) ?? []),
+    ])
+  );
+  const resolver = createConfinedDiskAssetResolver(combinedAssetRoots);
   const slug = sanitizeSlug(baseComposition.title) || 'aveslution-multi-act';
 
-  const auditedActs = [];
+  const auditedActs: MultiActCompositionConfig['acts'] = [];
   const perActQa: ClosedLoopPerActQa[] = [];
 
   for (let idx = 0; idx < baseComposition.acts.length; idx++) {
     const slot = baseComposition.acts[idx];
+    const extraActRoots = options.actAssetRoots?.[idx];
+    const actResolver =
+      extraActRoots && extraActRoots.length > 0
+        ? createConfinedDiskAssetResolver([...extraActRoots, ...options.allowedAssetRoots])
+        : resolver;
     const { auditedProject, summary: liveDriftAudit } = await auditProjectPlatesHeadless(
       slot.project,
-      resolver
+      actResolver
     );
     auditedActs.push({ ...slot, project: auditedProject });
     const report = runLivingQaGate(auditedProject);
     const passCount = report.checks.filter((c) => c.status === 'pass').length;
     const failCount = report.checks.filter((c) => c.status === 'fail').length;
     const warnCount = report.checks.filter((c) => c.status === 'warn').length;
+    const decodeBlocked = liveDriftAudit.decodeErrors.length > 0;
+    const zeroPairsBlocked =
+      projectRequiresDriftAudit(auditedProject) && liveDriftAudit.checkedPairs === 0;
     perActQa.push({
       actIndex: idx + 1,
       title: auditedProject.title,
       slug: auditedProject.slug,
-      readyToShip: report.readyToShip,
+      readyToShip: report.readyToShip && !decodeBlocked && !zeroPairsBlocked,
       passCount,
       failCount,
       warnCount,
       liveDriftAudit,
       report,
     });
+  }
+
+  const decodeOrZeroReasons: string[] = [];
+  for (let idx = 0; idx < perActQa.length; idx++) {
+    const act = perActQa[idx];
+    const audit = act.liveDriftAudit;
+    const project = auditedActs[idx].project;
+    if (audit && audit.decodeErrors.length > 0) {
+      decodeOrZeroReasons.push(
+        `Act ${act.actIndex} "${act.title}" has ${audit.decodeErrors.length} plate decode error(s): ${audit.decodeErrors.slice(0, 2).join('; ')}`
+      );
+    }
+    if (audit && projectRequiresDriftAudit(project) && audit.checkedPairs === 0) {
+      decodeOrZeroReasons.push(
+        `Act ${act.actIndex} "${act.title}" audited 0 drift pairs for a multi-stage project`
+      );
+    }
+  }
+
+  if (!options.allowWarnings && decodeOrZeroReasons.length > 0) {
+    throw new Error(
+      `Closed-loop QA gate blocked promotion (${decodeOrZeroReasons.join('; ')}). Existing site untouched.`
+    );
   }
 
   const composition: MultiActCompositionConfig = {
@@ -678,9 +887,19 @@ export async function runClosedLoopVmBuild(
 
   const indexEntry = materialized.find((m) => m.path === 'index.html');
   const indexHtmlBytes = indexEntry ? indexEntry.bytes.byteLength : 0;
-  const allPerActOk = perActQa.every(
-    (a) => a.readyToShip && a.failCount === 0 && (a.liveDriftAudit?.unapprovedWarningCount ?? 0) === 0
-  );
+  const allPerActOk = perActQa.every((a, idx) => {
+    const audit = a.liveDriftAudit;
+    const decodeOk = (audit?.decodeErrors.length ?? 0) === 0;
+    const pairsOk =
+      !projectRequiresDriftAudit(auditedActs[idx].project) || (audit?.checkedPairs ?? 0) > 0;
+    return (
+      a.readyToShip &&
+      a.failCount === 0 &&
+      (audit?.unapprovedWarningCount ?? 0) === 0 &&
+      decodeOk &&
+      pairsOk
+    );
+  });
   const passed = multiActQa.allPassed && allPerActOk && indexHtmlBytes > 0 && indexHtmlBytes < 500_000;
 
   let emittedZipPath: string | undefined;
@@ -732,9 +951,16 @@ export async function runClosedLoopVmBuild(
     if (!multiActQa.allPassed) {
       reasons.push(`multi-act QA ${multiActQa.passCount}/${multiActQa.totalCount}`);
     }
-    for (const act of perActQa) {
-      const unapproved = act.liveDriftAudit?.unapprovedWarningCount ?? 0;
-      if (unapproved > 0) {
+    for (let idx = 0; idx < perActQa.length; idx++) {
+      const act = perActQa[idx];
+      const audit = act.liveDriftAudit;
+      const unapproved = audit?.unapprovedWarningCount ?? 0;
+      const decodeCount = audit?.decodeErrors.length ?? 0;
+      if (decodeCount > 0) {
+        reasons.push(`Act ${act.actIndex} "${act.title}" has ${decodeCount} plate decode error(s)`);
+      } else if (projectRequiresDriftAudit(auditedActs[idx].project) && (audit?.checkedPairs ?? 0) === 0) {
+        reasons.push(`Act ${act.actIndex} "${act.title}" audited 0 drift pairs`);
+      } else if (unapproved > 0) {
         reasons.push(`Act ${act.actIndex} "${act.title}" has ${unapproved} unapproved drift warning(s)`);
       } else if (!act.readyToShip || act.failCount > 0) {
         reasons.push(`Act ${act.actIndex} "${act.title}" failed ${act.failCount} QA check(s)`);

@@ -9,11 +9,24 @@ import {
   buildResumableSessionRequest,
   escapeDriveQueryValue,
   extractDriveFolderId,
+  isTrustedGoogleUploadUrl,
 } from '../utils/googleDriveSync';
 
 const DRIVE_FILES_API = 'https://www.googleapis.com/drive/v3/files';
 const GOOGLE_TOKEN_URL = 'https://oauth2.googleapis.com/token';
 const SERVICE_ACCOUNT_SCOPE = 'https://www.googleapis.com/auth/drive';
+
+export const HANDOVER_FILE_NAME = 'HANDOVER_CURRENT.md';
+
+/**
+ * Root-level manifest JSON files allowed during a multi-act Drive root pull
+ * (everything else in the root folder outside `02_Projects/` is skipped).
+ */
+export const MULTI_ACT_ROOT_MANIFEST_FILES = new Set([
+  'composition.hfcomp.json',
+  'studio-manifest.json',
+  'vault-manifest.json',
+]);
 
 interface ServiceAccountKey {
   client_email: string;
@@ -21,7 +34,35 @@ interface ServiceAccountKey {
   token_uri?: string;
 }
 
-let cachedServiceToken: { token: string; expiresAtMs: number } | null = null;
+interface OAuthRefreshConfig {
+  clientId: string;
+  clientSecret: string;
+  refreshToken: string;
+}
+
+export interface PublishHandoverInfo {
+  buildHash: string;
+  builtAt: string;
+  mode: 'single' | 'multi';
+  passed: boolean;
+  qaSummary: string;
+  liveUrl?: string;
+}
+
+export interface DriveUploadedArtifact {
+  id: string;
+  name: string;
+  sizeBytes: number;
+  webViewLink?: string;
+}
+
+let cachedServiceToken: { token: string; expiresAtMs: number; key: string } | null = null;
+let cachedOAuthRefreshToken: { token: string; expiresAtMs: number; key: string } | null = null;
+
+export function clearServerDriveTokenCaches(): void {
+  cachedServiceToken = null;
+  cachedOAuthRefreshToken = null;
+}
 
 function base64UrlEncode(input: string | Buffer): string {
   return Buffer.from(input)
@@ -43,6 +84,107 @@ function sanitizeSafeSegment(name: string): string {
     throw new Error(`Unsafe Drive file or folder name: ${name}`);
   }
   return base;
+}
+
+/**
+ * Returns true for native Google Workspace files (Docs, Sheets, Slides, Shortcuts, Forms, etc.)
+ * that cannot be downloaded with `?alt=media`, while returning false for Drive folders.
+ */
+export function isNativeGoogleWorkspaceMime(mimeType: string): boolean {
+  const lower = mimeType.trim().toLowerCase();
+  return lower.startsWith('application/vnd.google-apps.') && lower !== DRIVE_FOLDER_MIME;
+}
+
+export function formatUtcArchiveTimestamp(date = new Date()): string {
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return [
+    date.getUTCFullYear(),
+    pad(date.getUTCMonth() + 1),
+    pad(date.getUTCDate()),
+    '-',
+    pad(date.getUTCHours()),
+    pad(date.getUTCMinutes()),
+    pad(date.getUTCSeconds()),
+  ].join('');
+}
+
+export function buildArchivedFileName(
+  slug: string,
+  originalName: string,
+  date = new Date()
+): string {
+  const safeSlug = sanitizeSlug(slug) || 'hyperframe-build';
+  const safeOriginal = sanitizeSafeSegment(originalName);
+  return `${safeSlug}_${formatUtcArchiveTimestamp(date)}_${safeOriginal}`;
+}
+
+export function buildHandoverMarkdown(options: {
+  slug: string;
+  publishedFolderId: string;
+  archivedCount: number;
+  uploaded: DriveUploadedArtifact[];
+  handover?: PublishHandoverInfo;
+  updatedAt?: string;
+}): string {
+  const timestamp = options.handover?.builtAt || options.updatedAt || new Date().toISOString();
+  const buildHash = options.handover?.buildHash || 'n/a';
+  const modeLabel = options.handover?.mode === 'single' ? 'Single-Act Build' : 'Multi-Act Showcase Build';
+  const qaStatus =
+    options.handover === undefined
+      ? 'PUBLISHED'
+      : options.handover.passed
+        ? 'PASS'
+        : 'PUBLISHED WITH WARNINGS';
+  const qaSummary = options.handover?.qaSummary || 'Artifacts published to Google Drive.';
+  const folderLink = `https://drive.google.com/drive/folders/${encodeURIComponent(options.publishedFolderId)}`;
+
+  const lines: string[] = [
+    '# AvEsLuTion Hyperframe — Current Build Handover',
+    '',
+    `- **Project / Slug:** \`${options.slug}\``,
+    `- **Build Mode:** ${modeLabel}`,
+    `- **QA Status:** ${qaStatus}`,
+    `- **Build Hash (SHA-256):** \`${buildHash}\``,
+    `- **Published At (UTC):** \`${timestamp}\``,
+    `- **Published Drive Folder:** [Open in Google Drive](${folderLink})`,
+    `- **Superseded Files Archived:** ${options.archivedCount}`,
+  ];
+
+  if (options.handover?.liveUrl) {
+    lines.push(`- **Local Live Preview Path:** \`${options.handover.liveUrl}\``);
+  }
+
+  lines.push('', '## QA Summary', '', qaSummary, '', '## Published Artifacts', '');
+
+  if (options.uploaded.length === 0) {
+    lines.push('_No build artifacts uploaded._');
+  } else {
+    lines.push('| Artifact | Size | Google Drive Link |');
+    lines.push('| --- | ---: | --- |');
+    for (const item of options.uploaded) {
+      const sizeKb = (item.sizeBytes / 1024).toFixed(1);
+      const link =
+        item.webViewLink || `https://drive.google.com/file/d/${encodeURIComponent(item.id)}/view`;
+      lines.push(`| \`${item.name}\` | ${sizeKb} KB | [Open File](${link}) |`);
+    }
+  }
+
+  lines.push('');
+  return lines.join('\n');
+}
+
+function loadOAuthRefreshConfigFromEnv(): OAuthRefreshConfig | null {
+  const clientId = process.env.GOOGLE_OAUTH_CLIENT_ID?.trim();
+  const clientSecret = process.env.GOOGLE_OAUTH_CLIENT_SECRET?.trim();
+  const refreshToken = process.env.GOOGLE_OAUTH_REFRESH_TOKEN?.trim();
+  if (!clientId || !clientSecret || !refreshToken) {
+    return null;
+  }
+  return { clientId, clientSecret, refreshToken };
+}
+
+export function isOAuthRefreshConfigured(): boolean {
+  return loadOAuthRefreshConfigFromEnv() !== null;
 }
 
 function loadServiceAccountFromEnv(): ServiceAccountKey | null {
@@ -81,7 +223,10 @@ export function isServiceAccountConfigured(): boolean {
   }
 }
 
-export function signServiceAccountJwt(sa: ServiceAccountKey, nowSec = Math.floor(Date.now() / 1000)): string {
+export function signServiceAccountJwt(
+  sa: ServiceAccountKey,
+  nowSec = Math.floor(Date.now() / 1000)
+): string {
   const header = base64UrlEncode(JSON.stringify({ alg: 'RS256', typ: 'JWT' }));
   const payload = base64UrlEncode(
     JSON.stringify({
@@ -101,26 +246,75 @@ export function signServiceAccountJwt(sa: ServiceAccountKey, nowSec = Math.floor
 }
 
 /**
- * Dual-mode Drive access token resolver:
+ * Triple-mode Drive access token resolver:
  * 1. Browser-delegated Bearer token (`Authorization: Bearer <token>`) — used in AI Studio & public web sessions.
- * 2. Self-hosted Service Account (`GOOGLE_SERVICE_ACCOUNT_JSON` / `GOOGLE_APPLICATION_CREDENTIALS`) — used by unattended Agent VMs.
+ * 2. Personal-Gmail OAuth2 Refresh Token (`GOOGLE_OAUTH_CLIENT_ID`, `GOOGLE_OAUTH_CLIENT_SECRET`, `GOOGLE_OAUTH_REFRESH_TOKEN`) — recommended for personal `@gmail.com` My Drive (avoids Service Account 0 GB quota error).
+ * 3. Self-hosted Service Account (`GOOGLE_SERVICE_ACCOUNT_JSON` / `GOOGLE_APPLICATION_CREDENTIALS`) — for Google Workspace Shared Drives.
  */
 export async function resolveServerDriveAccessToken(
   callerBearerToken?: string | null
-): Promise<{ accessToken: string; authMode: 'bearer' | 'service-account' }> {
+): Promise<{ accessToken: string; authMode: 'bearer' | 'oauth-refresh' | 'service-account' }> {
   const cleanedBearer = callerBearerToken?.trim();
   if (cleanedBearer) {
     return { accessToken: cleanedBearer, authMode: 'bearer' };
   }
 
+  const oauthCfg = loadOAuthRefreshConfigFromEnv();
+  if (oauthCfg) {
+    const cacheKey = crypto
+      .createHash('sha256')
+      .update(`${oauthCfg.clientId}\0${oauthCfg.refreshToken}`)
+      .digest('hex');
+
+    if (
+      cachedOAuthRefreshToken &&
+      cachedOAuthRefreshToken.key === cacheKey &&
+      Date.now() < cachedOAuthRefreshToken.expiresAtMs - 60_000
+    ) {
+      return { accessToken: cachedOAuthRefreshToken.token, authMode: 'oauth-refresh' };
+    }
+
+    const body = new URLSearchParams({
+      client_id: oauthCfg.clientId,
+      client_secret: oauthCfg.clientSecret,
+      refresh_token: oauthCfg.refreshToken,
+      grant_type: 'refresh_token',
+    });
+
+    const resp = await fetch(GOOGLE_TOKEN_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: body.toString(),
+    });
+    if (!resp.ok) {
+      throw new Error(`OAuth2 refresh token exchange failed (HTTP ${resp.status}).`);
+    }
+    const data = (await resp.json()) as { access_token?: string; expires_in?: number };
+    if (!data.access_token) {
+      throw new Error('OAuth2 refresh token response did not include access_token.');
+    }
+
+    cachedOAuthRefreshToken = {
+      token: data.access_token,
+      expiresAtMs: Date.now() + (Number(data.expires_in) || 3600) * 1000,
+      key: cacheKey,
+    };
+    return { accessToken: data.access_token, authMode: 'oauth-refresh' };
+  }
+
   const sa = loadServiceAccountFromEnv();
   if (!sa) {
     throw new Error(
-      'Google Drive credentials missing. Provide an Authorization: Bearer token from Google Sign-In, or configure GOOGLE_SERVICE_ACCOUNT_JSON / GOOGLE_APPLICATION_CREDENTIALS for self-hosted VM mode.'
+      'Google Drive credentials missing. Provide an Authorization: Bearer token from Google Sign-In, configure GOOGLE_OAUTH_CLIENT_ID/GOOGLE_OAUTH_CLIENT_SECRET/GOOGLE_OAUTH_REFRESH_TOKEN for personal Gmail My Drive, or configure GOOGLE_SERVICE_ACCOUNT_JSON/GOOGLE_APPLICATION_CREDENTIALS for Shared Drives.'
     );
   }
 
-  if (cachedServiceToken && Date.now() < cachedServiceToken.expiresAtMs - 60_000) {
+  const saKey = crypto.createHash('sha256').update(sa.client_email).digest('hex');
+  if (
+    cachedServiceToken &&
+    cachedServiceToken.key === saKey &&
+    Date.now() < cachedServiceToken.expiresAtMs - 60_000
+  ) {
     return { accessToken: cachedServiceToken.token, authMode: 'service-account' };
   }
 
@@ -146,6 +340,7 @@ export async function resolveServerDriveAccessToken(
   cachedServiceToken = {
     token: data.access_token,
     expiresAtMs: Date.now() + (Number(data.expires_in) || 3600) * 1000,
+    key: saKey,
   };
   return { accessToken: data.access_token, authMode: 'service-account' };
 }
@@ -220,12 +415,35 @@ async function listServerChildren(
   parentId: string
 ): Promise<Array<{ id: string; name: string; mimeType: string; size?: string }>> {
   const query = `'${escapeDriveQueryValue(parentId)}' in parents and trashed=false`;
-  const url = `${DRIVE_FILES_API}?q=${encodeURIComponent(query)}&pageSize=200&fields=files(id,name,mimeType,size)&supportsAllDrives=true&includeItemsFromAllDrives=true`;
-  const resp = await serverDriveFetch(url, accessToken);
-  const data = (await resp.json()) as {
-    files?: Array<{ id: string; name: string; mimeType: string; size?: string }>;
-  };
-  return data.files ?? [];
+  const allFiles: Array<{ id: string; name: string; mimeType: string; size?: string }> = [];
+  let pageToken: string | undefined;
+  let pageCount = 0;
+
+  do {
+    const params = new URLSearchParams({
+      q: query,
+      pageSize: '200',
+      fields: 'nextPageToken,files(id,name,mimeType,size)',
+      supportsAllDrives: 'true',
+      includeItemsFromAllDrives: 'true',
+    });
+    if (pageToken) {
+      params.set('pageToken', pageToken);
+    }
+    const url = `${DRIVE_FILES_API}?${params.toString()}`;
+    const resp = await serverDriveFetch(url, accessToken);
+    const data = (await resp.json()) as {
+      nextPageToken?: string;
+      files?: Array<{ id: string; name: string; mimeType: string; size?: string }>;
+    };
+    if (Array.isArray(data.files)) {
+      allFiles.push(...data.files);
+    }
+    pageToken = data.nextPageToken?.trim() || undefined;
+    pageCount++;
+  } while (pageToken && pageCount < 50);
+
+  return allFiles;
 }
 
 async function downloadDriveFileToDisk(
@@ -246,8 +464,9 @@ async function downloadDriveFileToDisk(
 }
 
 /**
- * Pulls either a specific project folder (`02_Projects/<slug>/`) or the root manifests
- * from Google Drive into a strictly confined local `.closed-loop-cache/` workspace directory.
+ * Pulls either a specific project folder (`02_Projects/<slug>/`) or the multi-act workspace
+ * (`02_Projects/` + root manifest JSON files) from Google Drive into a strictly confined local
+ * `.closed-loop-cache/` directory.
  */
 export async function pullDriveWorkspaceToCache(options: {
   accessToken: string;
@@ -290,6 +509,9 @@ export async function pullDriveWorkspaceToCache(options: {
         }
         fs.mkdirSync(localPath, { recursive: true });
         await mirrorFolder(item.id, localPath, depth + 1);
+      } else if (isNativeGoogleWorkspaceMime(item.mimeType)) {
+        // Skip native Google Docs/Sheets/Slides/Shortcuts — they cannot be fetched via ?alt=media
+        continue;
       } else {
         const bytes = await downloadDriveFileToDisk(
           options.accessToken,
@@ -334,7 +556,32 @@ export async function pullDriveWorkspaceToCache(options: {
     }
     await mirrorFolder(targetProjectDir.id, workspaceDir, 0);
   } else {
-    await mirrorFolder(safeRootId, workspaceDir, 0);
+    // Multi-act pull: only mirror `02_Projects/` and canonical root manifest JSON files
+    // so source code, `public/`, `release/`, `.closed-loop-dist/`, or Google Docs are never pulled.
+    const rootChildren = await listServerChildren(options.accessToken, safeRootId);
+    for (const item of rootChildren) {
+      const safeName = sanitizeSafeSegment(item.name);
+      const localPath = path.resolve(workspaceDir, safeName);
+      if (!isConfinedPath(localPath, workspaceDir)) continue;
+
+      if (item.mimeType === DRIVE_FOLDER_MIME && safeName === DRIVE_SUBFOLDERS.projects) {
+        fs.mkdirSync(localPath, { recursive: true });
+        await mirrorFolder(item.id, localPath, 1);
+      } else if (
+        item.mimeType !== DRIVE_FOLDER_MIME &&
+        !isNativeGoogleWorkspaceMime(item.mimeType) &&
+        MULTI_ACT_ROOT_MANIFEST_FILES.has(safeName.toLowerCase())
+      ) {
+        const bytes = await downloadDriveFileToDisk(
+          options.accessToken,
+          item.id,
+          localPath,
+          workspaceDir
+        );
+        downloadedFiles.push(path.relative(workspaceDir, localPath).replace(/\\/g, '/'));
+        totalBytes += bytes;
+      }
+    }
   }
 
   const candidateManifests = [
@@ -373,6 +620,7 @@ function guessMimeType(filePath: string): string {
     '.zip': 'application/zip',
     '.html': 'text/html; charset=UTF-8',
     '.json': 'application/json',
+    '.md': 'text/markdown; charset=UTF-8',
     '.webp': 'image/webp',
     '.png': 'image/png',
     '.jpg': 'image/jpeg',
@@ -388,36 +636,27 @@ async function uploadBufferResumableServer(
   parentId: string,
   fileName: string,
   bytes: Buffer,
-  mimeType: string
-): Promise<{ id: string; name: string; sizeBytes: number; webViewLink?: string }> {
+  mimeType: string,
+  existingFileId?: string
+): Promise<DriveUploadedArtifact> {
+  const metadata: Record<string, unknown> = existingFileId
+    ? { name: fileName, mimeType }
+    : { name: fileName, mimeType, parents: [parentId] };
+
   const sessionReq = buildResumableSessionRequest({
-    metadata: { name: fileName, mimeType, parents: [parentId] },
+    metadata,
     mimeType,
     byteLength: bytes.byteLength,
+    existingFileId,
   });
 
-  const initResp = await serverDriveFetch(
-    `${sessionReq.url}&supportsAllDrives=true`,
-    accessToken,
-    {
-      method: 'POST',
-      headers: sessionReq.headers,
-      body: sessionReq.body,
-    }
-  );
+  const initResp = await serverDriveFetch(sessionReq.url, accessToken, {
+    method: sessionReq.method,
+    headers: sessionReq.headers,
+    body: sessionReq.body,
+  });
   const uploadUrl = initResp.headers.get('Location') || initResp.headers.get('location');
-  let validUploadUrl = false;
-  if (uploadUrl) {
-    try {
-      const parsed = new URL(uploadUrl);
-      validUploadUrl =
-        parsed.protocol === 'https:' &&
-        (parsed.hostname === 'www.googleapis.com' || parsed.hostname.endsWith('.googleapis.com'));
-    } catch {
-      validUploadUrl = false;
-    }
-  }
-  if (!uploadUrl || !validUploadUrl) {
+  if (!uploadUrl || !isTrustedGoogleUploadUrl(uploadUrl)) {
     throw new Error(`Resumable upload session did not return a valid Location URL for "${fileName}".`);
   }
 
@@ -449,23 +688,27 @@ async function uploadBufferResumableServer(
 /**
  * Publishes built artifacts (Netlify ZIP, self-contained preview HTML, qa-report.json) to
  * `03_Published_Builds/<slug>/`, archiving any identically-named superseded artifacts into
- * `99_Archive_Superseded/` first (Archive-Never-Delete policy).
+ * `99_Archive_Superseded/` with timestamped names (`<slug>_<YYYYMMDD-HHMMSS>_<originalName>`)
+ * and updating `HANDOVER_CURRENT.md` in the Drive root.
  */
 export async function publishBuildArtifactsToDrive(options: {
   accessToken: string;
   rootFolderId: string;
   slug: string;
   artifactPaths: string[];
+  handover?: PublishHandoverInfo;
 }): Promise<{
   publishedFolderId: string;
   archivedCount: number;
-  uploaded: Array<{ id: string; name: string; sizeBytes: number; webViewLink?: string }>;
+  uploaded: DriveUploadedArtifact[];
+  handoverFile?: DriveUploadedArtifact;
 }> {
   const safeRootId = extractDriveFolderId(options.rootFolderId);
   if (!safeRootId) {
     throw new Error('Invalid Google Drive root folder ID.');
   }
   const safeSlug = sanitizeSlug(options.slug) || 'hyperframe-build';
+  const publishDate = new Date();
 
   const publishedRootId = await ensureServerSubfolder(
     options.accessToken,
@@ -480,19 +723,20 @@ export async function publishBuildArtifactsToDrive(options: {
   );
 
   let archivedCount = 0;
-  const uploaded: Array<{ id: string; name: string; sizeBytes: number; webViewLink?: string }> = [];
+  const uploaded: DriveUploadedArtifact[] = [];
 
   for (const absPath of options.artifactPaths) {
     if (!fs.existsSync(absPath)) continue;
     const fileName = sanitizeSafeSegment(path.basename(absPath));
     const existing = await findChildByName(options.accessToken, slugFolderId, fileName, false);
     if (existing) {
-      // Archive superseded build artifact into 99_Archive_Superseded/ instead of deleting
-      const moveUrl = `${buildArchiveMoveUrl(existing.id, archiveRootId, slugFolderId)}&supportsAllDrives=true`;
+      // Archive superseded build artifact into 99_Archive_Superseded/ with timestamped filename
+      const archivedName = buildArchivedFileName(safeSlug, fileName, publishDate);
+      const moveUrl = buildArchiveMoveUrl(existing.id, archiveRootId, slugFolderId);
       await serverDriveFetch(moveUrl, options.accessToken, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json; charset=UTF-8' },
-        body: JSON.stringify({}),
+        body: JSON.stringify({ name: archivedName }),
       });
       archivedCount++;
     }
@@ -509,9 +753,33 @@ export async function publishBuildArtifactsToDrive(options: {
     uploaded.push(result);
   }
 
+  const handoverMd = buildHandoverMarkdown({
+    slug: safeSlug,
+    publishedFolderId: slugFolderId,
+    archivedCount,
+    uploaded,
+    handover: options.handover,
+    updatedAt: publishDate.toISOString(),
+  });
+  const existingHandover = await findChildByName(
+    options.accessToken,
+    safeRootId,
+    HANDOVER_FILE_NAME,
+    false
+  );
+  const handoverFile = await uploadBufferResumableServer(
+    options.accessToken,
+    safeRootId,
+    HANDOVER_FILE_NAME,
+    Buffer.from(handoverMd, 'utf8'),
+    'text/markdown; charset=UTF-8',
+    existingHandover?.id
+  );
+
   return {
     publishedFolderId: slugFolderId,
     archivedCount,
     uploaded,
+    handoverFile,
   };
 }

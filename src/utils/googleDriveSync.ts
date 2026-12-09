@@ -1,3 +1,4 @@
+import defaultFirebaseConfig from '../../firebase-applet-config.json';
 import type { LivingProject } from '../types/livingHyperframe';
 import { sanitizeSlug } from './hyperframeMath';
 import { parseProjectBackup, serializeProjectBackup } from './projectStorage';
@@ -923,6 +924,7 @@ declare global {
         PickerBuilder: new () => {
           addView: (view: unknown) => unknown;
           setOAuthToken: (token: string) => unknown;
+          setAppId: (appId: string) => unknown;
           setOrigin: (origin: string) => unknown;
           setCallback: (cb: (data: { action: string; docs?: Array<{ id: string; name: string; mimeType: string }> }) => void) => unknown;
           setTitle: (title: string) => unknown;
@@ -934,6 +936,28 @@ declare global {
 }
 
 let pickerScriptPromise: Promise<void> | null = null;
+
+/**
+ * Resolves the Google Cloud Project Number (`appId`) required by Google Picker's `setAppId()`
+ * so `drive.file` grants read/write access to user-selected Drive folders and files.
+ */
+export function resolveGooglePickerAppId(
+  envOverride?: string,
+  fallbackMessagingSenderId?: string
+): string {
+  const direct = envOverride?.trim();
+  if (direct) return direct;
+  const env = (import.meta as unknown as { env?: Record<string, string | undefined> }).env ?? {};
+  const fromEnv =
+    env.VITE_GOOGLE_PICKER_APP_ID?.trim() ||
+    env.VITE_FIREBASE_MESSAGING_SENDER_ID?.trim();
+  if (fromEnv) return fromEnv;
+  const fallback =
+    fallbackMessagingSenderId?.trim() ||
+    (defaultFirebaseConfig as { messagingSenderId?: string }).messagingSenderId?.trim() ||
+    '';
+  return fallback;
+}
 
 export function resolvePickerOrigin(): string {
   if (typeof window === 'undefined') return '';
@@ -1027,6 +1051,10 @@ export async function openGoogleDrivePicker(
     const builder = new pickerApi.PickerBuilder();
     builder.addView(view);
     builder.setOAuthToken(accessToken);
+    const appId = resolveGooglePickerAppId();
+    if (appId) {
+      builder.setAppId(appId);
+    }
     builder.setOrigin(resolvePickerOrigin());
     if (options.title) {
       builder.setTitle(options.title);

@@ -12,8 +12,11 @@ import {
   runClosedLoopVmBuild,
 } from './src/utils/closedLoopBuilder';
 import { sanitizeSlug } from './src/utils/hyperframeMath';
+import type { LivingProject } from './src/types/livingHyperframe';
 import type { MultiActCompositionConfig } from './src/utils/multiActExporter';
+import { resolveServerPaths } from './src/server/appPaths';
 import {
+  isOAuthRefreshConfigured,
   isServiceAccountConfigured,
   publishBuildArtifactsToDrive,
   pullDriveWorkspaceToCache,
@@ -22,13 +25,15 @@ import {
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
+const SERVER_PATHS = resolveServerPaths(__dirname, process.env.APP_ROOT);
 
 const PORT = Number(process.env.PORT || 3000);
 const GEMINI_MODEL = process.env.GEMINI_MODEL?.trim() || 'gemini-2.5-flash';
 const GEMINI_IMAGE_MODEL = process.env.GEMINI_IMAGE_MODEL?.trim() || 'gemini-3.1-flash-lite-image';
-const CLOSED_LOOP_DIR = path.resolve(__dirname, '.closed-loop-dist');
-const CLOSED_LOOP_CACHE_DIR = path.resolve(__dirname, '.closed-loop-cache');
-const PUBLIC_DIR = path.resolve(__dirname, 'public');
+const CLOSED_LOOP_DIR = SERVER_PATHS.closedLoopDir;
+const CLOSED_LOOP_CACHE_DIR = SERVER_PATHS.closedLoopCacheDir;
+const PUBLIC_DIR = SERVER_PATHS.publicDir;
+const DIST_DIR = SERVER_PATHS.distDir;
 
 function timingSafeEquals(a: string, b: string): boolean {
   const bufA = Buffer.from(a, 'utf8');
@@ -371,8 +376,11 @@ ${modeDirective}`,
 
   // Closed-Loop Self-Hosted Agent VM endpoints (strictly confined to server-controlled .closed-loop-dist & .closed-loop-cache)
   app.get('/api/closed-loop/status', (_req, res) => {
+    const oauthRefreshConfigured = isOAuthRefreshConfigured();
+    const serviceAccountConfigured = isServiceAccountConfigured();
     const driveBridgeConfigured =
-      isServiceAccountConfigured() && Boolean(process.env.DRIVE_ROOT_FOLDER_ID?.trim());
+      (oauthRefreshConfigured || serviceAccountConfigured) &&
+      Boolean(process.env.DRIVE_ROOT_FOLDER_ID?.trim());
     const reportPath = path.join(CLOSED_LOOP_DIR, 'data', 'qa-report.json');
     if (!fs.existsSync(reportPath)) {
       res.json({
@@ -380,6 +388,8 @@ ${modeDirective}`,
         report: null,
         liveUrl: '/closed-loop-live/',
         driveBridgeConfigured,
+        oauthRefreshConfigured,
+        serviceAccountConfigured,
       });
       return;
     }
@@ -391,6 +401,8 @@ ${modeDirective}`,
         report: safeReport,
         liveUrl: '/closed-loop-live/',
         driveBridgeConfigured,
+        oauthRefreshConfigured,
+        serviceAccountConfigured,
       });
     } catch {
       res.json({
@@ -398,6 +410,8 @@ ${modeDirective}`,
         report: null,
         liveUrl: '/closed-loop-live/',
         driveBridgeConfigured,
+        oauthRefreshConfigured,
+        serviceAccountConfigured,
       });
     }
   });
@@ -406,6 +420,66 @@ ${modeDirective}`,
     if (!verifyClosedLoopApiToken(req, res)) return;
 
     const body = req.body && typeof req.body === 'object' ? (req.body as Record<string, unknown>) : {};
+    const inferredDefaultMode =
+      body.project !== undefined && body.composition === undefined ? 'single' : 'multi';
+    const rawMode = clampString(body.mode, 16, inferredDefaultMode);
+    if (rawMode !== 'single' && rawMode !== 'multi') {
+      res.status(400).json({
+        ok: false,
+        error: 'Invalid mode. Expected "single" or "multi".',
+      });
+      return;
+    }
+
+    const allowWarnings = Boolean(body.allowWarnings);
+    const emitZip = Boolean(body.emitZip);
+    const emitPreviewHtml = Boolean(body.emitPreviewHtml);
+
+    if (rawMode === 'single') {
+      const candidateProject = body.project as Partial<LivingProject> | null | undefined;
+      if (
+        !candidateProject ||
+        typeof candidateProject !== 'object' ||
+        typeof candidateProject.title !== 'string' ||
+        !Array.isArray(candidateProject.stages) ||
+        candidateProject.stages.length < 1
+      ) {
+        res.status(400).json({
+          ok: false,
+          error: 'Invalid single-act project payload. Expected a LivingProject with at least 1 stage.',
+        });
+        return;
+      }
+
+      try {
+        const report = await runClosedLoopSingleActBuild({
+          project: candidateProject as LivingProject,
+          outputDir: CLOSED_LOOP_DIR,
+          allowedAssetRoots: [PUBLIC_DIR],
+          allowWarnings,
+          emitZip,
+          emitPreviewHtml,
+        });
+        res.json({
+          ok: true,
+          liveUrl: '/closed-loop-live/',
+          report: {
+            ...report,
+            outputDir: '.closed-loop-dist',
+            emittedZipPath: report.emittedZipPath ? path.basename(report.emittedZipPath) : undefined,
+            emittedPreviewHtmlPath: report.emittedPreviewHtmlPath
+              ? path.basename(report.emittedPreviewHtmlPath)
+              : undefined,
+          },
+        });
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Closed-loop single-act build failed.';
+        const status = /Path traversal|Disallowed|Invalid|blocked/i.test(msg) ? 400 : 500;
+        res.status(status).json({ ok: false, error: msg });
+      }
+      return;
+    }
+
     let composition: MultiActCompositionConfig | undefined;
 
     if (body.composition !== undefined) {
@@ -418,6 +492,7 @@ ${modeDirective}`,
         candidate.acts.length > 4
       ) {
         res.status(400).json({
+          ok: false,
           error: 'Invalid composition payload. Expected 1 to 4 Hyperframe acts.',
         });
         return;
@@ -435,8 +510,9 @@ ${modeDirective}`,
         outputDir: CLOSED_LOOP_DIR,
         allowedAssetRoots: [PUBLIC_DIR],
         extraManifestProducts,
-        emitZip: Boolean(body.emitZip),
-        emitPreviewHtml: Boolean(body.emitPreviewHtml),
+        allowWarnings,
+        emitZip,
+        emitPreviewHtml,
       });
       res.json({
         ok: true,
@@ -444,6 +520,10 @@ ${modeDirective}`,
         report: {
           ...report,
           outputDir: '.closed-loop-dist',
+          emittedZipPath: report.emittedZipPath ? path.basename(report.emittedZipPath) : undefined,
+          emittedPreviewHtmlPath: report.emittedPreviewHtmlPath
+            ? path.basename(report.emittedPreviewHtmlPath)
+            : undefined,
         },
       });
     } catch (err) {
@@ -530,11 +610,23 @@ ${modeDirective}`,
         projectSlug,
       });
 
-      const allowedRoots = [pulled.workspaceDir, PUBLIC_DIR];
-      const report =
+      if (mode === 'single' && !pulled.detectedProjectPath) {
+        res.status(404).json({
+          ok: false,
+          error: `Single-act build requested${projectSlug ? ` for "${projectSlug}"` : ''}, but no .hfproj.json project file was found in the pulled Drive workspace.`,
+        });
+        return;
+      }
+
+      const allowedRoots =
         mode === 'single' && pulled.detectedProjectPath
+          ? [path.dirname(pulled.detectedProjectPath), pulled.workspaceDir, PUBLIC_DIR]
+          : [pulled.workspaceDir, PUBLIC_DIR];
+
+      const report =
+        mode === 'single'
           ? await runClosedLoopSingleActBuild({
-              project: loadProjectFromDisk(pulled.detectedProjectPath),
+              project: loadProjectFromDisk(pulled.detectedProjectPath!),
               outputDir: CLOSED_LOOP_DIR,
               allowedAssetRoots: allowedRoots,
               allowWarnings,
@@ -565,11 +657,31 @@ ${modeDirective}`,
         sanitizeSlug(report.perActQa[0]?.slug || 'aveslution-showcase') ||
         'aveslution-showcase';
 
+      const qaParts: string[] = [];
+      if (report.multiActQa) {
+        qaParts.push(`Multi-Act QA ${report.multiActQa.passCount}/${report.multiActQa.totalCount}`);
+      }
+      for (const act of report.perActQa) {
+        const driftPairs = act.liveDriftAudit?.checkedPairs ?? 0;
+        const driftWarns = act.liveDriftAudit?.unapprovedWarningCount ?? 0;
+        qaParts.push(
+          `Act ${act.actIndex} (${act.title}): ${act.passCount} pass / ${act.failCount} fail / ${driftPairs} drift pairs (${driftWarns} unapproved warnings)`
+        );
+      }
+
       const published = await publishBuildArtifactsToDrive({
         accessToken,
         rootFolderId,
         slug: publishSlug,
         artifactPaths,
+        handover: {
+          buildHash: report.buildHash,
+          builtAt: report.builtAt,
+          mode: report.mode,
+          passed: report.passed,
+          qaSummary: qaParts.join(' | ') || (report.passed ? 'QA Passed' : 'QA Warnings'),
+          liveUrl: '/closed-loop-live/',
+        },
       });
 
       res.json({
@@ -613,10 +725,9 @@ ${modeDirective}`,
     });
     app.use(vite.middlewares);
   } else {
-    const distDir = path.resolve(__dirname, 'dist');
-    app.use(express.static(distDir));
+    app.use(express.static(DIST_DIR));
     app.get('*', (_req, res) => {
-      const indexFile = path.join(distDir, 'index.html');
+      const indexFile = path.join(DIST_DIR, 'index.html');
       if (fs.existsSync(indexFile)) {
         res.sendFile(indexFile);
       } else {

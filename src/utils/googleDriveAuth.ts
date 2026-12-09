@@ -10,10 +10,19 @@ import {
 } from 'firebase/auth';
 import defaultFirebaseConfig from '../../firebase-applet-config.json';
 
-export const DRIVE_SCOPES = [
-  'https://www.googleapis.com/auth/drive.file',
-  'https://www.googleapis.com/auth/drive.metadata.readonly',
-] as const;
+export function resolveDriveScopes(
+  env?: Record<string, string | undefined>
+): readonly string[] {
+  const sourceEnv =
+    env ?? ((import.meta as unknown as { env?: Record<string, string | undefined> }).env ?? {});
+  const scopes = ['https://www.googleapis.com/auth/drive.file'];
+  if (sourceEnv.VITE_GOOGLE_DRIVE_METADATA_SCOPE?.trim().toLowerCase() === 'true') {
+    scopes.push('https://www.googleapis.com/auth/drive.metadata.readonly');
+  }
+  return scopes;
+}
+
+export const DRIVE_SCOPES: readonly string[] = resolveDriveScopes();
 
 export interface GoogleAccountProfile {
   uid: string;

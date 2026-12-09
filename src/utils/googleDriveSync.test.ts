@@ -14,7 +14,9 @@ import {
   extractDriveFolderId,
   isTrustedGoogleUploadUrl,
   rehydrateExternalizedProject,
+  resolveGooglePickerAppId,
 } from './googleDriveSync';
+import { resolveDriveScopes } from './googleDriveAuth';
 
 describe('Option B & Phase 2: Google Drive Sync, Picker, Resumable & Archive Helpers', () => {
   it('escapes quotes and backslashes cleanly for Drive v3 query strings', () => {
@@ -132,5 +134,24 @@ describe('Option B & Phase 2: Google Drive Sync, Picker, Resumable & Archive Hel
     const restored = rehydrateExternalizedProject(lightweightProject, map);
     assert.equal(restored.stages[0].imageSrc, tinyPng);
     assert.equal(restored.mask.maskDataUrl, tinyPng);
+  });
+
+  it('resolves Google Picker appId with Firebase messagingSenderId fallback and keeps default OAuth scopes CASA-safe', () => {
+    assert.equal(resolveGooglePickerAppId('998877665544'), '998877665544');
+    assert.equal(resolveGooglePickerAppId('', '721408858039'), '721408858039');
+    assert.equal(resolveGooglePickerAppId(), '721408858039');
+
+    const defaultScopes = resolveDriveScopes({});
+    assert.deepEqual(defaultScopes, ['https://www.googleapis.com/auth/drive.file']);
+    assert.equal(
+      defaultScopes.includes('https://www.googleapis.com/auth/drive.metadata.readonly'),
+      false
+    );
+
+    const optInScopes = resolveDriveScopes({ VITE_GOOGLE_DRIVE_METADATA_SCOPE: 'true' });
+    assert.deepEqual(optInScopes, [
+      'https://www.googleapis.com/auth/drive.file',
+      'https://www.googleapis.com/auth/drive.metadata.readonly',
+    ]);
   });
 });
