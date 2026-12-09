@@ -35,8 +35,8 @@ Run **AvESLuTion Hyperframe** directly in your browser — local-first IndexedDB
 
 ### 3. Google Account Sign-In & User-Controlled Google Drive Sync
 - **Choose What You Want After Sign-In:** Logging into Google opens a clean **"What would you like to do?"** menu — Save Current Project, Open from Drive, Choose/Browse Folders, Switch to Page Composer, or keep working in Studio — plus a **"Resume Last Action"** top shortcut (e.g., *Quick Save back to "Client Showcase"*) after reconnecting.
-- **Direct Save from Step 8 & Full User Control:** Push final Netlify ZIP or Offline HTML exports straight to your chosen Drive folder from Step 8, or pick any folder via Google Picker, create a new subfolder, paste a Drive folder link/ID, or use the default `AvEsLuTion_HyperFrame` folder.
-- **Safe by Default:** OAuth access tokens stay strictly in memory (never written to `localStorage`), every write/update/archive requires explicit confirmation, and archiving moves old versions into `99_Archive_Superseded/` rather than deleting files.
+- **Direct Save from Step 8 & Full User Control:** Push final Netlify ZIP or Offline HTML exports straight to your chosen Drive folder from Step 8, or pick any folder via Google Picker (wired with `setAppId()` so non-restricted `drive.file` grants access to selected folders without requiring CASA-restricted `drive.metadata.readonly`), create a new subfolder, paste a Drive folder link/ID, or use the default `AvEsLuTion_HyperFrame` folder.
+- **Safe by Default & Automated Handover:** Browser OAuth access tokens stay strictly in memory (never written to `localStorage`), every write/update/archive requires explicit confirmation, superseded builds are timestamp-archived (`<slug>_<YYYYMMDD-HHMMSS>_<originalName>`) into `99_Archive_Superseded/` rather than deleted, and headless Drive publishes auto-update `HANDOVER_CURRENT.md` in the Drive root with the build hash, QA summary, and Drive links.
 
 ### 4. Everyday Studio Convenience & Accessibility
 - **Simple / Advanced Mode & Plain-Language Labels:** Switch between **Simple** (plain-English labels like *Scroll Length* and *Hide On-Screen Indicator*, with drift math, cutout polygons, and embed code tucked behind optional toggles) and **Advanced** (full technical telemetry) from the top-right **More** menu.
@@ -61,7 +61,7 @@ Run **AvESLuTion Hyperframe** directly in your browser — local-first IndexedDB
 
 ---
 
-## Quick Start (Local Development)
+## Quick Start (Local Development & Self-Hosting)
 
 ```bash
 # Install dependencies
@@ -70,16 +70,25 @@ npm install
 # Start Express + Vite dev server (http://localhost:3000)
 npm run dev
 
-# Type-check and run all unit tests
+# Type-check and run all unit tests (95 tests)
 npm run lint
 npm test
 
-# Build production bundle & release ZIP package
+# Build client + standalone ESM server (dist/server.mjs) & start in production
 npm run build
+npm run build:server
+npm start
+
+# Build production release ZIP package
 npm run release
 ```
 
-For Docker or VPS self-hosting instructions, see [`SELF_HOSTING.md`](./SELF_HOSTING.md).
+### Self-Hosted Closed-Loop Agent VM & Docker
+- **Production Docker Build:** Run `docker compose up -d --build` using the multi-stage Node 22-slim `Dockerfile` (with `libvips42` runtime dependencies for `sharp` and `APP_ROOT`-aware path resolution for `dist/server.mjs`, `.closed-loop-dist`, and `.closed-loop-cache`).
+- **Personal Gmail & Shared Drive Auth:** Server Drive Bridge supports browser-delegated Bearer tokens, **Personal Gmail OAuth2 Refresh Tokens** (`GOOGLE_OAUTH_CLIENT_ID`, `GOOGLE_OAUTH_CLIENT_SECRET`, `GOOGLE_OAUTH_REFRESH_TOKEN` — avoiding the 0 GB Service Account My Drive quota limit), and Google Workspace Service Accounts, reported in `GET /api/closed-loop/status`.
+- **Hardened Closed-Loop Pipeline:** `POST /api/closed-loop/build` supports both `mode: "single"` and `mode: "multi"`; multi-act builds automatically rebase each act's externalized `./` assets relative to `02_Projects/<slug>/`; Drive pulls paginate via `nextPageToken`, skip native Google Workspace docs, and scope multi-act root pulls strictly to `02_Projects/` and canonical manifest JSONs; `POST /api/closed-loop/build-and-publish-drive` returns HTTP `404` if a requested single-act `.hfproj.json` is missing; and headless QA blocks promotion on any plate decode error or zero-pair audit.
+
+For full Docker, OAuth2 refresh token, and CLI instructions, see [`SELF_HOSTING.md`](./SELF_HOSTING.md).
 
 ---
 
@@ -87,11 +96,13 @@ For Docker or VPS self-hosting instructions, see [`SELF_HOSTING.md`](./SELF_HOST
 
 ```text
 ├── .github/workflows/deploy-pages.yml      # Automated GitHub Pages build, test & deploy
+├── Dockerfile                              # Multi-stage Node 22-slim production image (sharp/libvips)
+├── docker-compose.yml                      # Self-hosted container setup with cache/dist volume mounts
 ├── public/assets/aistudio/                 # Brand assets & verified reference artwork
 ├── scripts/
-│   ├── build-closed-loop.ts                # Closed-loop manifest & Drive bundle builder
+│   ├── build-closed-loop.ts                # Closed-loop manifest & Drive bundle builder CLI
 │   └── build-release.mjs                   # Production release packager & SHA-256 manifest
-├── server.ts                               # Express dev/prod server + optional Gemini API proxy
+├── server.ts                               # Express dev/prod server, Gemini proxy & closed-loop API
 ├── src/
 │   ├── components/
 │   │   ├── ProductWebsite.tsx              # Product landing site & interactive overview
@@ -102,12 +113,16 @@ For Docker or VPS self-hosting instructions, see [`SELF_HOSTING.md`](./SELF_HOST
 │   │       ├── GoogleDriveSyncDrawer.tsx   # Post-login action chooser, Resume shortcut & Drive sync
 │   │       ├── PageComposerView.tsx        # Multi-act page composer & modular Drive sync
 │   │       └── Step1Ideas.tsx .. Step8QaExport.tsx
+│   ├── server/
+│   │   ├── appPaths.ts                     # APP_ROOT & compiled dist/server.mjs path resolution
+│   │   └── driveBridge.ts                  # OAuth2 refresh/SA auth, paginated pull, archive & handover
 │   ├── types/livingHyperframe.ts           # Shared TypeScript interfaces
-│   └── utils/                              # Renderer, exporters, Drive sync, undo history & tests
+│   └── utils/                              # Renderer, exporters, QA/drift auditor, Drive sync & tests
+├── .env.example                            # Documented environment variable placeholders
 ├── CHANGELOG.md
 ├── CLOSED_LOOP_CONTRACT.json               # Ecosystem closed-loop integration contract
 ├── LICENSE
-├── SELF_HOSTING.md                         # Docker & Node self-hosting guide
+├── SELF_HOSTING.md                         # Docker, OAuth2 refresh token & Node self-hosting guide
 ├── package.json
 └── vite.config.ts
 ```
