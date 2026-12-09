@@ -24,22 +24,24 @@ Run **AvESLuTion Hyperframe** directly in your browser — local-first IndexedDB
 1. **Ideas & Reference Sanctuaries:** Start from 4 verified production references (`Tropical Rainforest Lake`, `Nordic Fjord`, `Sci-Fi Sacred Rune Portal`, `Celestial Sunken Observatory`), saved custom templates, starter archetypes, or Gemini Bridge / Direct API idea scouting.
 2. **Keyframe Plan & Scroll Arc:** Configure `4 / 6 / 8 / 10` keyframe tiers, scroll runway (`vh`), lighting-only vs. additive VFX vs. subject-outpaint progression, and editorial copy beats.
 3. **Gemini Prompt Studio:** Compile pixel-locked `16:9` & `9:16` prompts, subject reference prompts, and sprite cutout prompts with automatic prompt-hygiene checks and clipboard paste (`Ctrl+V`) return-upload.
-4. **Dual-Aspect Keyframes & Drift Audit:** Upload or batch-drop native `16:9` desktop and `9:16` mobile keyframes, slice contact sheets, normalize to WebP, and run automated Sobel edge-lock drift audits against KF1.
-5. **Motion Masks, 2.5D Occlusion & Spatial Emitter:** Paint 3-channel RGB motion masks (water shimmer, root-locked grass, canopy breeze) with 2x loupe and undo, trace 2.5D foreground occlusion polygons, and tune per-stage spatial emitters.
+4. **Dual-Aspect Keyframes & Alignment Check:** Upload, batch-drop, or click any slot to paste directly (`Ctrl+V`), **drag cards (or use arrow buttons) to reorder frames** in place, slice contact sheets, normalize to WebP, and run automated camera alignment audits against KF1.
+5. **Motion Masks, 2.5D Occlusion & Spatial Emitter:** Paint 3-channel RGB motion masks (water shimmer, root-locked grass, canopy breeze) with 2x loupe and undo, plus optional advanced 2.5D foreground cutout polygons and per-stage spatial emitters.
 6. **60 FPS Ambient FX & Energy VFX:** Layer wind gusts, clouds, birds, falling petals/leaves/snow/embers, shattering sprites, and 7 plasma/optical VFX modules with instant mood presets.
-7. **Live Tactile Stage:** Audition responsive `16:9` and `9:16` scroll scrubbing, auto-breathe playback, draggable before/after wipe, hold-to-charge gravity vortex, and Web Audio synth.
-8. **Dual-Aspect QA & Packager:** Run automated pre-flight QA checks with 1-click fixes and export lean Netlify Split-Asset ZIPs, Standalone Preview ZIPs, self-contained Offline HTML files, or copy-ready embed snippets.
+7. **Live Tactile Stage:** Audition responsive `16:9` and `9:16` scroll scrubbing, auto-breathe playback, draggable before/after wipe, hold-to-charge gravity vortex, Web Audio synth, and keyboard shortcuts (`Space` play/pause, `←`/`→` scrub, `Shift+←`/`→` fine scrub, `Home`/`End`).
+8. **Dual-Aspect QA & Packager:** Run automated pre-flight quality checks with 1-click fixes, export lean Netlify Split-Asset ZIPs, Standalone Preview ZIPs, or Offline HTML files locally, **save final builds directly to Google Drive** with confirmation, and reveal copy-ready embed snippets.
 
 ### 2. Multi-Act Page Composer (`#composer`)
 - Combine multiple Living Hyperframe scenes into a unified multi-act landing page (Act I Hero, Act II Story, Act III Orbital/Helix Product Vault) with shared sprite deduplication, manifest generation (`vault-manifest.json`, `studio-manifest.json`), and modular ZIP packaging.
 
 ### 3. Google Account Sign-In & User-Controlled Google Drive Sync
-- **Choose What You Want After Sign-In:** Logging into Google opens a clean **"What would you like to do?"** menu — Save Current Project, Open from Drive, Choose/Browse Folders, Switch to Page Composer, or keep working in Studio.
-- **Full User Control:** Pick any Google Drive folder via Google Picker, create a new subfolder, paste a Drive folder link/ID, or use the default `AvEsLuTion_HyperFrame` folder. Choose the exact files to upload (`.hfproj.json`, externalized binary asset folders, Netlify ZIP, or Offline HTML).
+- **Choose What You Want After Sign-In:** Logging into Google opens a clean **"What would you like to do?"** menu — Save Current Project, Open from Drive, Choose/Browse Folders, Switch to Page Composer, or keep working in Studio — plus a **"Resume Last Action"** top shortcut (e.g., *Quick Save back to "Client Showcase"*) after reconnecting.
+- **Direct Save from Step 8 & Full User Control:** Push final Netlify ZIP or Offline HTML exports straight to your chosen Drive folder from Step 8, or pick any folder via Google Picker, create a new subfolder, paste a Drive folder link/ID, or use the default `AvEsLuTion_HyperFrame` folder.
 - **Safe by Default:** OAuth access tokens stay strictly in memory (never written to `localStorage`), every write/update/archive requires explicit confirmation, and archiving moves old versions into `99_Archive_Superseded/` rather than deleting files.
 
-### 4. Everyday Studio Convenience
-- **Project-Level Undo / Redo:** Undo (`Ctrl+Z` / `Cmd+Z`) and Redo (`Ctrl+Shift+Z` / `Cmd+Shift+Z`) edits per project right from the keyboard or top bar.
+### 4. Everyday Studio Convenience & Accessibility
+- **Simple / Advanced Mode & Plain-Language Labels:** Switch between **Simple** (plain-English labels like *Scroll Length* and *Hide On-Screen Indicator*, with drift math, cutout polygons, and embed code tucked behind optional toggles) and **Advanced** (full technical telemetry) from the top-right **More** menu.
+- **Full Mobile & Tablet Parity:** A compact **More (`...`)** menu in the top bar gives phone and tablet users full access to **Undo / Redo**, **Save Work (`.hfproj.json`)**, **Gemini Bridge / Direct API**, and **Simple / Advanced** mode without crowding the header.
+- **Keyboard Shortcuts & Undo/Redo:** Undo (`Ctrl+Z` / `Cmd+Z`), Redo (`Ctrl+Shift+Z` / `Cmd+Shift+Z`), and Quick Local Backup (`Ctrl+S` / `Cmd+S`) work globally across the studio, alongside Step 7 playback shortcuts (`Space`, `←`/`→`, `Home`/`End`).
 - **Remember Where You Left Off:** Auto-saves changes locally with subtle `"Saving..."` / `"Saved"` feedback and remembers the last active step for each project across reloads.
 - **My Projects Drawer & Inline Rename:** Rename the active project directly in the top bar or inside **My Projects**, browse projects with KF1 thumbnails and live search, jump straight to Google Drive, and delete safely with inline confirmation plus a 1-click **Undo** toast.
 

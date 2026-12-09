@@ -3,14 +3,18 @@ import { describe, it } from 'node:test';
 import { createShowcaseMasterpieceProject } from './livingCatalog';
 import {
   cloneProjectSnapshot,
+  computeKeyboardScrubProgress,
   createEmptyHistory,
   filterProjectsByQuery,
   getSavedStepForProject,
+  getSavedUiMode,
   normalizeProjectTitle,
   popRedo,
   popUndo,
   pushHistorySnapshot,
+  reorderStageMedia,
   saveStepForProject,
+  saveUiMode,
 } from './studioWorkspaceUtils';
 
 describe('Studio workspace convenience utilities', () => {
@@ -103,4 +107,55 @@ describe('Studio workspace convenience utilities', () => {
     mockStorage.setItem('aveslution_hf_v3_last_steps', JSON.stringify({ 'proj-a': 99 }));
     assert.equal(getSavedStepForProject('proj-a', mockStorage), 1);
   });
+
+  it('persists simple/advanced UI mode preference and defaults to simple', () => {
+    const map = new Map<string, string>();
+    const mockStorage = {
+      getItem: (key: string) => map.get(key) ?? null,
+      setItem: (key: string, val: string) => {
+        map.set(key, val);
+      },
+    };
+    assert.equal(getSavedUiMode(mockStorage), 'simple');
+    saveUiMode('advanced', mockStorage);
+    assert.equal(getSavedUiMode(mockStorage), 'advanced');
+    saveUiMode('simple', mockStorage);
+    assert.equal(getSavedUiMode(mockStorage), 'simple');
+  });
+
+  it('swaps keyframe media payloads during drag-reorder while keeping stage labels anchored', () => {
+    const stages = [
+      { stageId: 'kf1', label: '0% Dawn', imageSrc: 'img-1', imageBytes: 100, drift: { status: 'pass' } },
+      { stageId: 'kf2', label: '50% Noon', imageSrc: 'img-2', imageBytes: 200, drift: { status: 'pass' } },
+      { stageId: 'kf3', label: '100% Dusk', imageSrc: 'img-3', imageBytes: 300, drift: { status: 'warn' }, driftOverride: true },
+    ];
+
+    // Reordering slots 1 <-> 2 preserves stage labels and KF1 drift while resetting swapped drift
+    const swappedMid = reorderStageMedia(stages, 1, 2);
+    assert.equal(swappedMid[1].label, '50% Noon');
+    assert.equal(swappedMid[1].imageSrc, 'img-3');
+    assert.equal(swappedMid[2].label, '100% Dusk');
+    assert.equal(swappedMid[2].imageSrc, 'img-2');
+    assert.deepEqual(swappedMid[0].drift, { status: 'pass' });
+    assert.equal(swappedMid[1].drift, undefined);
+    assert.equal(swappedMid[2].drift, undefined);
+    assert.equal(swappedMid[2].driftOverride, false);
+
+    // Moving KF1 clears drift across all stages so every beat re-audits against new anchor
+    const swappedAnchor = reorderStageMedia(stages, 0, 1);
+    assert.equal(swappedAnchor[0].imageSrc, 'img-2');
+    assert.equal(swappedAnchor[1].imageSrc, 'img-1');
+    assert.equal(swappedAnchor[2].drift, undefined);
+  });
+
+  it('computes clamped keyboard scrub progress for Step 7 shortcuts', () => {
+    assert.equal(computeKeyboardScrubProgress(0.2, 'ArrowRight', false), 0.25);
+    assert.equal(computeKeyboardScrubProgress(0.2, 'ArrowRight', true), 0.21);
+    assert.equal(computeKeyboardScrubProgress(0.02, 'ArrowLeft', false), 0);
+    assert.equal(computeKeyboardScrubProgress(0.98, 'ArrowRight', false), 1);
+    assert.equal(computeKeyboardScrubProgress(0.45, 'Home'), 0);
+    assert.equal(computeKeyboardScrubProgress(0.45, 'End'), 1);
+    assert.equal(computeKeyboardScrubProgress(0.45, 'KeyA'), null);
+  });
 });
+

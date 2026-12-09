@@ -3,8 +3,11 @@ import { describe, it } from 'node:test';
 import {
   DRIVE_SUBVIEW_TABS,
   buildPostLoginActions,
+  buildResumeActionShortcut,
   getInitialDriveDrawerView,
+  getLastDriveAction,
   resolvePostLoginAction,
+  saveLastDriveAction,
 } from './driveActionChooser';
 
 describe('Google post-login action chooser logic', () => {
@@ -59,4 +62,42 @@ describe('Google post-login action chooser logic', () => {
       ['save', 'open', 'browse']
     );
   });
+
+  it('stores and builds a resume-last-action shortcut after Drive reconnect', () => {
+    const storeMap = new Map<string, string>();
+    const mockStorage = {
+      getItem: (k: string) => storeMap.get(k) ?? null,
+      setItem: (k: string, v: string) => {
+        storeMap.set(k, v);
+      },
+    };
+
+    assert.equal(getLastDriveAction(mockStorage), null);
+    saveLastDriveAction(
+      {
+        action: 'save',
+        folderName: 'Client Showcase',
+        projectTitle: 'Celestial Observatory',
+      },
+      mockStorage
+    );
+    const saved = getLastDriveAction(mockStorage);
+    assert.ok(saved);
+    assert.equal(saved.action, 'save');
+    assert.equal(saved.folderName, 'Client Showcase');
+
+    const shortcut = buildResumeActionShortcut(saved, null);
+    assert.ok(shortcut);
+    assert.equal(shortcut.action, 'save');
+    assert.equal(shortcut.title, 'Quick Save back to "Client Showcase"');
+    assert.match(shortcut.subtitle, /Celestial Observatory/);
+
+    // Current selected folder overrides older folder name label
+    const updatedShortcut = buildResumeActionShortcut(saved, {
+      id: 'f2',
+      name: 'Q4 Deliverables',
+    });
+    assert.equal(updatedShortcut?.title, 'Quick Save back to "Q4 Deliverables"');
+  });
 });
+

@@ -9,11 +9,13 @@ import {
   FolderUp,
   Grid2x2,
   Grid3x3,
+  GripVertical,
   Loader2,
   Lock,
   Monitor,
   RefreshCw,
   ShieldCheck,
+  SlidersHorizontal,
   Smartphone,
   Sparkles,
   Upload,
@@ -35,9 +37,17 @@ import {
   getProjectProgressionMode,
 } from '../../utils/livingPromptCompiler';
 import { formatBytes } from '../../utils/hyperframeMath';
+import {
+  reorderStageMedia,
+  type WorkspaceUiMode,
+} from '../../utils/studioWorkspaceUtils';
+
+const SLOT_REORDER_MIME = 'application/x-hyperframe-slot';
 
 interface Step4KeyframesProps {
   project: LivingProject;
+  uiMode?: WorkspaceUiMode;
+  onChangeUiMode?: (mode: WorkspaceUiMode) => void;
   onUpdateProject: (patch: Partial<LivingProject>) => void;
   onPrevStep: () => void;
   onNextStep: () => void;
@@ -47,6 +57,8 @@ interface Step4KeyframesProps {
 
 export function Step4Keyframes({
   project,
+  uiMode = 'simple',
+  onChangeUiMode,
   onUpdateProject,
   onPrevStep,
   onNextStep,
@@ -55,6 +67,8 @@ export function Step4Keyframes({
 }: Step4KeyframesProps) {
   const [focusedSlot, setFocusedSlot] = useState<number>(0);
   const [dragOverSlot, setDragOverSlot] = useState<number | 'batch' | null>(null);
+  const [draggingSlotIdx, setDraggingSlotIdx] = useState<number | null>(null);
+  const [showAdvancedMath, setShowAdvancedMath] = useState(false);
   const [isAuditing, setIsAuditing] = useState(false);
   const [isSlicing, setIsSlicing] = useState(false);
   const [isBatchUploading, setIsBatchUploading] = useState(false);
@@ -62,6 +76,7 @@ export function Step4Keyframes({
   const [copiedStagePromptIdx, setCopiedStagePromptIdx] = useState<number | null>(null);
 
   const [viewAspect, setViewAspect] = useState<NativeAspectKey>('16:9');
+  const showDriftMetrics = uiMode === 'advanced' || showAdvancedMath;
 
   useEffect(() => {
     setViewAspect('16:9');
@@ -282,9 +297,43 @@ export function Step4Keyframes({
     ]
   );
 
-  // Global Ctrl+V clipboard paste listener for active slot
+  const handleReorderSlots = useCallback(
+    async (fromIdx: number, toIdx: number) => {
+      if (fromIdx === toIdx || fromIdx < 0 || toIdx < 0) return;
+      if (fromIdx >= activeStages.length || toIdx >= activeStages.length) return;
+      if ((fromIdx > 0 || toIdx > 0) && !kf1GatePassed) return;
+
+      const swapped = reorderStageMedia(activeStages, fromIdx, toIdx);
+      setFocusedSlot(toIdx);
+      commitActiveSetStages(swapped);
+      onNotify(`Swapped KF${fromIdx + 1} ↔ KF${toIdx + 1} (${activeAspect}).`);
+
+      if (swapped[0]?.imageSrc) {
+        setIsAuditing(true);
+        try {
+          const audited = await auditStagesAgainstKf1(swapped);
+          commitActiveSetStages(audited);
+        } finally {
+          setIsAuditing(false);
+        }
+      }
+    },
+    [activeAspect, activeStages, auditStagesAgainstKf1, commitActiveSetStages, kf1GatePassed, onNotify]
+  );
+
+  // Global Ctrl+V clipboard paste listener for active slot (ignored when typing in inputs)
   useEffect(() => {
     const onPaste = (e: ClipboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
       const items = e.clipboardData?.items;
       if (!items) return;
       for (const item of Array.from(items)) {
@@ -399,13 +448,21 @@ export function Step4Keyframes({
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
         <div>
           <p className="text-xs font-mono uppercase tracking-wider text-blue-600 dark:text-blue-400">
-            Step 4 of 8 · Keyframes, Mandatory KF1 Gate &amp; Drift Auditor
+            {showDriftMetrics
+              ? 'Step 4 of 8 · Keyframes, Mandatory KF1 Gate & Drift Auditor'
+              : 'Step 4 of 8 · Upload, Reorder & Align Scene Keyframes'}
           </p>
           <h1 className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-slate-900 dark:text-white mt-1">
-            Ingest &amp; Camera-Lock Audit Keyframes
+            {showDriftMetrics
+              ? 'Ingest & Camera-Lock Audit Keyframes'
+              : 'Upload & Order Your Scene Keyframes'}
           </h1>
           <p className="text-sm text-slate-600 dark:text-slate-400 mt-1">
-            Drag &amp; drop images onto any slot, batch-upload all keyframes at once, press <kbd className="px-1.5 py-0.5 rounded border border-slate-300 dark:border-slate-700 font-mono text-[11px]">Ctrl+V</kbd>, or auto-slice a 2×2 / 3×3 sheet.
+            Drop images onto any slot, click a slot and press{' '}
+            <kbd className="px-1.5 py-0.5 rounded border border-slate-300 dark:border-slate-700 font-mono text-[11px]">
+              Ctrl+V
+            </kbd>{' '}
+            to paste directly, or drag cards to reorder frames.
           </p>
         </div>
 
@@ -429,7 +486,13 @@ export function Step4Keyframes({
             ) : (
               <RefreshCw className="w-3.5 h-3.5" />
             )}
-            <span>{isAuditing ? 'Auditing Pixels...' : 'Run Live Drift Audit'}</span>
+            <span>
+              {isAuditing
+                ? 'Checking Alignment...'
+                : showDriftMetrics
+                  ? 'Run Live Drift Audit'
+                  : 'Check Alignment'}
+            </span>
           </button>
           <button
             type="button"
@@ -706,38 +769,84 @@ export function Step4Keyframes({
               />
             </label>
           </div>
-          <p className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
-            Target Lock: MAE &lt; 10 · Edge Corr &gt; 0.88 (or Corr ≥ 0.92 for lighting shifts)
-          </p>
+          {showDriftMetrics ? (
+            <p className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
+              Target Lock: MAE &lt; 10 · Edge Corr &gt; 0.88 (or Corr ≥ 0.92 for lighting shifts)
+            </p>
+          ) : (
+            <p className="text-[11px] text-slate-500 dark:text-slate-400">
+              Uploaded images are automatically checked for steady camera alignment against KF1.
+            </p>
+          )}
         </div>
       </section>
 
       {/* Multi-Frame Slots Grid */}
       <section className="space-y-3">
-        <div className="flex items-center justify-between">
-          <h2 className="font-display text-base font-bold text-slate-900 dark:text-white">
-            {activeAspect} Keyframe Sequence &amp; Camera-Lock Telemetry ({activeStages.filter((s) => s.imageSrc).length}/{activeStages.length} Loaded)
-          </h2>
-          <span className="text-xs font-mono text-slate-500 dark:text-slate-400">
-            Drop on any card or click to target Ctrl+V
-          </span>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 className="font-display text-base font-bold text-slate-900 dark:text-white">
+              {activeAspect}{' '}
+              {showDriftMetrics
+                ? 'Keyframe Sequence & Camera-Lock Telemetry'
+                : 'Keyframe Sequence & Camera Alignment'}{' '}
+              ({activeStages.filter((s) => s.imageSrc).length}/{activeStages.length} Loaded)
+            </h2>
+            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+              Drag any loaded card onto another slot to swap order, or click a card and press{' '}
+              <kbd className="px-1 py-0.5 rounded border border-slate-300 dark:border-slate-700 font-mono text-[10px]">
+                Ctrl+V
+              </kbd>{' '}
+              to paste into KF{(kf1GatePassed ? focusedSlot : 0) + 1}.
+            </p>
+          </div>
+          {uiMode === 'simple' && (
+            <button
+              type="button"
+              onClick={() => {
+                if (onChangeUiMode) {
+                  setShowAdvancedMath((v) => !v);
+                } else {
+                  setShowAdvancedMath((v) => !v);
+                }
+              }}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 whitespace-nowrap"
+            >
+              <SlidersHorizontal className="w-3.5 h-3.5" />
+              <span>{showAdvancedMath ? 'Hide Drift Math' : 'Show Drift Math'}</span>
+            </button>
+          )}
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4 items-start">
           {activeStages.map((stage, idx) => {
             const isLockedOut = idx > 0 && !kf1GatePassed;
-            const isFocused = focusedSlot === idx;
-            const isDragTarget = dragOverSlot === idx;
+            const isFocused = (kf1GatePassed ? focusedSlot : 0) === idx;
+            const isDragTarget = dragOverSlot === idx && draggingSlotIdx !== idx;
+            const canDragSlot = !isLockedOut && Boolean(stage.imageSrc) && kf1GatePassed;
             const drift = stage.drift;
             const isWarning = idx > 0 && drift?.status === 'warning' && !stage.driftOverride;
 
             return (
               <article
                 key={`${stage.stageId}-${idx}`}
+                draggable={canDragSlot}
+                onDragStart={(e) => {
+                  if (!canDragSlot) return;
+                  setDraggingSlotIdx(idx);
+                  e.dataTransfer.effectAllowed = 'move';
+                  e.dataTransfer.setData(SLOT_REORDER_MIME, String(idx));
+                  e.dataTransfer.setData('text/plain', `KF${idx + 1}`);
+                }}
+                onDragEnd={() => {
+                  setDraggingSlotIdx(null);
+                  setDragOverSlot(null);
+                }}
                 onClick={() => !isLockedOut && setFocusedSlot(idx)}
                 onDragOver={(e) => {
                   if (isLockedOut) return;
                   e.preventDefault();
+                  e.dataTransfer.dropEffect = draggingSlotIdx !== null ? 'move' : 'copy';
                   setDragOverSlot(idx);
                 }}
                 onDragLeave={() => setDragOverSlot(null)}
@@ -745,6 +854,25 @@ export function Step4Keyframes({
                   if (isLockedOut) return;
                   e.preventDefault();
                   setDragOverSlot(null);
+                  const reorderRaw = e.dataTransfer?.getData(SLOT_REORDER_MIME);
+                  const fromIdx =
+                    reorderRaw !== '' && reorderRaw !== undefined
+                      ? Number(reorderRaw)
+                      : draggingSlotIdx;
+                  setDraggingSlotIdx(null);
+
+                  if (
+                    fromIdx !== null &&
+                    Number.isInteger(fromIdx) &&
+                    fromIdx >= 0 &&
+                    fromIdx < activeStages.length
+                  ) {
+                    if (fromIdx !== idx) {
+                      void handleReorderSlots(fromIdx, idx);
+                    }
+                    return;
+                  }
+
                   const files = e.dataTransfer?.files;
                   if (files && files.length > 1) {
                     handleBatchUploadFiles(files);
@@ -753,11 +881,13 @@ export function Step4Keyframes({
                   }
                 }}
                 className={`rounded-xl border bg-white dark:bg-[#0E1525] overflow-hidden flex flex-col transition-colors ${
-                  isDragTarget
-                    ? 'border-blue-500 ring-2 ring-blue-500/40'
-                    : isFocused
-                      ? 'border-blue-600 ring-1 ring-blue-600/30'
-                      : 'border-slate-200 dark:border-slate-800'
+                  draggingSlotIdx === idx
+                    ? 'opacity-55 border-blue-500 border-dashed'
+                    : isDragTarget
+                      ? 'border-blue-500 ring-2 ring-blue-500/40'
+                      : isFocused
+                        ? 'border-blue-600 ring-1 ring-blue-600/30'
+                        : 'border-slate-200 dark:border-slate-800'
                 }`}
               >
                 <div
@@ -787,25 +917,77 @@ export function Step4Keyframes({
                     </div>
                   )}
 
-                  <div className="absolute top-2 left-2 px-2 py-0.5 rounded bg-slate-950/75 text-[10px] font-mono text-white tabular-nums">
-                    KF{idx + 1} · {stage.label} ({stage.scrollPercent}%)
+                  <div className="absolute top-2 left-2 right-2 flex items-center justify-between gap-1 pointer-events-none">
+                    <div className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-slate-950/75 text-[10px] font-mono text-white tabular-nums truncate">
+                      {canDragSlot && (
+                        <GripVertical
+                          className="w-3 h-3 text-slate-300 shrink-0"
+                          aria-hidden="true"
+                        />
+                      )}
+                      <span className="truncate">
+                        KF{idx + 1} · {stage.label} ({stage.scrollPercent}%)
+                      </span>
+                    </div>
+                    {isFocused && !isLockedOut && (
+                      <span className="px-1.5 py-0.5 rounded bg-blue-600/90 text-[9px] font-mono font-semibold text-white shrink-0">
+                        Ctrl+V
+                      </span>
+                    )}
                   </div>
 
                   {!isLockedOut && (
-                    <label className="absolute bottom-2 right-2 cursor-pointer inline-flex items-center gap-1 px-2 py-1 rounded bg-slate-900/85 hover:bg-slate-900 text-white text-[10px] font-medium">
-                      <Upload className="w-3 h-3" />
-                      <span>{stage.imageSrc ? 'Replace' : 'Upload'}</span>
-                      <input
-                        type="file"
-                        accept="image/*"
-                        className="sr-only"
-                        onChange={(e) => {
-                          const f = e.target.files?.[0];
-                          if (f) handleIngestSlotFile(idx, f);
-                          e.target.value = '';
-                        }}
-                      />
-                    </label>
+                    <div className="absolute bottom-2 left-2 right-2 flex items-center justify-between gap-1">
+                      {stage.imageSrc && kf1GatePassed ? (
+                        <div className="inline-flex items-center gap-0.5 rounded bg-slate-950/80 p-0.5">
+                          <button
+                            type="button"
+                            disabled={idx === 0}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              void handleReorderSlots(idx, idx - 1);
+                            }}
+                            aria-label={`Move KF${idx + 1} earlier`}
+                            title={`Swap with KF${idx}`}
+                            className="p-1 rounded text-white/90 hover:bg-white/15 disabled:opacity-30"
+                          >
+                            <ArrowLeft className="w-3 h-3" />
+                          </button>
+                          <button
+                            type="button"
+                            disabled={idx === activeStages.length - 1}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              void handleReorderSlots(idx, idx + 1);
+                            }}
+                            aria-label={`Move KF${idx + 1} later`}
+                            title={`Swap with KF${idx + 2}`}
+                            className="p-1 rounded text-white/90 hover:bg-white/15 disabled:opacity-30"
+                          >
+                            <ArrowRight className="w-3 h-3" />
+                          </button>
+                        </div>
+                      ) : (
+                        <span />
+                      )}
+                      <label
+                        onClick={(e) => e.stopPropagation()}
+                        className="cursor-pointer inline-flex items-center gap-1 px-2 py-1 rounded bg-slate-900/85 hover:bg-slate-900 text-white text-[10px] font-medium"
+                      >
+                        <Upload className="w-3 h-3" />
+                        <span>{stage.imageSrc ? 'Replace' : 'Upload'}</span>
+                        <input
+                          type="file"
+                          accept="image/*"
+                          className="sr-only"
+                          onChange={(e) => {
+                            const f = e.target.files?.[0];
+                            if (f) handleIngestSlotFile(idx, f);
+                            e.target.value = '';
+                          }}
+                        />
+                      </label>
+                    </div>
                   )}
                 </div>
 
@@ -836,56 +1018,65 @@ export function Step4Keyframes({
                         ) : (
                           <ShieldCheck className="w-3.5 h-3.5" />
                         )}
-                        {isWarning ? 'DRIFT WARNING' : stage.driftOverride ? 'APPROVED' : 'LOCKED'}
+                        {isWarning
+                          ? showDriftMetrics
+                            ? 'DRIFT WARNING'
+                            : 'CHECK ALIGNMENT'
+                          : stage.driftOverride
+                            ? 'APPROVED'
+                            : showDriftMetrics
+                              ? 'LOCKED'
+                              : 'ALIGNED'}
                       </span>
                     ) : (
                       <span className="text-[11px] font-mono text-slate-400">PENDING</span>
                     )}
                   </div>
 
-                  {idx === 0 ? (
-                    <div className="grid grid-cols-2 gap-2 pt-1.5 border-t border-slate-100 dark:border-slate-800/80 font-mono text-[11px] tabular-nums">
-                      <div>
-                        <span className="text-slate-400 block text-[10px]">STATIC MAE</span>
-                        <span className="text-slate-900 dark:text-slate-100 font-semibold">
-                          0.00 / 255
-                        </span>
+                  {showDriftMetrics &&
+                    (idx === 0 ? (
+                      <div className="grid grid-cols-2 gap-2 pt-1.5 border-t border-slate-100 dark:border-slate-800/80 font-mono text-[11px] tabular-nums">
+                        <div>
+                          <span className="text-slate-400 block text-[10px]">STATIC MAE</span>
+                          <span className="text-slate-900 dark:text-slate-100 font-semibold">
+                            0.00 / 255
+                          </span>
+                        </div>
+                        <div>
+                          <span className="text-slate-400 block text-[10px]">EDGE LOCK</span>
+                          <span className="text-slate-900 dark:text-slate-100 font-semibold">
+                            1.0000
+                          </span>
+                        </div>
                       </div>
-                      <div>
-                        <span className="text-slate-400 block text-[10px]">EDGE LOCK</span>
-                        <span className="text-slate-900 dark:text-slate-100 font-semibold">
-                          1.0000
-                        </span>
+                    ) : drift ? (
+                      <div className="grid grid-cols-2 gap-2 pt-1.5 border-t border-slate-100 dark:border-slate-800/80 font-mono text-[11px] tabular-nums">
+                        <div>
+                          <span className="text-slate-400 block text-[10px]">STATIC MAE</span>
+                          <span
+                            className={
+                              !isWarning
+                                ? 'text-slate-900 dark:text-slate-100 font-semibold'
+                                : 'text-amber-600 dark:text-amber-400 font-semibold'
+                            }
+                          >
+                            {drift.mae.toFixed(2)} / 255
+                          </span>
+                        </div>
+                        <div>
+                          <span className="text-slate-400 block text-[10px]">EDGE LOCK</span>
+                          <span
+                            className={
+                              drift.edgeCorrelation >= 0.88
+                                ? 'text-slate-900 dark:text-slate-100 font-semibold'
+                                : 'text-amber-600 dark:text-amber-400 font-semibold'
+                            }
+                          >
+                            {drift.edgeCorrelation.toFixed(4)}
+                          </span>
+                        </div>
                       </div>
-                    </div>
-                  ) : drift ? (
-                    <div className="grid grid-cols-2 gap-2 pt-1.5 border-t border-slate-100 dark:border-slate-800/80 font-mono text-[11px] tabular-nums">
-                      <div>
-                        <span className="text-slate-400 block text-[10px]">STATIC MAE</span>
-                        <span
-                          className={
-                            !isWarning
-                              ? 'text-slate-900 dark:text-slate-100 font-semibold'
-                              : 'text-amber-600 dark:text-amber-400 font-semibold'
-                          }
-                        >
-                          {drift.mae.toFixed(2)} / 255
-                        </span>
-                      </div>
-                      <div>
-                        <span className="text-slate-400 block text-[10px]">EDGE LOCK</span>
-                        <span
-                          className={
-                            drift.edgeCorrelation >= 0.88
-                              ? 'text-slate-900 dark:text-slate-100 font-semibold'
-                              : 'text-amber-600 dark:text-amber-400 font-semibold'
-                          }
-                        >
-                          {drift.edgeCorrelation.toFixed(4)}
-                        </span>
-                      </div>
-                    </div>
-                  ) : null}
+                    ) : null)}
 
                   {isWarning && (
                     <div className="grid grid-cols-2 gap-1.5 pt-0.5">

@@ -43,12 +43,15 @@ import {
   cloneProjectSnapshot,
   createEmptyHistory,
   getSavedStepForProject,
+  getSavedUiMode,
   normalizeProjectTitle,
   popRedo,
   popUndo,
   pushHistorySnapshot,
   saveStepForProject,
+  saveUiMode,
   type ProjectHistoryState,
+  type WorkspaceUiMode,
 } from '../../utils/studioWorkspaceUtils';
 import { triggerFileDownload } from '../../utils/mediaProcessor';
 import { CommandBar } from './CommandBar';
@@ -98,6 +101,8 @@ export function LivingHyperframeStudio({
     }
     return 'bridge';
   });
+
+  const [uiMode, setUiMode] = useState<WorkspaceUiMode>(() => getSavedUiMode());
 
   const [directApiAvailable, setDirectApiAvailable] = useState(false);
   const [activeStep, setActiveStep] = useState<GuidedStepId>(() =>
@@ -153,6 +158,19 @@ export function LivingHyperframeStudio({
       showToast(msg);
     },
     [showToast]
+  );
+
+  const handleUiModeChange = useCallback(
+    (nextMode: WorkspaceUiMode) => {
+      setUiMode(nextMode);
+      saveUiMode(nextMode);
+      notify(
+        nextMode === 'simple'
+          ? 'Switched to Simple view (plain-English labels).'
+          : 'Switched to Advanced view (all technical controls visible).'
+      );
+    },
+    [notify]
   );
 
   useEffect(() => {
@@ -394,10 +412,23 @@ export function LivingHyperframeStudio({
     notify('Redid change.');
   }, [activeProject.id, historyByProject, notify, projects]);
 
-  // Global keyboard shortcuts for project Undo / Redo (Ctrl+Z / Ctrl+Shift+Z)
+  // Global keyboard shortcuts for project Undo / Redo (Ctrl+Z / Ctrl+Shift+Z) and Quick Backup (Ctrl+S)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
+      const key = e.key.toLowerCase();
+      if (key === 's') {
+        e.preventDefault();
+        const targetProj =
+          projectsRef.current.find((p) => p.id === activeProject.id) ?? activeProject;
+        const json = serializeProjectBackup(targetProj);
+        triggerFileDownload(
+          `${targetProj.slug || 'hyperframe'}.hfproj.json`,
+          new Blob([json], { type: 'application/json;charset=utf-8' })
+        );
+        notify(`Saved "${targetProj.title}" backup (.hfproj.json).`);
+        return;
+      }
       const target = e.target as HTMLElement | null;
       if (
         target &&
@@ -408,7 +439,6 @@ export function LivingHyperframeStudio({
       ) {
         return;
       }
-      const key = e.key.toLowerCase();
       if (key === 'z' && !e.shiftKey) {
         if (canUndo) {
           e.preventDefault();
@@ -423,7 +453,7 @@ export function LivingHyperframeStudio({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [canUndo, canRedo, handleUndo, handleRedo]);
+  }, [activeProject, canUndo, canRedo, handleUndo, handleRedo, notify]);
 
   const completion = useMemo(() => computeStepCompletion(activeProject), [activeProject]);
 
@@ -729,6 +759,8 @@ export function LivingHyperframeStudio({
         onStudioModeChange={onStudioModeChange}
         aiMode={aiMode}
         onAiModeChange={setAiMode}
+        uiMode={uiMode}
+        onUiModeChange={handleUiModeChange}
         directApiAvailable={directApiAvailable}
         theme={theme}
         onToggleTheme={() => setTheme((t) => (t === 'light' ? 'dark' : 'light'))}
@@ -806,6 +838,8 @@ export function LivingHyperframeStudio({
           {activeStep === 4 && (
             <Step4Keyframes
               project={activeProject}
+              uiMode={uiMode}
+              onChangeUiMode={handleUiModeChange}
               onUpdateProject={handleUpdateProject}
               onPrevStep={() => goToStep(3)}
               onNextStep={() => goToStep(5)}
@@ -816,6 +850,7 @@ export function LivingHyperframeStudio({
           {activeStep === 5 && (
             <Step5Masks
               project={activeProject}
+              uiMode={uiMode}
               onUpdateMask={handleUpdateMask}
               onUpdateProject={handleUpdateProject}
               onPrevStep={() => goToStep(4)}
@@ -843,6 +878,13 @@ export function LivingHyperframeStudio({
           {activeStep === 8 && (
             <Step8QaExport
               project={activeProject}
+              uiMode={uiMode}
+              driveUser={driveUser}
+              driveToken={driveToken}
+              isGoogleSigningIn={isGoogleSigningIn}
+              onGoogleSignIn={handleGoogleSignIn}
+              onOpenDriveSync={() => setDriveDrawerOpen(true)}
+              onDriveTokenExpired={handleDriveTokenExpired}
               onUpdateProject={handleUpdateProject}
               onPrevStep={() => goToStep(7)}
               onSaveAsTemplate={() => handleSaveAsTemplate(activeProject)}

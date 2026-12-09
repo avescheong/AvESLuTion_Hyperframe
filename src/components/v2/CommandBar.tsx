@@ -5,8 +5,10 @@ import {
   Download,
   FolderOpen,
   Moon,
+  MoreHorizontal,
   Pencil,
   Redo2,
+  SlidersHorizontal,
   Sparkles,
   Sun,
   Undo2,
@@ -19,6 +21,7 @@ import type {
   ThemeMode,
 } from '../../types/livingHyperframe';
 import type { GoogleAccountProfile } from '../../utils/googleDriveAuth';
+import type { WorkspaceUiMode } from '../../utils/studioWorkspaceUtils';
 import { GoogleSignInButton } from './GoogleDriveSyncDrawer';
 
 export const PIPELINE_STEPS: { id: GuidedStepId; shortLabel: string; title: string }[] = [
@@ -39,6 +42,8 @@ interface CommandBarProps {
   onStudioModeChange: (mode: StudioMode) => void;
   aiMode: AiMode;
   onAiModeChange: (mode: AiMode) => void;
+  uiMode: WorkspaceUiMode;
+  onUiModeChange: (mode: WorkspaceUiMode) => void;
   directApiAvailable: boolean;
   theme: ThemeMode;
   onToggleTheme: () => void;
@@ -68,6 +73,8 @@ export function CommandBar({
   onStudioModeChange,
   aiMode,
   onAiModeChange,
+  uiMode,
+  onUiModeChange,
   directApiAvailable,
   theme,
   onToggleTheme,
@@ -91,7 +98,9 @@ export function CommandBar({
 }: CommandBarProps) {
   const [isRenaming, setIsRenaming] = useState(false);
   const [draftTitle, setDraftTitle] = useState(projectTitle);
+  const [moreMenuOpen, setMoreMenuOpen] = useState(false);
   const renameInputRef = useRef<HTMLInputElement | null>(null);
+  const moreMenuRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     setDraftTitle(projectTitle);
@@ -104,6 +113,24 @@ export function CommandBar({
       renameInputRef.current?.select();
     }
   }, [isRenaming]);
+
+  useEffect(() => {
+    if (!moreMenuOpen) return;
+    const onPointerDown = (e: MouseEvent) => {
+      if (moreMenuRef.current && !moreMenuRef.current.contains(e.target as Node)) {
+        setMoreMenuOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setMoreMenuOpen(false);
+    };
+    window.addEventListener('mousedown', onPointerDown);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('mousedown', onPointerDown);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [moreMenuOpen]);
 
   const commitRename = () => {
     setIsRenaming(false);
@@ -369,6 +396,174 @@ export function CommandBar({
               }
             />
           )}
+
+          {/* Compact More / Workspace Options Menu (Full Mobile/Tablet Parity + Simple/Advanced Mode) */}
+          <div ref={moreMenuRef} className="relative shrink-0">
+            <button
+              type="button"
+              onClick={() => setMoreMenuOpen((v) => !v)}
+              aria-haspopup="menu"
+              aria-expanded={moreMenuOpen}
+              aria-label="More workspace options"
+              title="More workspace options (Simple/Advanced view, AI mode, Save backup)"
+              className={`p-1.5 sm:p-2 rounded-lg border transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 ${
+                moreMenuOpen
+                  ? 'border-blue-500 bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-300'
+                  : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-slate-50 dark:hover:bg-slate-800'
+              }`}
+            >
+              <MoreHorizontal className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+            </button>
+
+            {moreMenuOpen && (
+              <div
+                role="menu"
+                aria-label="Workspace options"
+                className="absolute right-0 mt-2 w-72 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0E1525] shadow-xl p-3 space-y-3 z-50"
+              >
+                {/* Interface Complexity: Simple vs Advanced */}
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                    <span className="inline-flex items-center gap-1.5">
+                      <SlidersHorizontal className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
+                      <span>Studio Interface</span>
+                    </span>
+                    <span className="text-[10px] font-mono uppercase text-slate-400">
+                      {uiMode}
+                    </span>
+                  </div>
+                  <div
+                    role="group"
+                    aria-label="Interface complexity"
+                    className="grid grid-cols-2 rounded-lg bg-slate-100 dark:bg-slate-900 p-0.5 border border-slate-200 dark:border-slate-800"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => onUiModeChange('simple')}
+                      aria-pressed={uiMode === 'simple'}
+                      className={`px-2 py-1.5 text-xs font-medium rounded-md transition-colors ${
+                        uiMode === 'simple'
+                          ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-xs'
+                          : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                      }`}
+                    >
+                      Simple
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onUiModeChange('advanced')}
+                      aria-pressed={uiMode === 'advanced'}
+                      className={`px-2 py-1.5 text-xs font-medium rounded-md transition-colors ${
+                        uiMode === 'advanced'
+                          ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-xs'
+                          : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                      }`}
+                    >
+                      Advanced
+                    </button>
+                  </div>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-snug">
+                    {uiMode === 'simple'
+                      ? 'Plain-English labels with drift math, cutout polygons, and embed code tucked away.'
+                      : 'Shows full drift math, 2.5D cutout/emitter tabs, and developer embed snippets.'}
+                  </p>
+                </div>
+
+                {/* AI Workflow Mode (especially helpful on mobile & tablet < xl) */}
+                <div className="pt-2.5 border-t border-slate-100 dark:border-slate-800 space-y-1.5">
+                  <div className="flex items-center justify-between text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                    <span>AI Workflow Mode</span>
+                    <span className="text-[10px] font-mono text-slate-400">
+                      {aiMode === 'direct' ? 'Direct API' : 'Bridge'}
+                    </span>
+                  </div>
+                  <div
+                    role="group"
+                    aria-label="AI workflow mode menu"
+                    className="grid grid-cols-2 rounded-lg bg-slate-100 dark:bg-slate-900 p-0.5 border border-slate-200 dark:border-slate-800"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => onAiModeChange('bridge')}
+                      aria-pressed={aiMode === 'bridge'}
+                      className={`px-2 py-1.5 text-xs font-medium rounded-md transition-colors ${
+                        aiMode === 'bridge'
+                          ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-xs'
+                          : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                      }`}
+                    >
+                      Gemini Bridge
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onAiModeChange('direct')}
+                      aria-pressed={aiMode === 'direct'}
+                      title={
+                        directApiAvailable
+                          ? 'Server GEMINI_API_KEY ready'
+                          : 'Requires GEMINI_API_KEY in server environment'
+                      }
+                      className={`inline-flex items-center justify-center gap-1 px-2 py-1.5 text-xs font-medium rounded-md transition-colors ${
+                        aiMode === 'direct'
+                          ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-xs'
+                          : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                      }`}
+                    >
+                      <Sparkles className="w-3 h-3 text-blue-600 dark:text-blue-400" />
+                      <span>Direct API</span>
+                    </button>
+                  </div>
+                </div>
+
+                {/* Quick Actions (Undo/Redo & Save Work accessible on mobile/tablet too) */}
+                <div className="pt-2.5 border-t border-slate-100 dark:border-slate-800 space-y-1.5">
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <button
+                      type="button"
+                      role="menuitem"
+                      disabled={!canUndo}
+                      onClick={() => {
+                        onUndo();
+                        setMoreMenuOpen(false);
+                      }}
+                      className="inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-40"
+                    >
+                      <Undo2 className="w-3.5 h-3.5" />
+                      <span>Undo</span>
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      disabled={!canRedo}
+                      onClick={() => {
+                        onRedo();
+                        setMoreMenuOpen(false);
+                      }}
+                      className="inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-40"
+                    >
+                      <Redo2 className="w-3.5 h-3.5" />
+                      <span>Redo</span>
+                    </button>
+                  </div>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      onSaveWork();
+                      setMoreMenuOpen(false);
+                    }}
+                    className="w-full inline-flex items-center justify-between gap-2 px-3 py-2 rounded-lg bg-slate-900 dark:bg-blue-600 hover:bg-slate-800 dark:hover:bg-blue-500 text-white text-xs font-semibold transition-colors"
+                  >
+                    <span className="inline-flex items-center gap-1.5">
+                      <Download className="w-3.5 h-3.5" />
+                      <span>Save Work (.hfproj.json)</span>
+                    </span>
+                    <kbd className="text-[10px] font-mono opacity-80">Ctrl+S</kbd>
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
         </div>
       </div>
 

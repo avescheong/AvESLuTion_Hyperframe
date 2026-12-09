@@ -145,3 +145,126 @@ export function saveStepForProject(
     // ignore storage quota errors
   }
 }
+
+export type WorkspaceUiMode = 'simple' | 'advanced';
+
+const UI_MODE_STORAGE_KEY = 'aveslution_hf_v3_ui_mode';
+
+export function getSavedUiMode(
+  storage?: Pick<Storage, 'getItem'> | null
+): WorkspaceUiMode {
+  try {
+    const store = storage ?? (typeof window !== 'undefined' ? window.localStorage : null);
+    if (!store) return 'simple';
+    const raw = store.getItem(UI_MODE_STORAGE_KEY);
+    return raw === 'advanced' ? 'advanced' : 'simple';
+  } catch {
+    return 'simple';
+  }
+}
+
+export function saveUiMode(
+  mode: WorkspaceUiMode,
+  storage?: Pick<Storage, 'setItem'> | null
+): void {
+  try {
+    const store = storage ?? (typeof window !== 'undefined' ? window.localStorage : null);
+    if (!store) return;
+    store.setItem(UI_MODE_STORAGE_KEY, mode);
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+export interface StageMediaFields {
+  imageSrc?: string;
+  imageBytes?: number;
+  imageWidth?: number;
+  imageHeight?: number;
+  drift?: unknown;
+  driftOverride?: boolean;
+}
+
+/**
+ * Swaps only the uploaded image payload between two keyframe slots while keeping
+ * each timeline beat's stage label, scrollPercent, and lighting direction anchored.
+ * Clears stale drift results on affected slots (and all slots if KF1 at index 0 changed).
+ */
+export function reorderStageMedia<T extends StageMediaFields>(
+  stages: T[],
+  fromIndex: number,
+  toIndex: number
+): T[] {
+  if (
+    fromIndex === toIndex ||
+    fromIndex < 0 ||
+    toIndex < 0 ||
+    fromIndex >= stages.length ||
+    toIndex >= stages.length
+  ) {
+    return [...stages];
+  }
+
+  const fromStage = stages[fromIndex];
+  const toStage = stages[toIndex];
+  const kf1Changed = fromIndex === 0 || toIndex === 0;
+
+  return stages.map((stage, idx) => {
+    if (idx === fromIndex) {
+      return {
+        ...stage,
+        imageSrc: toStage.imageSrc,
+        imageBytes: toStage.imageBytes,
+        imageWidth: toStage.imageWidth,
+        imageHeight: toStage.imageHeight,
+        drift: undefined,
+        driftOverride: false,
+      };
+    }
+    if (idx === toIndex) {
+      return {
+        ...stage,
+        imageSrc: fromStage.imageSrc,
+        imageBytes: fromStage.imageBytes,
+        imageWidth: fromStage.imageWidth,
+        imageHeight: fromStage.imageHeight,
+        drift: undefined,
+        driftOverride: false,
+      };
+    }
+    if (kf1Changed) {
+      return {
+        ...stage,
+        drift: undefined,
+        driftOverride: false,
+      };
+    }
+    return stage;
+  });
+}
+
+/**
+ * Computes next normalized scroll progress [0..1] for Step 7 keyboard scrubbing.
+ * ArrowLeft / ArrowRight step by 5% (1% when Shift is held); Home / End jump to 0 / 1.
+ */
+export function computeKeyboardScrubProgress(
+  current: number,
+  key: string,
+  shiftKey = false
+): number | null {
+  const safeCurrent = Number.isFinite(current) ? Math.min(1, Math.max(0, current)) : 0;
+  const delta = shiftKey ? 0.01 : 0.05;
+  switch (key) {
+    case 'ArrowLeft':
+      return Math.max(0, Math.round((safeCurrent - delta) * 1000) / 1000);
+    case 'ArrowRight':
+      return Math.min(1, Math.round((safeCurrent + delta) * 1000) / 1000);
+    case 'Home':
+      return 0;
+    case 'End':
+      return 1;
+    default:
+      return null;
+  }
+}
+

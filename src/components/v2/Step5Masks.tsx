@@ -8,6 +8,7 @@ import {
   Paintbrush,
   RotateCcw,
   ShieldCheck,
+  SlidersHorizontal,
   Sparkles,
   Undo2,
   Upload,
@@ -23,6 +24,7 @@ import {
   measureMaskMoatOverlap,
   refineExistingMaskRgba,
 } from '../../utils/livingMaskEngine';
+import type { WorkspaceUiMode } from '../../utils/studioWorkspaceUtils';
 import { Step5OcclusionEmitterStudio } from './Step5OcclusionEmitterStudio';
 
 type BrushChannel = 'water' | 'grass' | 'canopy' | 'erase';
@@ -30,6 +32,7 @@ type MaskStudioTab = 'rgb-motion' | 'occlusion-25d' | 'spatial-emitter';
 
 interface Step5MasksProps {
   project: LivingProject;
+  uiMode?: WorkspaceUiMode;
   onUpdateMask: (patch: Partial<MotionMaskSettings>) => void;
   onUpdateProject?: (patch: Partial<LivingProject>) => void;
   onPrevStep: () => void;
@@ -39,6 +42,7 @@ interface Step5MasksProps {
 
 export function Step5Masks({
   project,
+  uiMode = 'simple',
   onUpdateMask,
   onUpdateProject,
   onPrevStep,
@@ -49,6 +53,9 @@ export function Step5Masks({
     getProjectProgressionMode(project) === 'lighting-only'
       ? 'rgb-motion'
       : 'occlusion-25d'
+  );
+  const [showAdvancedTabs, setShowAdvancedTabs] = useState(
+    () => getProjectProgressionMode(project) !== 'lighting-only'
   );
   const [brush, setBrush] = useState<BrushChannel>('water');
   const [brushSize, setBrushSize] = useState(14);
@@ -74,11 +81,9 @@ export function Step5Masks({
   useEffect(() => {
     undoStackRef.current = [];
     setUndoDepth(0);
-    setStudioTab(
-      getProjectProgressionMode(project) === 'lighting-only'
-        ? 'rgb-motion'
-        : 'occlusion-25d'
-    );
+    const isLightingOnly = getProjectProgressionMode(project) === 'lighting-only';
+    setStudioTab(isLightingOnly ? 'rgb-motion' : 'occlusion-25d');
+    setShowAdvancedTabs(!isLightingOnly);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [project.id]);
 
@@ -451,10 +456,14 @@ export function Step5Masks({
           </h1>
           <p className="text-sm text-slate-600 dark:text-slate-400 mt-1">
             {studioTab === 'rgb-motion'
-              ? 'Animate actual painted artwork via a 320×180 RGB mask — Water Shimmer (R), Root-Locked Grass Sway (G), and Canopy Breeze (B).'
+              ? uiMode === 'advanced'
+                ? 'Animate actual painted artwork via a 320×180 RGB mask — Water Shimmer (R), Root-Locked Grass Sway (G), and Canopy Breeze (B).'
+                : 'Paint the areas of your scene that should gently move — Water shimmer, Grass sway, and Tree canopy breeze.'
               : studioTab === 'occlusion-25d'
-                ? 'Punch out your foreground character or product with destination-out blur feather and zero outline stroke so VFX pass behind them.'
-                : 'Position emitter origin, expanding per-stage shatter rings, and outer plasma discharge strike nodes independently for 16:9 and 9:16.'}
+                ? uiMode === 'advanced'
+                  ? 'Punch out your foreground character or product with destination-out blur feather and zero outline stroke so VFX pass behind them.'
+                  : 'Outline your foreground subject so glowing effects pass cleanly behind them.'
+                : 'Place the center of your energy effect and adjust how far particles spread on desktop and mobile.'}
           </p>
         </div>
 
@@ -471,7 +480,7 @@ export function Step5Masks({
               ) : (
                 <Sparkles className="w-3.5 h-3.5" />
               )}
-              <span>Auto-Segment from KF1</span>
+              <span>Auto-Detect Motion Zones</span>
             </button>
           )}
           <button
@@ -493,34 +502,76 @@ export function Step5Masks({
         </div>
       </div>
 
-      {/* Step 5 Mode Switcher: Nature RGB Motion vs 2.5D Occlusion vs Spatial Emitter */}
-      <div
-        role="tablist"
-        aria-label="Mask and spatial geometry studios"
-        className="flex flex-wrap gap-1.5 bg-white dark:bg-[#0E1525] border border-slate-200 dark:border-slate-800 rounded-xl p-2"
-      >
-        {(
-          [
-            ['rgb-motion', 'Nature RGB Motion Mask (R/G/B)'],
-            ['occlusion-25d', '2.5D Foreground Occlusion Mask'],
-            ['spatial-emitter', 'Spatial Emitter, Collision Rings & Strike Nodes'],
-          ] as const
-        ).map(([tabId, tabLabel]) => (
+      {/* Step 5 Mode Switcher: Surface Motion vs Optional Advanced 2.5D Cutout & VFX Emitter */}
+      <div className="flex flex-wrap items-center justify-between gap-2 bg-white dark:bg-[#0E1525] border border-slate-200 dark:border-slate-800 rounded-xl p-2">
+        <div
+          role="tablist"
+          aria-label="Mask and spatial geometry studios"
+          className="flex flex-wrap gap-1.5"
+        >
+          {(
+            [
+              [
+                'rgb-motion',
+                uiMode === 'advanced'
+                  ? 'Nature RGB Motion Mask (R/G/B)'
+                  : 'Surface Motion (Water / Grass / Canopy)',
+              ],
+              ...(uiMode === 'advanced' || showAdvancedTabs || studioTab !== 'rgb-motion'
+                ? ([
+                    [
+                      'occlusion-25d',
+                      uiMode === 'advanced'
+                        ? '2.5D Foreground Occlusion Mask'
+                        : 'Foreground Cutout (2.5D)',
+                    ],
+                    [
+                      'spatial-emitter',
+                      uiMode === 'advanced'
+                        ? 'Spatial Emitter, Collision Rings & Strike Nodes'
+                        : 'VFX Emitter & Rings',
+                    ],
+                  ] as const)
+                : []),
+            ] as const
+          ).map(([tabId, tabLabel]) => (
+            <button
+              key={tabId}
+              type="button"
+              role="tab"
+              aria-selected={studioTab === tabId}
+              onClick={() => setStudioTab(tabId)}
+              className={`px-3.5 py-2 rounded-lg text-xs font-semibold transition-colors ${
+                studioTab === tabId
+                  ? 'bg-slate-900 dark:bg-blue-600 text-white'
+                  : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+              }`}
+            >
+              {tabLabel}
+            </button>
+          ))}
+        </div>
+
+        {uiMode === 'simple' && (
           <button
-            key={tabId}
             type="button"
-            role="tab"
-            aria-selected={studioTab === tabId}
-            onClick={() => setStudioTab(tabId)}
-            className={`px-3.5 py-2 rounded-lg text-xs font-semibold transition-colors ${
-              studioTab === tabId
-                ? 'bg-slate-900 dark:bg-blue-600 text-white'
-                : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
-            }`}
+            onClick={() => {
+              const next = !showAdvancedTabs;
+              setShowAdvancedTabs(next);
+              if (!next && studioTab !== 'rgb-motion') {
+                setStudioTab('rgb-motion');
+              }
+            }}
+            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 whitespace-nowrap"
           >
-            {tabLabel}
+            <SlidersHorizontal className="w-3.5 h-3.5" />
+            <span>
+              {showAdvancedTabs || studioTab !== 'rgb-motion'
+                ? 'Hide Advanced Cutout & Emitter'
+                : 'Advanced: 2.5D Cutout & Emitter'}
+            </span>
           </button>
-        ))}
+        )}
       </div>
 
       {studioTab !== 'rgb-motion' && onUpdateProject ? (

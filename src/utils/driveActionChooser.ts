@@ -91,3 +91,106 @@ export function resolvePostLoginAction(actionId: PostLoginActionId): DriveAction
       return { type: 'close' };
   }
 }
+
+export type ResumableDriveActionId = 'save' | 'open' | 'browse';
+
+export interface LastDriveAction {
+  action: ResumableDriveActionId;
+  folderName?: string;
+  projectTitle?: string;
+  updatedAt: number;
+}
+
+export interface ResumeDriveShortcut {
+  action: ResumableDriveActionId;
+  title: string;
+  subtitle: string;
+}
+
+const LAST_DRIVE_ACTION_STORAGE_KEY = 'aveslution_hf_last_drive_action_v1';
+
+function isResumableAction(value: unknown): value is ResumableDriveActionId {
+  return value === 'save' || value === 'open' || value === 'browse';
+}
+
+/**
+ * Reads non-sensitive UI shortcut metadata (last Drive action + folder display label)
+ * from sessionStorage. OAuth tokens are never stored here.
+ */
+export function getLastDriveAction(
+  storage?: Pick<Storage, 'getItem'> | null
+): LastDriveAction | null {
+  try {
+    const store = storage ?? (typeof window !== 'undefined' ? window.sessionStorage : null);
+    if (!store) return null;
+    const raw = store.getItem(LAST_DRIVE_ACTION_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<LastDriveAction>;
+    if (!parsed || !isResumableAction(parsed.action)) return null;
+    return {
+      action: parsed.action,
+      folderName: typeof parsed.folderName === 'string' ? parsed.folderName.trim() : undefined,
+      projectTitle:
+        typeof parsed.projectTitle === 'string' ? parsed.projectTitle.trim() : undefined,
+      updatedAt: typeof parsed.updatedAt === 'number' ? parsed.updatedAt : Date.now(),
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function saveLastDriveAction(
+  entry: Omit<LastDriveAction, 'updatedAt'> & { updatedAt?: number },
+  storage?: Pick<Storage, 'setItem'> | null
+): void {
+  try {
+    const store = storage ?? (typeof window !== 'undefined' ? window.sessionStorage : null);
+    if (!store) return;
+    const payload: LastDriveAction = {
+      action: entry.action,
+      folderName: entry.folderName?.trim() || undefined,
+      projectTitle: entry.projectTitle?.trim() || undefined,
+      updatedAt: entry.updatedAt ?? Date.now(),
+    };
+    store.setItem(LAST_DRIVE_ACTION_STORAGE_KEY, JSON.stringify(payload));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function buildResumeActionShortcut(
+  lastAction: LastDriveAction | null,
+  selectedFolder: SelectedDriveFolder | null
+): ResumeDriveShortcut | null {
+  if (!lastAction) return null;
+  const folderLabel = selectedFolder?.name?.trim() || lastAction.folderName?.trim() || '';
+
+  if (lastAction.action === 'save') {
+    return {
+      action: 'save',
+      title: folderLabel
+        ? `Quick Save back to "${folderLabel}"`
+        : 'Resume saving current project',
+      subtitle: lastAction.projectTitle
+        ? `Last saved: ${lastAction.projectTitle}`
+        : 'Jump straight back to your Drive save checklist',
+    };
+  }
+
+  if (lastAction.action === 'open') {
+    return {
+      action: 'open',
+      title: folderLabel
+        ? `Open another project from "${folderLabel}"`
+        : 'Resume opening a project from Drive',
+      subtitle: 'Jump straight back to the Drive file & folder picker',
+    };
+  }
+
+  return {
+    action: 'browse',
+    title: folderLabel ? `Resume browsing "${folderLabel}"` : 'Resume managing Drive folders',
+    subtitle: 'View saved files, create subfolders, or switch destination',
+  };
+}
+

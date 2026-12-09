@@ -16,6 +16,7 @@ import {
 import type { LivingProject, NativeAspectKey } from '../../types/livingHyperframe';
 import { ensureDualAspectSets } from '../../utils/livingCatalog';
 import { LivingHyperframeRenderer } from '../../utils/livingRenderer';
+import { computeKeyboardScrubProgress } from '../../utils/studioWorkspaceUtils';
 import { VfxAudioSynth } from '../../utils/vfxAudioSynth';
 
 interface Step7LiveStageProps {
@@ -180,6 +181,46 @@ export function Step7LiveStage({
 
   const progressRef = useRef(progress);
   progressRef.current = progress;
+
+  // Keyboard shortcuts on Live Stage: Space toggles Auto-Breathe, Arrows/Home/End scrub progress
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+
+      if (e.code === 'Space' || e.key === ' ') {
+        if (target && (target.tagName === 'BUTTON' || target.tagName === 'A')) {
+          return;
+        }
+        e.preventDefault();
+        setPlaybackMode((m) => (m === 'scrub' ? 'breathe' : 'scrub'));
+        return;
+      }
+
+      const nextProgress = computeKeyboardScrubProgress(progressRef.current, e.key, e.shiftKey);
+      if (nextProgress !== null) {
+        e.preventDefault();
+        setPlaybackMode('scrub');
+        setProgress(nextProgress);
+        const scroller = scrollContainerRef.current;
+        if (scroller) {
+          const maxScroll = Math.max(1, scroller.scrollHeight - scroller.clientHeight);
+          scroller.scrollTop = nextProgress * maxScroll;
+        }
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
 
   // Hold-to-Charge Kinetic Gravity Vortex rAF driver
   useEffect(() => {
@@ -658,40 +699,71 @@ export function Step7LiveStage({
       </div>
 
       {/* Bottom Precision Scrub Bar */}
-      <div className="bg-white dark:bg-[#0E1525] border border-slate-200 dark:border-slate-800 rounded-xl px-4 py-3 flex flex-col sm:flex-row sm:items-center gap-3">
-        <div className="flex items-center gap-2 text-xs font-mono tabular-nums text-slate-700 dark:text-slate-300 shrink-0">
-          <span className="font-semibold text-slate-900 dark:text-white">
-            {activeStage?.label || 'Stage 1'}
+      <div className="bg-white dark:bg-[#0E1525] border border-slate-200 dark:border-slate-800 rounded-xl px-4 py-3 space-y-2">
+        <div className="flex flex-col sm:flex-row sm:items-center gap-3">
+          <div className="flex items-center gap-2 text-xs font-mono tabular-nums text-slate-700 dark:text-slate-300 shrink-0">
+            <span className="font-semibold text-slate-900 dark:text-white">
+              {activeStage?.label || 'Stage 1'}
+            </span>
+            <span>·</span>
+            <span>{Math.round(progress * 100)}%</span>
+            <span>·</span>
+            <span>Scroll Length: {project.scrollRunwayVh}vh</span>
+          </div>
+          <input
+            type="range"
+            aria-label="Live stage manual scroll scrubber"
+            min={0}
+            max={1}
+            step={0.005}
+            value={progress}
+            onChange={(e) => {
+              setPlaybackMode('scrub');
+              const val = Number(e.target.value);
+              setProgress(val);
+              const scroller = scrollContainerRef.current;
+              if (scroller) {
+                const maxScroll = Math.max(1, scroller.scrollHeight - scroller.clientHeight);
+                scroller.scrollTop = val * maxScroll;
+              }
+            }}
+            className="flex-1 hf-slider"
+          />
+          <span className="text-xs text-slate-500 dark:text-slate-400 shrink-0">
+            {tactile.gravityChargeVortex
+              ? 'Hold stage to charge vortex · Release for shatter wave'
+              : `Display: ${slotOverlayMode === 'wordless' ? 'Clean Mode' : 'Site Overlay'}`}
           </span>
-          <span>·</span>
-          <span>{Math.round(progress * 100)}%</span>
-          <span>·</span>
-          <span>{project.scrollRunwayVh}vh sticky</span>
         </div>
-        <input
-          type="range"
-          aria-label="Live stage manual scroll scrubber"
-          min={0}
-          max={1}
-          step={0.005}
-          value={progress}
-          onChange={(e) => {
-            setPlaybackMode('scrub');
-            const val = Number(e.target.value);
-            setProgress(val);
-            const scroller = scrollContainerRef.current;
-            if (scroller) {
-              const maxScroll = Math.max(1, scroller.scrollHeight - scroller.clientHeight);
-              scroller.scrollTop = val * maxScroll;
-            }
-          }}
-          className="flex-1 hf-slider"
-        />
-        <span className="text-xs text-slate-500 dark:text-slate-400 shrink-0">
-          {tactile.gravityChargeVortex
-            ? 'Hold stage to charge gravity vortex · Release for shatter wave'
-            : `Slot: ${slotOverlayMode === 'wordless' ? 'Wordless (#hero-slot empty)' : 'Site Overlay'}`}
-        </span>
+
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-slate-100 dark:border-slate-800/80 text-[11px] text-slate-500 dark:text-slate-400">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+            <span>
+              <kbd className="px-1.5 py-0.5 rounded border border-slate-300 dark:border-slate-700 font-mono text-[10px]">
+                Space
+              </kbd>{' '}
+              Play / Pause Auto-Breathe
+            </span>
+            <span>
+              <kbd className="px-1.5 py-0.5 rounded border border-slate-300 dark:border-slate-700 font-mono text-[10px]">
+                ←
+              </kbd>{' '}
+              <kbd className="px-1.5 py-0.5 rounded border border-slate-300 dark:border-slate-700 font-mono text-[10px]">
+                →
+              </kbd>{' '}
+              Scrub (Shift for fine)
+            </span>
+            <span>
+              <kbd className="px-1.5 py-0.5 rounded border border-slate-300 dark:border-slate-700 font-mono text-[10px]">
+                Ctrl+S
+              </kbd>{' '}
+              Quick Backup
+            </span>
+          </div>
+          <span className="font-mono text-[10px]">
+            {playbackMode === 'breathe' ? 'Auto-Breathe Active' : 'Manual Scrub'}
+          </span>
+        </div>
       </div>
     </div>
   );

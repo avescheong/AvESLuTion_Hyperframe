@@ -20,15 +20,20 @@ import {
   LogOut,
   Package,
   RefreshCw,
+  RotateCcw,
   X,
 } from 'lucide-react';
 import type { LivingProject, StudioMode } from '../../types/livingHyperframe';
 import {
   DRIVE_SUBVIEW_TABS,
   buildPostLoginActions,
+  buildResumeActionShortcut,
   getInitialDriveDrawerView,
+  getLastDriveAction,
   resolvePostLoginAction,
+  saveLastDriveAction,
   type DriveDrawerView,
+  type LastDriveAction,
   type PostLoginActionId,
 } from '../../utils/driveActionChooser';
 import { formatBytes, sanitizeSlug } from '../../utils/hyperframeMath';
@@ -211,6 +216,10 @@ export function GoogleDriveSyncDrawer({
   const projectSlug = sanitizeSlug(activeProject.slug || activeProject.title) || 'hyperframe-project';
   const selectedCount = Object.values(selection).filter(Boolean).length;
 
+  const [lastDriveAction, setLastDriveAction] = useState<LastDriveAction | null>(() =>
+    getLastDriveAction()
+  );
+
   const postLoginActions = useMemo(
     () =>
       buildPostLoginActions({
@@ -221,10 +230,16 @@ export function GoogleDriveSyncDrawer({
     [activeProject.title, selectedFolder, studioMode]
   );
 
+  const resumeShortcut = useMemo(
+    () => buildResumeActionShortcut(lastDriveAction, selectedFolder),
+    [lastDriveAction, selectedFolder]
+  );
+
   // Always let the user choose what to do whenever they freshly log in or reopen the drawer
   useEffect(() => {
     if (open) {
       setActiveView(getInitialDriveDrawerView());
+      setLastDriveAction(getLastDriveAction());
       setFolderTool('none');
       setErrorText('');
     }
@@ -236,11 +251,27 @@ export function GoogleDriveSyncDrawer({
     }
   }, [accessToken]);
 
+  const recordResumableAction = useCallback(
+    (action: 'save' | 'open' | 'browse', folderName?: string) => {
+      const entry = {
+        action,
+        folderName: folderName || selectedFolder?.name,
+        projectTitle: activeProject.title,
+      };
+      saveLastDriveAction(entry);
+      setLastDriveAction({ ...entry, updatedAt: Date.now() });
+    },
+    [activeProject.title, selectedFolder?.name]
+  );
+
   const handleChooseAction = useCallback(
     (actionId: PostLoginActionId) => {
       setErrorText('');
       const resolved = resolvePostLoginAction(actionId);
       if (resolved.type === 'view') {
+        if (resolved.view === 'save' || resolved.view === 'open' || resolved.view === 'browse') {
+          recordResumableAction(resolved.view);
+        }
         setActiveView(resolved.view);
       } else if (resolved.type === 'composer') {
         onGoToComposer();
@@ -248,7 +279,7 @@ export function GoogleDriveSyncDrawer({
         onClose();
       }
     },
-    [onGoToComposer, onClose]
+    [onGoToComposer, onClose, recordResumableAction]
   );
 
   const handleDriveError = useCallback(
@@ -643,6 +674,7 @@ export function GoogleDriveSyncDrawer({
         }
 
         await refreshFolderContents(dest);
+        recordResumableAction('save', dest.name);
         onNotify(`Saved ${savedSummary.join(', ')} to "${dest.name}" in Google Drive.`);
       } else if (action.kind === 'archive-file' && action.file) {
         const rootId = selectedFolder?.id || (await ensureStudioFolder(accessToken));
@@ -1049,6 +1081,30 @@ export function GoogleDriveSyncDrawer({
                       pick an action and confirm.
                     </p>
                   </div>
+
+                  {resumeShortcut && (
+                    <button
+                      type="button"
+                      onClick={() => handleChooseAction(resumeShortcut.action)}
+                      className="w-full text-left rounded-xl border border-emerald-200 dark:border-emerald-800/80 bg-emerald-50/70 dark:bg-emerald-950/30 hover:bg-emerald-50 dark:hover:bg-emerald-950/45 p-3 transition-colors flex items-center gap-3 group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
+                    >
+                      <div className="w-8 h-8 rounded-lg bg-emerald-600 text-white flex items-center justify-center shrink-0">
+                        <RotateCcw className="w-4 h-4" />
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <p className="text-[10px] font-semibold uppercase tracking-wider text-emerald-700 dark:text-emerald-300">
+                          Resume Last Action
+                        </p>
+                        <p className="text-xs font-bold text-slate-900 dark:text-white truncate">
+                          {resumeShortcut.title}
+                        </p>
+                        <p className="text-[11px] text-slate-600 dark:text-slate-400 truncate">
+                          {resumeShortcut.subtitle}
+                        </p>
+                      </div>
+                      <ChevronRight className="w-4 h-4 text-emerald-700 dark:text-emerald-300 shrink-0 transition-transform group-hover:translate-x-0.5" />
+                    </button>
+                  )}
 
                   <div className="space-y-2.5">
                     {postLoginActions.map((option) => {
