@@ -47,6 +47,20 @@ Run **AvESLuTion Hyperframe** directly in your browser — local-first IndexedDB
 
 ---
 
+## Keyboard Shortcuts
+
+| Context | Shortcut | Action |
+| :--- | :--- | :--- |
+| **Global Studio** | `Ctrl+Z` / `Cmd+Z` | Undo last project edit |
+| **Global Studio** | `Ctrl+Shift+Z` / `Cmd+Shift+Z` | Redo project edit |
+| **Global Studio** | `Ctrl+S` / `Cmd+S` | Quick local project backup (`.hfproj.json`) |
+| **Step 3 & Step 4** | `Ctrl+V` / `Cmd+V` | Paste clipboard image directly into active slot |
+| **Step 7 Live Stage** | `Space` | Play / Pause Auto-Breathe playback |
+| **Step 7 Live Stage** | `←` / `→` (`Shift` for fine) | Scrub scroll progress (`±5%`, or `±1%` with `Shift`) |
+| **Step 7 Live Stage** | `Home` / `End` | Jump to `0%` start or `100%` end of scroll arc |
+
+---
+
 ## Quick Start (Local Development)
 
 ```bash
@@ -65,6 +79,8 @@ npm run build
 npm run release
 ```
 
+For Docker or VPS self-hosting instructions, see [`SELF_HOSTING.md`](./SELF_HOSTING.md).
+
 ---
 
 ## Project Structure
@@ -81,15 +97,17 @@ npm run release
 │   │   ├── ProductWebsite.tsx              # Product landing site & interactive overview
 │   │   └── v2/
 │   │       ├── LivingHyperframeStudio.tsx  # Main workspace shell, undo/redo & project state
-│   │       ├── CommandBar.tsx              # Header, inline rename, undo/redo & 8-step rail
+│   │       ├── CommandBar.tsx              # Header, inline rename, More menu & 8-step rail
 │   │       ├── ProjectsDrawer.tsx          # My Projects drawer (thumbnails, search, safe delete)
-│   │       ├── GoogleDriveSyncDrawer.tsx   # Post-login action chooser & Google Drive sync UI
+│   │       ├── GoogleDriveSyncDrawer.tsx   # Post-login action chooser, Resume shortcut & Drive sync
 │   │       ├── PageComposerView.tsx        # Multi-act page composer & modular Drive sync
 │   │       └── Step1Ideas.tsx .. Step8QaExport.tsx
 │   ├── types/livingHyperframe.ts           # Shared TypeScript interfaces
 │   └── utils/                              # Renderer, exporters, Drive sync, undo history & tests
 ├── CHANGELOG.md
+├── CLOSED_LOOP_CONTRACT.json               # Ecosystem closed-loop integration contract
 ├── LICENSE
+├── SELF_HOSTING.md                         # Docker & Node self-hosting guide
 ├── package.json
 └── vite.config.ts
 ```

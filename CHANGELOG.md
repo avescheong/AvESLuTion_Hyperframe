@@ -2,6 +2,13 @@
 
 All notable changes to **AvESLuTion Hyperframe** are documented here.
 
+## [4.0.0] — 2026-12-09
+
+### Added
+- **8-Step Guided Studio & Multi-Act Page Composer**: Dual-aspect (`16:9` + `9:16`) keyframe studio, RGB motion masks, 2.5D foreground occlusion, spatial emitters, tactile WebGL2 + Canvas2D stage, automated QA checks, and multi-act landing page composer with shared sprite deduplication.
+- **User-Controlled Google Drive Sync**: Post-login **"What would you like to do?"** action hub, **"Resume Last Action"** session shortcut, Google Picker folder/file selection, direct **"Save to Google Drive"** exports right inside Step 8, memory-only OAuth tokens, mandatory confirmation modals, and non-destructive archiving.
+- **Creation & Workspace Convenience**: Per-project Undo/Redo (`Ctrl+Z` / `Ctrl+Shift+Z`), global Quick Backup (`Ctrl+S`), remembered active step per project, inline project rename, upgraded My Projects drawer (KF1 thumbnails, live search, safe delete with Undo toast), Step 4 drag-to-reorder & direct `Ctrl+V` paste, Step 7 keyboard playback/scrubbing (`Space`, `←`/`→`, `Home`/`End`), Simple / Advanced plain-language mode, and a compact mobile/tablet **More** menu.
+
 ## [1.0.0] — 2026-11-29
 
 ### Added
