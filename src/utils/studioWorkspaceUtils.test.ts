@@ -9,6 +9,7 @@ import {
   computeKeyboardScrubProgress,
   createEmptyHistory,
   filterProjectsByQuery,
+  findNextPasteSlotIndex,
   findSyncableActIds,
   getSavedStepForProject,
   getSavedUiMode,
@@ -19,6 +20,8 @@ import {
   popUndo,
   pushHistorySnapshot,
   reorderStageMedia,
+  resolveAltStepJump,
+  resolveStep5PaintShortcut,
   saveStepForProject,
   saveUiMode,
   syncActSlotWithProject,
@@ -243,6 +246,75 @@ describe('Studio workspace convenience utilities', () => {
     assert.equal(updatedSlot.navLabel, matchingSlot.navLabel);
     assert.equal(updatedSlot.bridgeAfter, matchingSlot.bridgeAfter);
     assert.deepEqual(findSyncableActIds(synced, [editedProject]), []);
+  });
+
+  it('auto-advances to the next empty paste slot and wraps cleanly before falling back sequentially', () => {
+    // Empty slots after current index -> picks next empty slot
+    assert.equal(
+      findNextPasteSlotIndex(
+        [{ imageSrc: 'kf1' }, {}, { imageSrc: 'kf3' }, {}],
+        0
+      ),
+      1
+    );
+    assert.equal(
+      findNextPasteSlotIndex(
+        [{ imageSrc: 'kf1' }, { imageSrc: 'kf2' }, { imageSrc: 'kf3' }, {}],
+        1
+      ),
+      3
+    );
+    // Wraps back to earlier empty slot if trailing slots are already filled
+    assert.equal(
+      findNextPasteSlotIndex(
+        [{ imageSrc: 'kf1' }, {}, { imageSrc: 'kf3' }, { imageSrc: 'kf4' }],
+        2,
+        1
+      ),
+      1
+    );
+    // All slots filled -> steps sequentially up to final index
+    assert.equal(
+      findNextPasteSlotIndex(
+        [{ imageSrc: 'kf1' }, { imageSrc: 'kf2' }, { imageSrc: 'kf3' }],
+        1
+      ),
+      2
+    );
+    assert.equal(
+      findNextPasteSlotIndex(
+        [{ imageSrc: 'kf1' }, { imageSrc: 'kf2' }, { imageSrc: 'kf3' }],
+        2
+      ),
+      2
+    );
+  });
+
+  it('resolves Step 5 paint hotkeys and routes Ctrl+Z to mask brushstroke undo', () => {
+    assert.equal(resolveStep5PaintShortcut({ key: '1' }), 'water');
+    assert.equal(resolveStep5PaintShortcut({ key: '2' }), 'grass');
+    assert.equal(resolveStep5PaintShortcut({ key: '3' }), 'canopy');
+    assert.equal(resolveStep5PaintShortcut({ key: 'e' }), 'erase');
+    assert.equal(resolveStep5PaintShortcut({ key: 'E' }), 'erase');
+    assert.equal(resolveStep5PaintShortcut({ key: '4' }), 'erase');
+    assert.equal(resolveStep5PaintShortcut({ key: '[' }), 'brush-smaller');
+    assert.equal(resolveStep5PaintShortcut({ key: ']' }), 'brush-larger');
+    assert.equal(resolveStep5PaintShortcut({ key: 'p' }), 'toggle-live-preview');
+    assert.equal(resolveStep5PaintShortcut({ key: 'z', ctrlKey: true }), 'undo-mask');
+    assert.equal(resolveStep5PaintShortcut({ key: 'Z', metaKey: true }), 'undo-mask');
+    assert.equal(resolveStep5PaintShortcut({ key: 'z', ctrlKey: true, shiftKey: true }), null);
+    assert.equal(resolveStep5PaintShortcut({ key: '1', altKey: true }), null);
+  });
+
+  it('resolves Alt+1 through Alt+8 quick step jumps across Windows/Linux and macOS', () => {
+    assert.equal(resolveAltStepJump({ key: '1', altKey: true }), 1);
+    assert.equal(resolveAltStepJump({ key: '5', altKey: true }), 5);
+    assert.equal(resolveAltStepJump({ key: '8', altKey: true }), 8);
+    // macOS Option+Number emits special characters in key, so Digit1..Digit8 code works too
+    assert.equal(resolveAltStepJump({ key: '∞', code: 'Digit5', altKey: true }), 5);
+    assert.equal(resolveAltStepJump({ key: '9', code: 'Digit9', altKey: true }), null);
+    assert.equal(resolveAltStepJump({ key: '5', altKey: false }), null);
+    assert.equal(resolveAltStepJump({ key: '5', altKey: true, ctrlKey: true }), null);
   });
 });
 

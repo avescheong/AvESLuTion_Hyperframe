@@ -23,9 +23,9 @@ Run **AvESLuTion Hyperframe** directly in your browser — local-first IndexedDB
 ### 1. 8-Step Guided Studio (`#guided` / `#studio`)
 1. **Ideas & Reference Sanctuaries:** Start from 4 verified production references (`Tropical Rainforest Lake`, `Nordic Fjord`, `Sci-Fi Sacred Rune Portal`, `Celestial Sunken Observatory`), saved custom templates, starter archetypes, or Gemini Bridge / Direct API idea scouting.
 2. **Keyframe Plan & Scroll Arc:** Configure `4 / 6 / 8 / 10` keyframe tiers, scroll runway (`vh`), lighting-only vs. additive VFX vs. subject-outpaint progression, and editorial copy beats.
-3. **Gemini Prompt Studio:** Compile pixel-locked `16:9` & `9:16` prompts, subject reference prompts, and sprite cutout prompts with automatic prompt-hygiene checks and clipboard paste (`Ctrl+V`) return-upload.
-4. **Dual-Aspect Keyframes, Visual Compare & 1-Click Mobile Crops:** Upload, batch-drop, or click any slot to paste directly (`Ctrl+V`), **drag cards (or use arrow buttons) to reorder frames** in place, slice contact sheets, normalize to WebP, run automated camera alignment audits against KF1, inspect any frame via the **Visual Alignment Compare modal (Onion-Skin opacity slider, Auto/Manual Blink, and Split Wipe)**, and generate native `720×1280` **9:16 mobile plates from 16:9 desktop frames** in one click with a live horizontal focal-point preview.
-5. **Motion Masks, 2.5D Occlusion & Spatial Emitter:** Paint 3-channel RGB motion masks (water shimmer, root-locked grass, canopy breeze) with 2x loupe and undo, plus optional advanced 2.5D foreground cutout polygons and per-stage spatial emitters.
+3. **Gemini Prompt Studio:** Compile pixel-locked `16:9` & `9:16` prompts, subject reference prompts, and sprite cutout prompts with automatic prompt-hygiene checks, clipboard paste (`Ctrl+V`) return-upload, and **auto-advance to the next empty frame** (`Next paste → KFn`).
+4. **Dual-Aspect Keyframes, Visual Compare & 1-Click Mobile Crops:** Upload, batch-drop, or paste (`Ctrl+V` with automatic **Next paste → KFn** auto-advance across empty slots), **drag cards (or use arrow buttons) to reorder frames** in place, slice contact sheets, normalize to WebP, run automated camera alignment audits against KF1, inspect any frame via the **Visual Alignment Compare modal (Onion-Skin opacity slider, Auto/Manual Blink, and Split Wipe)**, and generate native `720×1280` **9:16 mobile plates from 16:9 desktop frames** in one click with a live horizontal focal-point preview.
+5. **Motion Masks, Inline Live Motion Preview & Paint Hotkeys:** Paint 3-channel RGB motion masks (water shimmer, root-locked grass, canopy breeze) with 2x loupe, **inline "Preview Motion Live" (`P`) toggle** right on the canvas to audition water/grass/canopy motion at 60 FPS without leaving Step 5, brushstroke-first `Ctrl+Z` undo, paint hotkeys (`1`/`2`/`3` channels, `E` eraser, `[` / `]` brush size), plus optional advanced 2.5D foreground cutout polygons and per-stage spatial emitters.
 6. **60 FPS Ambient FX & Energy VFX:** Layer wind gusts, clouds, birds, falling petals/leaves/snow/embers, shattering sprites, and 7 plasma/optical VFX modules with instant mood presets.
 7. **Live Tactile Stage:** Audition responsive `16:9` and `9:16` scroll scrubbing, auto-breathe playback, draggable before/after wipe, hold-to-charge gravity vortex, Web Audio synth, and keyboard shortcuts (`Space` play/pause, `←`/`→` scrub, `Shift+←`/`→` fine scrub, `Home`/`End`).
 8. **Dual-Aspect QA & Packager:** Run automated pre-flight quality checks with 1-click fixes, export lean Netlify Split-Asset ZIPs, Standalone Preview ZIPs, or Offline HTML files locally, **save final builds directly to Google Drive** with confirmation, and reveal copy-ready embed snippets.
@@ -43,7 +43,7 @@ Run **AvESLuTion Hyperframe** directly in your browser — local-first IndexedDB
 - **Drag-and-Drop Import Anywhere:** Drop any `.hfproj.json` project backup or `.hfcomp.json` multi-act composition onto any screen in the studio to open and persist it immediately (while leaving Step 3 & Step 4 image dropzones completely untouched).
 - **Simple / Advanced Mode & Plain-Language Labels:** Switch between **Simple** (plain-English labels like *Scroll Length* and *Hide On-Screen Indicator*, with drift math, cutout polygons, and embed code tucked behind optional toggles) and **Advanced** (full technical telemetry) from the top-right **More** menu.
 - **Full Mobile & Tablet Parity:** A compact **More (`...`)** menu in the top bar gives phone and tablet users full access to **Undo / Redo**, **Save Work (`.hfproj.json`)**, **Gemini Bridge / Direct API**, and **Simple / Advanced** mode without crowding the header.
-- **Keyboard Shortcuts & Undo/Redo:** Undo (`Ctrl+Z` / `Cmd+Z`), Redo (`Ctrl+Shift+Z` / `Cmd+Shift+Z`), and Quick Local Backup (`Ctrl+S` / `Cmd+S`) work globally across the studio, alongside Step 4 compare shortcuts (`Space` / `Esc`) and Step 7 playback shortcuts (`Space`, `←`/`→`, `Home`/`End`).
+- **Discoverable Keyboard Shortcuts (`?`), Quick Step Jump & Undo/Redo:** Press `?` (or open **Keyboard Shortcuts** from the `...` **More** menu) to view every hotkey at a glance; jump directly between steps with `Alt+1`–`Alt+8`; use Undo (`Ctrl+Z` / `Cmd+Z`), Redo (`Ctrl+Shift+Z` / `Cmd+Shift+Z`), and Quick Local Backup (`Ctrl+S` / `Cmd+S`) globally; use Step 5 paint hotkeys (`1`/`2`/`3`, `E`, `[`/`]`, `P`); and scrub Step 7 with `Space`, `←`/`→`, `Home`/`End`.
 - **Remember Where You Left Off:** Auto-saves both active Studio projects and Page Composer multi-act builds locally with subtle `"Saving..."` / `"Saved"` feedback and remembers the last active step for each project across reloads.
 - **My Projects Drawer & Inline Rename:** Rename the active project directly in the top bar or inside **My Projects**, browse projects with KF1 thumbnails and live search, jump straight to Google Drive, and delete safely with inline confirmation plus a 1-click **Undo** toast.
 
@@ -53,11 +53,16 @@ Run **AvESLuTion Hyperframe** directly in your browser — local-first IndexedDB
 
 | Context | Shortcut | Action |
 | :--- | :--- | :--- |
-| **Global Studio** | `Ctrl+Z` / `Cmd+Z` | Undo last project edit |
+| **Global Studio** | `?` | Open or close the Keyboard Shortcuts overlay |
+| **Global Studio** | `Alt+1` – `Alt+8` | Jump directly to Pipeline Steps 1 through 8 |
+| **Global Studio** | `Ctrl+Z` / `Cmd+Z` | Undo last project edit (or brushstroke while painting in Step 5) |
 | **Global Studio** | `Ctrl+Shift+Z` / `Cmd+Shift+Z` | Redo project edit |
 | **Global Studio** | `Ctrl+S` / `Cmd+S` | Quick local project backup (`.hfproj.json`) |
-| **Step 3 & Step 4** | `Ctrl+V` / `Cmd+V` | Paste clipboard image directly into active slot |
+| **Step 3 & Step 4** | `Ctrl+V` / `Cmd+V` | Paste clipboard image & auto-advance to next empty slot |
 | **Step 4 Visual Compare** | `Space` / `Esc` | Flip Blink frame (`KF1` ↔ `KFn`) or close Alignment Compare modal |
+| **Step 5 Motion Masks** | `1` / `2` / `3` / `E` | Switch brush: Water `[R]`, Grass `[G]`, Canopy `[B]`, or Eraser |
+| **Step 5 Motion Masks** | `[` / `]` | Decrease or increase brush radius |
+| **Step 5 Motion Masks** | `P` | Toggle inline 60 FPS Live Motion Preview on canvas |
 | **Step 7 Live Stage** | `Space` | Play / Pause Auto-Breathe playback |
 | **Step 7 Live Stage** | `←` / `→` (`Shift` for fine) | Scrub scroll progress (`±5%`, or `±1%` with `Shift`) |
 | **Step 7 Live Stage** | `Home` / `End` | Jump to `0%` start or `100%` end of scroll arc |
@@ -73,7 +78,7 @@ npm install
 # Start Express + Vite dev server (http://localhost:3000)
 npm run dev
 
-# Type-check and run all unit tests (99 tests)
+# Type-check and run all unit tests (102 tests)
 npm run lint
 npm test
 
@@ -116,6 +121,7 @@ For full Docker, OAuth2 refresh token, and CLI instructions, see [`SELF_HOSTING.
 │   │       ├── GoogleDriveSyncDrawer.tsx   # Post-login action chooser, Resume shortcut & Drive sync
 │   │       ├── PageComposerView.tsx        # Auto-saved multi-act composer, Edit in Studio & sync
 │   │       ├── AlignmentCompareModal.tsx   # Step 4 Onion-Skin, Blink & Split Wipe alignment inspector
+│   │       ├── ShortcutsModal.tsx          # Discoverable Keyboard Shortcuts (?) reference overlay
 │   │       └── Step1Ideas.tsx .. Step8QaExport.tsx
 │   ├── server/
 │   │   ├── appPaths.ts                     # APP_ROOT & compiled dist/server.mjs path resolution

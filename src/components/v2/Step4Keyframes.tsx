@@ -40,6 +40,7 @@ import {
 } from '../../utils/livingPromptCompiler';
 import { formatBytes } from '../../utils/hyperframeMath';
 import {
+  findNextPasteSlotIndex,
   reorderStageMedia,
   type WorkspaceUiMode,
 } from '../../utils/studioWorkspaceUtils';
@@ -140,7 +141,9 @@ export function Step4Keyframes({
   const handleSwitchAspectSet = (nextAspect: NativeAspectKey) => {
     if (nextAspect === activeAspect) return;
     setViewAspect(nextAspect);
-    setFocusedSlot(0);
+    const nextStages = dualSets[nextAspect].stages;
+    const firstEmpty = nextStages.findIndex((s) => !s.imageSrc);
+    setFocusedSlot(firstEmpty >= 0 ? firstEmpty : 0);
     setCompareSlotIdx(null);
     if (nextAspect === '9:16' && count9x16 === 0 && count16x9 > 0) {
       setOnlyFillEmptyMobile(false);
@@ -331,8 +334,15 @@ export function Step4Keyframes({
         }
 
         commitActiveSetStages(nextStages);
+        const nextSlot = kf1GatePassed
+          ? findNextPasteSlotIndex(nextStages, slotIdx, 0)
+          : 0;
+        setFocusedSlot(nextSlot);
+        const hasMoreEmpty = nextStages.some((s) => !s.imageSrc);
         onNotify(
-          `Encoded ${activeAspect} KF${slotIdx + 1} (${encoded.width}×${encoded.height} WebP 0.93 · ${formatBytes(encoded.bytes)}).`
+          `Encoded ${activeAspect} KF${slotIdx + 1} (${encoded.width}×${encoded.height} WebP 0.93 · ${formatBytes(encoded.bytes)}).${
+            kf1GatePassed && hasMoreEmpty ? ` Next paste → KF${nextSlot + 1}.` : ''
+          }`
         );
       } catch (err) {
         onNotify(err instanceof Error ? err.message : 'Unable to decode uploaded image.');
@@ -343,6 +353,7 @@ export function Step4Keyframes({
       activeStages,
       auditStagesAgainstKf1,
       commitActiveSetStages,
+      kf1GatePassed,
       onNotify,
       project.mask.maskDataUrl,
       targetDims.h,
@@ -503,12 +514,21 @@ export function Step4Keyframes({
   };
 
   const toggleGate = (key: keyof Kf1VisualGate) => {
+    const nextGate = {
+      ...project.kf1Gate,
+      [key]: !project.kf1Gate[key],
+    };
     onUpdateProject({
-      kf1Gate: {
-        ...project.kf1Gate,
-        [key]: !project.kf1Gate[key],
-      },
+      kf1Gate: nextGate,
     });
+    if (
+      Boolean(kf1?.imageSrc) &&
+      nextGate.zeroStrayText &&
+      nextGate.cleanCopyPocket &&
+      nextGate.zeroFrozenParticles
+    ) {
+      setFocusedSlot(findNextPasteSlotIndex(activeStages, 0, 1));
+    }
   };
 
   const handleApproveAllKf1Gates = () => {
@@ -519,7 +539,11 @@ export function Step4Keyframes({
         zeroFrozenParticles: true,
       },
     });
-    onNotify('KF1 Visual Gate unlocked — KF2..KF' + project.stages.length + ' ready for ingest.');
+    const nextEmpty = findNextPasteSlotIndex(activeStages, 0, 1);
+    setFocusedSlot(nextEmpty);
+    onNotify(
+      `KF1 Visual Gate unlocked — Next paste → KF${nextEmpty + 1} (press Ctrl+V to fill frames sequentially).`
+    );
   };
 
   const handleApproveStageShift = (idx: number) => {
@@ -1052,22 +1076,31 @@ export function Step4Keyframes({
               to paste into KF{(kf1GatePassed ? focusedSlot : 0) + 1}.
             </p>
           </div>
-          {uiMode === 'simple' && (
-            <button
-              type="button"
-              onClick={() => {
-                if (onChangeUiMode) {
-                  setShowAdvancedMath((v) => !v);
-                } else {
-                  setShowAdvancedMath((v) => !v);
-                }
-              }}
-              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 whitespace-nowrap"
+          <div className="flex flex-wrap items-center gap-2">
+            <span
+              data-testid="step4-next-paste-badge"
+              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border border-blue-200 dark:border-blue-800 bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-300 text-[11px] font-mono font-semibold whitespace-nowrap"
             >
-              <SlidersHorizontal className="w-3.5 h-3.5" />
-              <span>{showAdvancedMath ? 'Hide Drift Math' : 'Show Drift Math'}</span>
-            </button>
-          )}
+              <span>Next paste → KF{(kf1GatePassed ? focusedSlot : 0) + 1}</span>
+              <kbd className="px-1 rounded bg-white/80 dark:bg-slate-900/80 text-[10px]">Ctrl+V</kbd>
+            </span>
+            {uiMode === 'simple' && (
+              <button
+                type="button"
+                onClick={() => {
+                  if (onChangeUiMode) {
+                    setShowAdvancedMath((v) => !v);
+                  } else {
+                    setShowAdvancedMath((v) => !v);
+                  }
+                }}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 whitespace-nowrap"
+              >
+                <SlidersHorizontal className="w-3.5 h-3.5" />
+                <span>{showAdvancedMath ? 'Hide Drift Math' : 'Show Drift Math'}</span>
+              </button>
+            )}
+          </div>
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4 items-start">
@@ -1182,8 +1215,8 @@ export function Step4Keyframes({
                       </span>
                     </div>
                     {isFocused && !isLockedOut && (
-                      <span className="px-1.5 py-0.5 rounded bg-blue-600/90 text-[9px] font-mono font-semibold text-white shrink-0">
-                        Ctrl+V
+                      <span className="px-1.5 py-0.5 rounded bg-blue-600/95 text-[9px] font-mono font-semibold text-white shrink-0">
+                        Next paste · Ctrl+V
                       </span>
                     )}
                   </div>

@@ -4,6 +4,8 @@ import {
   Cloud,
   Download,
   FolderOpen,
+  HelpCircle,
+  Keyboard,
   Moon,
   MoreHorizontal,
   Pencil,
@@ -64,6 +66,7 @@ interface CommandBarProps {
   isSigningIn: boolean;
   onGoogleSignIn: () => void;
   onOpenDriveSync: () => void;
+  onOpenShortcuts?: () => void;
 }
 
 export function CommandBar({
@@ -95,6 +98,7 @@ export function CommandBar({
   isSigningIn,
   onGoogleSignIn,
   onOpenDriveSync,
+  onOpenShortcuts,
 }: CommandBarProps) {
   const [isRenaming, setIsRenaming] = useState(false);
   const [draftTitle, setDraftTitle] = useState(projectTitle);
@@ -322,6 +326,19 @@ export function CommandBar({
             )}
           </button>
 
+          {/* Keyboard Shortcuts (?) Quick Trigger (desktop) */}
+          {onOpenShortcuts && (
+            <button
+              type="button"
+              onClick={onOpenShortcuts}
+              aria-label="Keyboard shortcuts"
+              title="Keyboard shortcuts (?)"
+              className="hidden lg:inline-flex items-center justify-center p-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
+            >
+              <HelpCircle className="w-4 h-4" />
+            </button>
+          )}
+
           {/* Save Work (.hfproj.json) with subtle auto-save cue */}
           <button
             type="button"
@@ -545,6 +562,25 @@ export function CommandBar({
                       <span>Redo</span>
                     </button>
                   </div>
+                  {onOpenShortcuts && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        onOpenShortcuts();
+                        setMoreMenuOpen(false);
+                      }}
+                      className="w-full inline-flex items-center justify-between gap-2 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors"
+                    >
+                      <span className="inline-flex items-center gap-1.5">
+                        <Keyboard className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
+                        <span>Keyboard Shortcuts</span>
+                      </span>
+                      <kbd className="px-1.5 py-0.5 rounded border border-slate-200 dark:border-slate-700 text-[10px] font-mono">
+                        ?
+                      </kbd>
+                    </button>
+                  )}
                   <button
                     type="button"
                     role="menuitem"
@@ -583,7 +619,7 @@ export function CommandBar({
                     type="button"
                     onClick={() => onSelectStep(step.id)}
                     aria-current={isActive ? 'step' : undefined}
-                    title={step.title}
+                    title={`${step.title} (Alt+${step.id})`}
                     className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 ${
                       isActive
                         ? 'bg-slate-900 dark:bg-blue-600 text-white shadow-xs'

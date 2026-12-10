@@ -347,4 +347,86 @@ export function syncActSlotWithProject(
   };
 }
 
+/**
+ * Picks the next best slot index to focus after dropping/pasting an image into `currentIndex`.
+ * Prefers the first empty slot after `currentIndex`, wraps around to the first empty slot from
+ * `minUnlockedIndex`, and falls back to the next sequential slot if all frames are already filled.
+ */
+export function findNextPasteSlotIndex(
+  stages: ReadonlyArray<{ imageSrc?: string }>,
+  currentIndex: number,
+  minUnlockedIndex = 0
+): number {
+  const len = stages.length;
+  if (len <= 0) return 0;
+  const safeMin = Math.max(0, Math.min(len - 1, minUnlockedIndex));
+  const safeCur = Math.max(safeMin, Math.min(len - 1, currentIndex));
+
+  for (let i = safeCur + 1; i < len; i++) {
+    if (!stages[i]?.imageSrc) return i;
+  }
+  for (let i = safeMin; i < safeCur; i++) {
+    if (!stages[i]?.imageSrc) return i;
+  }
+  return Math.min(len - 1, safeCur + 1);
+}
+
+export type Step5PaintShortcutAction =
+  | 'water'
+  | 'grass'
+  | 'canopy'
+  | 'erase'
+  | 'brush-smaller'
+  | 'brush-larger'
+  | 'toggle-live-preview'
+  | 'undo-mask';
+
+/**
+ * Maps Step 5 keyboard events to RGB mask painting / preview actions.
+ */
+export function resolveStep5PaintShortcut(e: {
+  key: string;
+  ctrlKey?: boolean;
+  metaKey?: boolean;
+  altKey?: boolean;
+  shiftKey?: boolean;
+}): Step5PaintShortcutAction | null {
+  if (e.altKey) return null;
+  const lower = e.key.toLowerCase();
+  if ((e.ctrlKey || e.metaKey) && !e.shiftKey && lower === 'z') {
+    return 'undo-mask';
+  }
+  if (e.ctrlKey || e.metaKey) return null;
+  if (e.key === '1') return 'water';
+  if (e.key === '2') return 'grass';
+  if (e.key === '3') return 'canopy';
+  if (e.key === '4' || lower === 'e') return 'erase';
+  if (e.key === '[') return 'brush-smaller';
+  if (e.key === ']') return 'brush-larger';
+  if (lower === 'p') return 'toggle-live-preview';
+  return null;
+}
+
+/**
+ * Resolves Alt+1 through Alt+8 into GuidedStepId (1..8).
+ * Inspects both `key` and `code` (Digit1..Digit8) so macOS Option+Number works reliably.
+ */
+export function resolveAltStepJump(e: {
+  key: string;
+  code?: string;
+  altKey?: boolean;
+  ctrlKey?: boolean;
+  metaKey?: boolean;
+}): GuidedStepId | null {
+  if (!e.altKey || e.ctrlKey || e.metaKey) return null;
+  if (e.key >= '1' && e.key <= '8') {
+    return Number(e.key) as GuidedStepId;
+  }
+  if (e.code && /^Digit[1-8]$/.test(e.code)) {
+    return Number(e.code.slice(5)) as GuidedStepId;
+  }
+  return null;
+}
+
+
 

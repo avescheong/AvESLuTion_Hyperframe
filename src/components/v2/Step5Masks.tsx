@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
@@ -6,6 +6,7 @@ import {
   Eye,
   Loader2,
   Paintbrush,
+  Play,
   RotateCcw,
   ShieldCheck,
   SlidersHorizontal,
@@ -14,8 +15,14 @@ import {
   Upload,
 } from 'lucide-react';
 import type { LivingProject, MotionMaskSettings } from '../../types/livingHyperframe';
-import { getReferenceMaskForPreset } from '../../utils/livingCatalog';
+import {
+  createDefaultEnergyVfxPack,
+  createDefaultSpriteEmitter,
+  ensureDualAspectSets,
+  getReferenceMaskForPreset,
+} from '../../utils/livingCatalog';
 import { getProjectProgressionMode } from '../../utils/livingPromptCompiler';
+import { LivingHyperframeRenderer } from '../../utils/livingRenderer';
 import {
   MASK_HEIGHT,
   MASK_WIDTH,
@@ -24,7 +31,10 @@ import {
   measureMaskMoatOverlap,
   refineExistingMaskRgba,
 } from '../../utils/livingMaskEngine';
-import type { WorkspaceUiMode } from '../../utils/studioWorkspaceUtils';
+import {
+  resolveStep5PaintShortcut,
+  type WorkspaceUiMode,
+} from '../../utils/studioWorkspaceUtils';
 import { Step5OcclusionEmitterStudio } from './Step5OcclusionEmitterStudio';
 
 type BrushChannel = 'water' | 'grass' | 'canopy' | 'erase';
@@ -67,20 +77,39 @@ export function Step5Masks({
   });
   const [overlapCount, setOverlapCount] = useState(0);
   const [undoDepth, setUndoDepth] = useState(0);
+  const [previewMotionLive, setPreviewMotionLive] = useState(false);
 
   const maskCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const displayCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const loupeCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const liveGlCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const liveFxCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const liveRendererRef = useRef<LivingHyperframeRenderer | null>(null);
   const kf1ImgRef = useRef<HTMLImageElement | null>(null);
   const isDrawingRef = useRef(false);
   const undoStackRef = useRef<ImageData[]>([]);
 
   const kf1Src = project.stages[0]?.imageSrc || '';
   const referenceMaskSrc = getReferenceMaskForPreset(project.presetId);
+  const dualSets = useMemo(() => ensureDualAspectSets(project), [project]);
+  const livePreviewFx = useMemo(
+    () => ({
+      ...project.fx,
+      clouds: { ...project.fx.clouds, enabled: false },
+      birds: { ...project.fx.birds, enabled: false },
+      falling: { ...project.fx.falling, enabled: false },
+      glints: { ...project.fx.glints, enabled: false },
+      godRays: { ...project.fx.godRays, enabled: false },
+      spriteEmitter: createDefaultSpriteEmitter(false),
+      energyPack: createDefaultEnergyVfxPack(false),
+    }),
+    [project.fx]
+  );
 
   useEffect(() => {
     undoStackRef.current = [];
     setUndoDepth(0);
+    setPreviewMotionLive(false);
     const isLightingOnly = getProjectProgressionMode(project) === 'lighting-only';
     setStudioTab(isLightingOnly ? 'rgb-motion' : 'occlusion-25d');
     setShowAdvancedTabs(!isLightingOnly);
@@ -232,9 +261,54 @@ export function Step5Masks({
   }, [project.mask.maskDataUrl, redrawComposite, studioTab]);
 
   useEffect(() => {
-    if (studioTab !== 'rgb-motion') return;
-    redrawComposite();
-  }, [redrawComposite, studioTab]);
+    if (studioTab !== 'rgb-motion') {
+      setPreviewMotionLive(false);
+      return;
+    }
+    if (!previewMotionLive) {
+      redrawComposite();
+    }
+  }, [previewMotionLive, redrawComposite, studioTab]);
+
+  // Mount / destroy inline 60 FPS Live Motion Preview renderer when toggled ON
+  useEffect(() => {
+    if (!previewMotionLive || studioTab !== 'rgb-motion' || !kf1Src) return;
+    const glCanvas = liveGlCanvasRef.current;
+    const fxCanvas = liveFxCanvasRef.current;
+    if (!glCanvas || !fxCanvas) return;
+
+    const renderer = new LivingHyperframeRenderer(glCanvas, fxCanvas, {
+      keyframeSources: [kf1Src],
+      maskSource: project.mask.maskDataUrl,
+      maskSettings: project.mask,
+      fxSettings: livePreviewFx,
+      progress: 0,
+      aspectSet: dualSets['16:9'],
+    });
+    liveRendererRef.current = renderer;
+
+    const onResize = () => renderer.resize();
+    window.addEventListener('resize', onResize);
+    return () => {
+      window.removeEventListener('resize', onResize);
+      renderer.destroy();
+      liveRendererRef.current = null;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [previewMotionLive, studioTab, kf1Src]);
+
+  // Keep Live Motion Preview synced whenever the user adjusts Water/Grass/Canopy sliders or mask
+  useEffect(() => {
+    if (!previewMotionLive || !liveRendererRef.current) return;
+    liveRendererRef.current.updateConfig({
+      keyframeSources: [kf1Src],
+      maskSource: project.mask.maskDataUrl,
+      maskSettings: project.mask,
+      fxSettings: livePreviewFx,
+      progress: 0,
+      aspectSet: dualSets['16:9'],
+    });
+  }, [dualSets, kf1Src, livePreviewFx, previewMotionLive, project.mask]);
 
   const paintAt = (nx: number, ny: number) => {
     const maskCanvas = maskCanvasRef.current;
@@ -347,27 +421,45 @@ export function Step5Masks({
     img.src = url;
   };
 
-  // Keyboard shortcuts: 1 Water, 2 Grass, 3 Canopy, 4 Erase, [ / ] size, Ctrl+Z Undo
+  // Paint hotkeys (capture phase so Ctrl+Z routes to local brushstroke undo before global project undo)
   useEffect(() => {
     if (studioTab !== 'rgb-motion') return;
     const onKeyDown = (e: KeyboardEvent) => {
-      const tag = (e.target as HTMLElement | null)?.tagName;
-      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z') {
-        e.preventDefault();
-        handleUndo();
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+      ) {
         return;
       }
-      if (e.key === '1') setBrush('water');
-      else if (e.key === '2') setBrush('grass');
-      else if (e.key === '3') setBrush('canopy');
-      else if (e.key === '4') setBrush('erase');
-      else if (e.key === '[') setBrushSize((s) => Math.max(6, s - 2));
-      else if (e.key === ']') setBrushSize((s) => Math.min(48, s + 2));
+      const action = resolveStep5PaintShortcut(e);
+      if (!action) return;
+      if (action === 'undo-mask') {
+        if (undoStackRef.current.length > 0) {
+          e.preventDefault();
+          e.stopPropagation();
+          handleUndo();
+        }
+        return;
+      }
+      e.preventDefault();
+      if (action === 'water' || action === 'grass' || action === 'canopy' || action === 'erase') {
+        setBrush(action);
+        setPreviewMotionLive(false);
+      } else if (action === 'brush-smaller') {
+        setBrushSize((s) => Math.max(6, s - 2));
+      } else if (action === 'brush-larger') {
+        setBrushSize((s) => Math.min(48, s + 2));
+      } else if (action === 'toggle-live-preview' && kf1Src) {
+        setPreviewMotionLive((v) => !v);
+      }
     };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [handleUndo, studioTab]);
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
+  }, [handleUndo, kf1Src, studioTab]);
 
   const commitMaskCanvas = () => {
     const maskCanvas = maskCanvasRef.current;
@@ -585,25 +677,29 @@ export function Step5Masks({
         <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
         {/* Main Interactive Mask Canvas */}
         <section className="xl:col-span-8 bg-white dark:bg-[#0E1525] border border-slate-200 dark:border-slate-800 rounded-xl p-4 space-y-3">
-          {/* Brush Toolbar */}
+          {/* Brush Toolbar + Live Motion Preview Toggle */}
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div role="group" aria-label="RGB Mask brush channel" className="flex flex-wrap items-center gap-1.5">
               {(
                 [
-                  { id: 'water', label: 'Paint Water [R]', dot: 'bg-red-500' },
-                  { id: 'grass', label: 'Paint Grass [G]', dot: 'bg-emerald-500' },
-                  { id: 'canopy', label: 'Paint Canopy [B]', dot: 'bg-blue-500' },
-                  { id: 'erase', label: 'Erase', dot: 'bg-slate-400' },
+                  { id: 'water', label: 'Water [R]', keyHint: '1', dot: 'bg-red-500' },
+                  { id: 'grass', label: 'Grass [G]', keyHint: '2', dot: 'bg-emerald-500' },
+                  { id: 'canopy', label: 'Canopy [B]', keyHint: '3', dot: 'bg-blue-500' },
+                  { id: 'erase', label: 'Erase', keyHint: 'E', dot: 'bg-slate-400' },
                 ] as const
               ).map((tool) => {
-                const active = brush === tool.id;
+                const active = !previewMotionLive && brush === tool.id;
                 return (
                   <button
                     key={tool.id}
                     type="button"
-                    onClick={() => setBrush(tool.id)}
+                    onClick={() => {
+                      setBrush(tool.id);
+                      setPreviewMotionLive(false);
+                    }}
                     aria-pressed={active}
-                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium border transition-colors whitespace-nowrap ${
+                    title={`${tool.label} (Key ${tool.keyHint})`}
+                    className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium border transition-colors whitespace-nowrap ${
                       active
                         ? 'bg-slate-900 dark:bg-blue-600 text-white border-slate-900 dark:border-blue-600'
                         : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800'
@@ -615,6 +711,15 @@ export function Step5Masks({
                       <span className={`w-2.5 h-2.5 rounded-full ${tool.dot}`} />
                     )}
                     <span>{tool.label}</span>
+                    <kbd
+                      className={`text-[10px] font-mono px-1 rounded ${
+                        active
+                          ? 'bg-white/20 text-white'
+                          : 'bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400'
+                      }`}
+                    >
+                      {tool.keyHint}
+                    </kbd>
                   </button>
                 );
               })}
@@ -623,18 +728,38 @@ export function Step5Masks({
             <div className="flex flex-wrap items-center gap-1.5">
               <button
                 type="button"
+                disabled={!kf1Src}
+                aria-pressed={previewMotionLive}
+                onClick={() => setPreviewMotionLive((v) => !v)}
+                title="Preview painted water, grass, and canopy motion live at 60 FPS (Key P)"
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors whitespace-nowrap disabled:opacity-40 ${
+                  previewMotionLive
+                    ? 'bg-emerald-600 hover:bg-emerald-700 text-white border-emerald-600'
+                    : 'bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-300 border-blue-200 dark:border-blue-800 hover:bg-blue-100 dark:hover:bg-blue-900/60'
+                }`}
+              >
+                {previewMotionLive ? (
+                  <Paintbrush className="w-3.5 h-3.5" />
+                ) : (
+                  <Play className="w-3.5 h-3.5" />
+                )}
+                <span>{previewMotionLive ? 'Back to Paint Mask' : 'Preview Motion Live'}</span>
+              </button>
+
+              <button
+                type="button"
                 onClick={handleUndo}
                 disabled={undoDepth === 0}
-                title="Undo last mask edit (Ctrl+Z)"
+                title="Undo last brushstroke (Ctrl+Z)"
                 className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-40 whitespace-nowrap"
               >
                 <Undo2 className="w-3.5 h-3.5" />
-                <span>Undo</span>
+                <span>Undo{undoDepth > 0 ? ` (${undoDepth})` : ''}</span>
               </button>
 
               <label className="cursor-pointer inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 whitespace-nowrap">
                 <Upload className="w-3.5 h-3.5" />
-                <span>Upload Mask PNG</span>
+                <span>Upload PNG</span>
                 <input
                   type="file"
                   accept="image/png,image/webp,image/jpeg"
@@ -658,13 +783,13 @@ export function Step5Masks({
                   className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 whitespace-nowrap"
                 >
                   <RotateCcw className="w-3.5 h-3.5" />
-                  <span>Restore Reference Mask</span>
+                  <span>Restore Ref</span>
                 </button>
               )}
             </div>
           </div>
 
-          {/* Interactive Display Canvas + Hidden Working 320x180 Mask Canvas */}
+          {/* Interactive Display Canvas + Optional Inline 60 FPS Live Motion Preview */}
           <div className="relative rounded-lg overflow-hidden border border-slate-200 dark:border-slate-800 bg-slate-950 aspect-video select-none">
             <canvas
               ref={maskCanvasRef}
@@ -678,10 +803,14 @@ export function Step5Masks({
               height={540}
               data-testid="mask-painter-canvas"
               onPointerDown={(e) => {
+                if (previewMotionLive) return;
                 e.currentTarget.setPointerCapture(e.pointerId);
                 handlePointer(e, true);
               }}
-              onPointerMove={(e) => handlePointer(e, false)}
+              onPointerMove={(e) => {
+                if (previewMotionLive) return;
+                handlePointer(e, false);
+              }}
               onPointerUp={() => {
                 if (isDrawingRef.current) {
                   isDrawingRef.current = false;
@@ -694,8 +823,26 @@ export function Step5Masks({
                   commitMaskCanvas();
                 }
               }}
-              className="w-full h-full block cursor-crosshair touch-none"
+              className={`w-full h-full block cursor-crosshair touch-none ${
+                previewMotionLive ? 'hidden' : ''
+              }`}
             />
+
+            {previewMotionLive && (
+              <div
+                data-testid="mask-live-motion-preview"
+                className="relative w-full h-full bg-slate-950"
+              >
+                <canvas ref={liveGlCanvasRef} className="w-full h-full block" />
+                <canvas
+                  ref={liveFxCanvasRef}
+                  className="absolute inset-0 w-full h-full pointer-events-none"
+                />
+                <div className="absolute top-3 left-3 px-2.5 py-1 rounded-md bg-slate-950/80 border border-emerald-500/40 text-[11px] font-mono text-emerald-300 pointer-events-none">
+                  LIVE MOTION PREVIEW · Adjust Water / Grass / Canopy sliders on the right
+                </div>
+              </div>
+            )}
           </div>
 
           <div className="flex flex-wrap items-center justify-between gap-3 text-xs text-slate-500 dark:text-slate-400">
@@ -706,7 +853,9 @@ export function Step5Masks({
               <span className={overlapCount === 0 ? 'text-emerald-600 dark:text-emerald-400 font-semibold' : 'text-amber-600 font-semibold'}>
                 R/G Shoreline Overlap: {overlapCount} px
               </span>
-              <span className="hidden sm:inline text-slate-400">· Keys 1-4 · [ ] size · Ctrl+Z undo</span>
+              <span className="hidden sm:inline text-slate-400">
+                · 1–3 channels · E erase · [ ] size · P live preview · Ctrl+Z stroke undo
+              </span>
             </div>
             <div className="flex items-center gap-2">
               <Eye className="w-3.5 h-3.5" />
@@ -719,7 +868,8 @@ export function Step5Masks({
                 step={0.05}
                 value={overlayOpacity}
                 onChange={(e) => setOverlayOpacity(Number(e.target.value))}
-                className="w-24 hf-slider"
+                disabled={previewMotionLive}
+                className="w-24 hf-slider disabled:opacity-40"
               />
             </div>
           </div>

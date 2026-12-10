@@ -42,6 +42,7 @@ import {
 import { formatBytes } from '../../utils/hyperframeMath';
 import { triggerFileDownload } from '../../utils/mediaProcessor';
 import { ingestSpriteCutoutInBrowser } from '../../utils/spriteCutout';
+import { findNextPasteSlotIndex } from '../../utils/studioWorkspaceUtils';
 
 type PromptStudioTab = 'subject-ref' | '16:9' | '9:16' | 'sprites';
 
@@ -85,8 +86,22 @@ export function Step3Prompts({
 
   useEffect(() => {
     setSubjectHint(project.conceptSummary);
-    setFocusedUploadSlot(0);
+    const initialStages =
+      activeTab === '9:16' ? dualSets['9:16'].stages : dualSets['16:9'].stages;
+    const firstEmpty = initialStages.findIndex((s) => !s.imageSrc);
+    setFocusedUploadSlot(firstEmpty >= 0 ? firstEmpty : 0);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [project.id, project.conceptSummary]);
+
+  useEffect(() => {
+    if (activeTab !== '16:9' && activeTab !== '9:16') return;
+    const stagesForTab = dualSets[activeTab].stages;
+    const firstEmpty = stagesForTab.findIndex((s) => !s.imageSrc);
+    if (firstEmpty >= 0) {
+      setFocusedUploadSlot(firstEmpty);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeTab]);
 
   useEffect(() => {
     setFocusedUploadSlot((prev) => Math.max(0, Math.min(prev, Math.max(0, project.stages.length - 1))));
@@ -285,9 +300,13 @@ export function Step3Prompts({
         }
 
         onUpdateProject(patch);
-        setFocusedUploadSlot(Math.min(project.stages.length - 1, slotIdx + 1));
+        const nextSlot = findNextPasteSlotIndex(updatedStages, slotIdx, 0);
+        setFocusedUploadSlot(nextSlot);
+        const hasMoreEmpty = updatedStages.some((s) => !s.imageSrc);
         onNotify(
-          `Uploaded ${aspect} KF${slotIdx + 1} (${encoded.width}×${encoded.height} WebP · ${formatBytes(encoded.bytes)}).`
+          `Uploaded ${aspect} KF${slotIdx + 1} (${encoded.width}×${encoded.height} WebP · ${formatBytes(encoded.bytes)}).${
+            hasMoreEmpty ? ` Next paste → KF${nextSlot + 1}.` : ''
+          }`
         );
       } catch (err) {
         onNotify(err instanceof Error ? err.message : 'Unable to encode returned image.');
@@ -559,9 +578,19 @@ export function Step3Prompts({
           })}
         </div>
 
-        <div className="flex items-center gap-2 text-[11px] font-mono text-slate-500 dark:text-slate-400">
-          <span>MODE:</span>
-          <span className="font-semibold text-blue-600 dark:text-blue-400 uppercase">{mode}</span>
+        <div className="flex flex-wrap items-center gap-2.5 text-[11px] font-mono text-slate-500 dark:text-slate-400">
+          {(activeTab === '16:9' || activeTab === '9:16') && (
+            <span
+              data-testid="step3-next-paste-badge"
+              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border border-blue-200 dark:border-blue-800 bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-300 font-semibold"
+            >
+              <span>Next paste → KF{focusedUploadSlot + 1}</span>
+              <kbd className="px-1 rounded bg-white/80 dark:bg-slate-900/80 text-[10px]">Ctrl+V</kbd>
+            </span>
+          )}
+          <span className="hidden sm:inline">
+            MODE: <span className="font-semibold text-blue-600 dark:text-blue-400 uppercase">{mode}</span>
+          </span>
         </div>
       </section>
 
@@ -930,6 +959,11 @@ export function Step3Prompts({
                       {slotStage.imageSrc && (
                         <span className="absolute top-1.5 left-1.5 px-1.5 py-0.5 rounded bg-emerald-600/90 text-[10px] font-mono text-white">
                           READY
+                        </span>
+                      )}
+                      {isFocused && (
+                        <span className="absolute top-1.5 right-1.5 px-1.5 py-0.5 rounded bg-blue-600/95 text-[10px] font-mono font-semibold text-white">
+                          Next paste · Ctrl+V
                         </span>
                       )}
                     </div>

@@ -56,15 +56,17 @@ import {
   popRedo,
   popUndo,
   pushHistorySnapshot,
+  resolveAltStepJump,
   saveStepForProject,
   saveUiMode,
   type ProjectHistoryState,
   type WorkspaceUiMode,
 } from '../../utils/studioWorkspaceUtils';
 import { triggerFileDownload } from '../../utils/mediaProcessor';
-import { CommandBar } from './CommandBar';
+import { CommandBar, PIPELINE_STEPS } from './CommandBar';
 import { GoogleDriveSyncDrawer } from './GoogleDriveSyncDrawer';
 import { ProjectsDrawer } from './ProjectsDrawer';
+import { ShortcutsModal } from './ShortcutsModal';
 import { Step1Ideas } from './Step1Ideas';
 import { Step2KfPlan } from './Step2KfPlan';
 import { Step3Prompts } from './Step3Prompts';
@@ -118,6 +120,7 @@ export function LivingHyperframeStudio({
   );
   const [projectsDrawerOpen, setProjectsDrawerOpen] = useState(false);
   const [driveDrawerOpen, setDriveDrawerOpen] = useState(false);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [driveLoginNonce, setDriveLoginNonce] = useState(0);
   const [driveUser, setDriveUser] = useState<GoogleAccountProfile | null>(null);
   const [driveToken, setDriveToken] = useState<string | null>(null);
@@ -456,12 +459,21 @@ export function LivingHyperframeStudio({
     notify('Redid change.');
   }, [activeProject.id, historyByProject, notify, projects]);
 
-  // Global keyboard shortcuts for project Undo / Redo (Ctrl+Z / Ctrl+Shift+Z) and Quick Backup (Ctrl+S)
+  // Global keyboard shortcuts: Undo/Redo, Quick Backup (Ctrl+S), Shortcuts (?), and Alt+1..8 Quick Step Jump
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
-      const key = e.key.toLowerCase();
-      if (key === 's') {
+      if (e.defaultPrevented) return;
+      const target = e.target as HTMLElement | null;
+      const isTypingTarget = Boolean(
+        target &&
+          (target.tagName === 'INPUT' ||
+            target.tagName === 'TEXTAREA' ||
+            target.tagName === 'SELECT' ||
+            target.isContentEditable)
+      );
+
+      // Quick backup (Ctrl+S / Cmd+S) works anywhere
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 's') {
         e.preventDefault();
         const targetProj =
           projectsRef.current.find((p) => p.id === activeProject.id) ?? activeProject;
@@ -473,16 +485,33 @@ export function LivingHyperframeStudio({
         notify(`Saved "${targetProj.title}" backup (.hfproj.json).`);
         return;
       }
-      const target = e.target as HTMLElement | null;
-      if (
-        target &&
-        (target.tagName === 'INPUT' ||
-          target.tagName === 'TEXTAREA' ||
-          target.tagName === 'SELECT' ||
-          target.isContentEditable)
-      ) {
+
+      if (isTypingTarget) return;
+
+      // Shortcuts overlay (?)
+      if (!e.ctrlKey && !e.metaKey && !e.altKey && e.key === '?') {
+        e.preventDefault();
+        setShortcutsOpen((prev) => !prev);
         return;
       }
+
+      // Quick step jump (Alt+1 .. Alt+8)
+      const jumpStep = resolveAltStepJump(e);
+      if (jumpStep) {
+        e.preventDefault();
+        if (studioMode !== 'guided') {
+          onStudioModeChange('guided');
+        }
+        setActiveStep(jumpStep);
+        saveStepForProject(activeProject.id, jumpStep);
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+        const stepMeta = PIPELINE_STEPS.find((s) => s.id === jumpStep);
+        notify(`Jumped to ${stepMeta?.shortLabel ?? `Step ${jumpStep}`} (Alt+${jumpStep}).`);
+        return;
+      }
+
+      if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
+      const key = e.key.toLowerCase();
       if (key === 'z' && !e.shiftKey) {
         if (canUndo) {
           e.preventDefault();
@@ -497,7 +526,7 @@ export function LivingHyperframeStudio({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [activeProject, canUndo, canRedo, handleUndo, handleRedo, notify]);
+  }, [activeProject, canUndo, canRedo, handleUndo, handleRedo, notify, onStudioModeChange, studioMode]);
 
   const completion = useMemo(() => computeStepCompletion(activeProject), [activeProject]);
 
@@ -928,6 +957,7 @@ export function LivingHyperframeStudio({
         isSigningIn={isGoogleSigningIn}
         onGoogleSignIn={handleGoogleSignIn}
         onOpenDriveSync={() => setDriveDrawerOpen(true)}
+        onOpenShortcuts={() => setShortcutsOpen(true)}
       />
 
       {studioMode === 'composer' ? (
@@ -1091,6 +1121,11 @@ export function LivingHyperframeStudio({
           goToStep(1);
         }}
         onNotify={notify}
+      />
+
+      <ShortcutsModal
+        open={shortcutsOpen}
+        onClose={() => setShortcutsOpen(false)}
       />
 
       {globalJsonDropActive && (
