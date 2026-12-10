@@ -171,6 +171,7 @@ interface GoogleDriveSyncDrawerProps {
   loginSessionId: number;
   onGoToComposer: () => void;
   onLoadDriveProject: (project: LivingProject) => void;
+  onProjectDriveSynced?: (projectId: string, syncedAtMs: number) => void;
   onNotify: (msg: string) => void;
 }
 
@@ -188,6 +189,7 @@ export function GoogleDriveSyncDrawer({
   loginSessionId,
   onGoToComposer,
   onLoadDriveProject,
+  onProjectDriveSynced,
   onNotify,
 }: GoogleDriveSyncDrawerProps) {
   const [activeView, setActiveView] = useState<DriveDrawerView>(() => getInitialDriveDrawerView());
@@ -675,6 +677,7 @@ export function GoogleDriveSyncDrawer({
 
         await refreshFolderContents(dest);
         recordResumableAction('save', dest.name);
+        onProjectDriveSynced?.(activeProject.id, Date.now());
         onNotify(`Saved ${savedSummary.join(', ')} to "${dest.name}" in Google Drive.`);
       } else if (action.kind === 'archive-file' && action.file) {
         const rootId = selectedFolder?.id || (await ensureStudioFolder(accessToken));

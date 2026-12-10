@@ -49,13 +49,16 @@ import {
 import {
   cloneProjectSnapshot,
   createEmptyHistory,
+  getDriveSyncTimestamps,
   getSavedStepForProject,
   getSavedUiMode,
+  hasUnpushedDriveEdits,
   isStudioJsonImportFile,
   normalizeProjectTitle,
   popRedo,
   popUndo,
   pushHistorySnapshot,
+  recordProjectDriveSynced,
   resolveAltStepJump,
   saveStepForProject,
   saveUiMode,
@@ -124,6 +127,9 @@ export function LivingHyperframeStudio({
   const [driveLoginNonce, setDriveLoginNonce] = useState(0);
   const [driveUser, setDriveUser] = useState<GoogleAccountProfile | null>(null);
   const [driveToken, setDriveToken] = useState<string | null>(null);
+  const [driveSyncTimestamps, setDriveSyncTimestamps] = useState<Record<string, number>>(() =>
+    getDriveSyncTimestamps()
+  );
   const [isGoogleSigningIn, setIsGoogleSigningIn] = useState(false);
   const [projects, setProjects] = useState<LivingProject[]>(() => [
     createShowcaseMasterpieceProject(),
@@ -230,6 +236,10 @@ export function LivingHyperframeStudio({
   const handleDriveTokenExpired = useCallback(() => {
     clearDriveAccessToken();
     setDriveToken(null);
+  }, []);
+
+  const handleMarkProjectDriveSynced = useCallback((projectId: string, syncedAtMs: number) => {
+    setDriveSyncTimestamps(recordProjectDriveSynced(projectId, syncedAtMs));
   }, []);
 
   useEffect(() => {
@@ -529,6 +539,10 @@ export function LivingHyperframeStudio({
   }, [activeProject, canUndo, canRedo, handleUndo, handleRedo, notify, onStudioModeChange, studioMode]);
 
   const completion = useMemo(() => computeStepCompletion(activeProject), [activeProject]);
+  const activeProjectHasUnpushedDriveEdits = useMemo(
+    () => hasUnpushedDriveEdits(activeProject, driveSyncTimestamps),
+    [activeProject, driveSyncTimestamps]
+  );
 
   const handleUpdateProject = useCallback(
     (patch: Partial<LivingProject>) => {
@@ -954,6 +968,7 @@ export function LivingHyperframeStudio({
         onOpenProductSite={onOpenProductSite}
         driveUser={driveUser}
         driveConnected={Boolean(driveUser && driveToken)}
+        hasUnpushedDriveEdits={activeProjectHasUnpushedDriveEdits}
         isSigningIn={isGoogleSigningIn}
         onGoogleSignIn={handleGoogleSignIn}
         onOpenDriveSync={() => setDriveDrawerOpen(true)}
@@ -1053,6 +1068,7 @@ export function LivingHyperframeStudio({
               onUpdateProject={handleUpdateProject}
               onPrevStep={() => goToStep(6)}
               onNextStep={() => goToStep(8)}
+              onNotify={notify}
             />
           )}
           {activeStep === 8 && (
@@ -1065,6 +1081,7 @@ export function LivingHyperframeStudio({
               onGoogleSignIn={handleGoogleSignIn}
               onOpenDriveSync={() => setDriveDrawerOpen(true)}
               onDriveTokenExpired={handleDriveTokenExpired}
+              onProjectDriveSynced={handleMarkProjectDriveSynced}
               onUpdateProject={handleUpdateProject}
               onPrevStep={() => goToStep(7)}
               onSaveAsTemplate={() => handleSaveAsTemplate(activeProject)}
@@ -1118,8 +1135,10 @@ export function LivingHyperframeStudio({
         }}
         onLoadDriveProject={(loaded) => {
           handleCreateProject(loaded);
+          handleMarkProjectDriveSynced(loaded.id, Math.max(loaded.updatedAt || 0, Date.now()));
           goToStep(1);
         }}
+        onProjectDriveSynced={handleMarkProjectDriveSynced}
         onNotify={notify}
       />
 

@@ -27,8 +27,8 @@ Run **AvESLuTion Hyperframe** directly in your browser — local-first IndexedDB
 4. **Dual-Aspect Keyframes, Visual Compare & 1-Click Mobile Crops:** Upload, batch-drop, or paste (`Ctrl+V` with automatic **Next paste → KFn** auto-advance across empty slots), **drag cards (or use arrow buttons) to reorder frames** in place, slice contact sheets, normalize to WebP, run automated camera alignment audits against KF1, inspect any frame via the **Visual Alignment Compare modal (Onion-Skin opacity slider, Auto/Manual Blink, and Split Wipe)**, and generate native `720×1280` **9:16 mobile plates from 16:9 desktop frames** in one click with a live horizontal focal-point preview.
 5. **Motion Masks, Inline Live Motion Preview & Paint Hotkeys:** Paint 3-channel RGB motion masks (water shimmer, root-locked grass, canopy breeze) with 2x loupe, **inline "Preview Motion Live" (`P`) toggle** right on the canvas to audition water/grass/canopy motion at 60 FPS without leaving Step 5, brushstroke-first `Ctrl+Z` undo, paint hotkeys (`1`/`2`/`3` channels, `E` eraser, `[` / `]` brush size), plus optional advanced 2.5D foreground cutout polygons and per-stage spatial emitters.
 6. **60 FPS Ambient FX & Energy VFX:** Layer wind gusts, clouds, birds, falling petals/leaves/snow/embers, shattering sprites, and 7 plasma/optical VFX modules with instant mood presets.
-7. **Live Tactile Stage:** Audition responsive `16:9` and `9:16` scroll scrubbing, auto-breathe playback, draggable before/after wipe, hold-to-charge gravity vortex, Web Audio synth, and keyboard shortcuts (`Space` play/pause, `←`/`→` scrub, `Shift+←`/`→` fine scrub, `Home`/`End`).
-8. **Dual-Aspect QA & Packager:** Run automated pre-flight quality checks with 1-click fixes, export lean Netlify Split-Asset ZIPs, Standalone Preview ZIPs, or Offline HTML files locally, **save final builds directly to Google Drive** with confirmation, and reveal copy-ready embed snippets.
+7. **Live Tactile Stage & 1-Click Loop Video:** Audition responsive `16:9` and `9:16` scroll scrubbing, auto-breathe playback, draggable before/after wipe, hold-to-charge gravity vortex, Web Audio synth, keyboard shortcuts (`Space` play/pause, `←`/`→` scrub, `Shift+←`/`→` fine scrub, `Home`/`End`), and **1-click "Record 6s Loop Video"** (`0% → 100% → 0%` living WebGL + VFX clip at `16:9` or `9:16`).
+8. **Dual-Aspect QA, Web Payload Optimizer & Cloud Packager:** Run automated pre-flight quality checks with 1-click fixes, toggle **Optimize for Web (`Original` / `Balanced WebP 84%` / `Ultra-Light WebP 68%`)** with live KB saved before export, record a **6s Loop Preview Clip**, export lean Netlify Split-Asset ZIPs, Standalone Preview ZIPs, or Offline HTML files locally, **save final builds directly to Google Drive** with confirmation, trigger **1-click "Publish Live via Server Bridge"** on self-hosted instances, and reveal copy-ready embed snippets.
 
 ### 2. Multi-Act Page Composer (`#composer`)
 - Combine multiple Living Hyperframe scenes into a unified multi-act landing page (Act I Hero, Act II Story, Act III Orbital/Helix Product Vault) with shared sprite deduplication, manifest generation (`vault-manifest.json`, `studio-manifest.json`), and modular ZIP packaging.
@@ -36,7 +36,7 @@ Run **AvESLuTion Hyperframe** directly in your browser — local-first IndexedDB
 
 ### 3. Google Account Sign-In & User-Controlled Google Drive Sync
 - **Choose What You Want After Sign-In:** Logging into Google opens a clean **"What would you like to do?"** menu — Save Current Project, Open from Drive, Choose/Browse Folders, Switch to Page Composer, or keep working in Studio — plus a **"Resume Last Action"** top shortcut (e.g., *Quick Save back to "Client Showcase"*) after reconnecting.
-- **Direct Save from Step 8 & Full User Control:** Push final Netlify ZIP or Offline HTML exports straight to your chosen Drive folder from Step 8, or pick any folder via Google Picker (wired with `setAppId()` so non-restricted `drive.file` grants access to selected folders without requiring CASA-restricted `drive.metadata.readonly`), create a new subfolder, paste a Drive folder link/ID, or use the default `AvEsLuTion_HyperFrame` folder.
+- **Direct Save from Step 8, Sync Freshness & Self-Hosted Publish:** Push final Netlify ZIP or Offline HTML exports straight to your chosen Drive folder from Step 8; see a subtle **"Unpushed edits"** indicator next to the top-bar Drive button whenever local edits are newer than your last Drive sync; surface a 1-click **"Publish Live via Server Bridge"** action in Step 8 whenever a self-hosted server reports `driveBridgeConfigured: true`; and pick any folder via Google Picker (wired with `setAppId()` so non-restricted `drive.file` grants access to selected folders without requiring CASA-restricted `drive.metadata.readonly`), create a new subfolder, paste a Drive folder link/ID, or use the default `AvEsLuTion_HyperFrame` folder.
 - **Safe by Default & Automated Handover:** Browser OAuth access tokens stay strictly in memory (never written to `localStorage`), every write/update/archive requires explicit confirmation, superseded builds are timestamp-archived (`<slug>_<YYYYMMDD-HHMMSS>_<originalName>`) into `99_Archive_Superseded/` rather than deleted, and headless Drive publishes auto-update `HANDOVER_CURRENT.md` in the Drive root with the build hash, QA summary, and Drive links.
 
 ### 4. Everyday Studio Convenience & Accessibility
@@ -78,7 +78,7 @@ npm install
 # Start Express + Vite dev server (http://localhost:3000)
 npm run dev
 
-# Type-check and run all unit tests (102 tests)
+# Type-check and run all unit tests (106 tests)
 npm run lint
 npm test
 
@@ -127,7 +127,7 @@ For full Docker, OAuth2 refresh token, and CLI instructions, see [`SELF_HOSTING.
 │   │   ├── appPaths.ts                     # APP_ROOT & compiled dist/server.mjs path resolution
 │   │   └── driveBridge.ts                  # OAuth2 refresh/SA auth, paginated pull, archive & handover
 │   ├── types/livingHyperframe.ts           # Shared TypeScript interfaces
-│   └── utils/                              # Renderer, exporters, QA/drift auditor, Drive sync & tests
+│   └── utils/                              # Renderer, loop video & WebP optimizer, exporters, QA/drift & tests
 ├── .env.example                            # Documented environment variable placeholders
 ├── CHANGELOG.md
 ├── CLOSED_LOOP_CONTRACT.json               # Ecosystem closed-loop integration contract

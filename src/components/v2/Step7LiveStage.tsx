@@ -5,17 +5,23 @@ import {
   Columns2,
   Eye,
   EyeOff,
+  Loader2,
   Monitor,
   Pause,
   Play,
   Smartphone,
+  Square,
+  Video,
   Volume2,
   VolumeX,
   Zap,
 } from 'lucide-react';
 import type { LivingProject, NativeAspectKey } from '../../types/livingHyperframe';
 import { ensureDualAspectSets } from '../../utils/livingCatalog';
+import { formatBytes } from '../../utils/hyperframeMath';
+import { recordLivingLoopVideo } from '../../utils/livingLoopVideoExporter';
 import { LivingHyperframeRenderer } from '../../utils/livingRenderer';
+import { triggerFileDownload } from '../../utils/mediaProcessor';
 import { computeKeyboardScrubProgress } from '../../utils/studioWorkspaceUtils';
 import { VfxAudioSynth } from '../../utils/vfxAudioSynth';
 
@@ -24,6 +30,7 @@ interface Step7LiveStageProps {
   onUpdateProject?: (patch: Partial<LivingProject>) => void;
   onPrevStep: () => void;
   onNextStep: () => void;
+  onNotify?: (msg: string) => void;
 }
 
 export function Step7LiveStage({
@@ -31,6 +38,7 @@ export function Step7LiveStage({
   onUpdateProject: _onUpdateProject,
   onPrevStep,
   onNextStep,
+  onNotify,
 }: Step7LiveStageProps) {
   const [aspectMode, setAspectMode] = useState<NativeAspectKey>(
     project.activeAspectSet || '16:9'
@@ -43,6 +51,9 @@ export function Step7LiveStage({
   const [soundEnabled, setSoundEnabled] = useState(false);
   const [isCharging, setIsCharging] = useState(false);
   const [chargeDisplay, setChargeDisplay] = useState(0);
+  const [isRecordingClip, setIsRecordingClip] = useState(false);
+  const [recordProgressPct, setRecordProgressPct] = useState(0);
+  const recordAbortRef = useRef<AbortController | null>(null);
 
   const stageShellRef = useRef<HTMLDivElement | null>(null);
   const glCanvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -303,6 +314,46 @@ export function Step7LiveStage({
     setWipePercent(pct);
   };
 
+  useEffect(() => {
+    return () => {
+      recordAbortRef.current?.abort();
+    };
+  }, []);
+
+  const handleRecordLoopClip = async () => {
+    if (isRecordingClip) {
+      recordAbortRef.current?.abort();
+      return;
+    }
+    const controller = new AbortController();
+    recordAbortRef.current = controller;
+    setIsRecordingClip(true);
+    setRecordProgressPct(2);
+    try {
+      const result = await recordLivingLoopVideo(project, {
+        aspect: aspectMode,
+        durationSec: 6,
+        fps: 24,
+        signal: controller.signal,
+        onProgress: (pct) => setRecordProgressPct(pct),
+      });
+      triggerFileDownload(result.filename, result.blob);
+      onNotify?.(
+        `Recorded ${result.durationSec}s ${aspectMode} loop video (${formatBytes(result.blob.size)}): ${result.filename}`
+      );
+    } catch (err) {
+      if (controller.signal.aborted) {
+        onNotify?.('Loop video recording cancelled.');
+      } else {
+        onNotify?.(err instanceof Error ? err.message : 'Unable to record loop video.');
+      }
+    } finally {
+      recordAbortRef.current = null;
+      setIsRecordingClip(false);
+      setRecordProgressPct(0);
+    }
+  };
+
   const emitterX = (activeAspectSet.emitter?.x ?? 0.5) * 100;
   const emitterY = (activeAspectSet.emitter?.y ?? 0.45) * 100;
   const primaryColor = project.fx.energyPack?.primaryColor || '#7af0ff';
@@ -476,6 +527,36 @@ export function Step7LiveStage({
               <>
                 <EyeOff className="w-3.5 h-3.5 text-slate-500" />
                 <span>Wordless</span>
+              </>
+            )}
+          </button>
+
+          {/* 1-Click Shareable 6s Loop Video Recorder */}
+          <button
+            type="button"
+            onClick={handleRecordLoopClip}
+            data-testid="step7-record-loop-btn"
+            title={
+              isRecordingClip
+                ? 'Click to cancel video recording'
+                : `Record a smooth 6-second 0% → 100% → 0% ${aspectMode} loop video for client sharing`
+            }
+            className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold rounded-lg border whitespace-nowrap shrink-0 transition-colors ${
+              isRecordingClip
+                ? 'border-rose-500 bg-rose-50 dark:bg-rose-950/50 text-rose-700 dark:text-rose-300'
+                : 'border-blue-200 dark:border-blue-800 bg-blue-50 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300 hover:bg-blue-100 dark:hover:bg-blue-900/50'
+            }`}
+          >
+            {isRecordingClip ? (
+              <>
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                <span>Recording {recordProgressPct}%</span>
+                <Square className="w-2.5 h-2.5 fill-current ml-0.5" />
+              </>
+            ) : (
+              <>
+                <Video className="w-3.5 h-3.5" />
+                <span>Record 6s Loop Video</span>
               </>
             )}
           </button>

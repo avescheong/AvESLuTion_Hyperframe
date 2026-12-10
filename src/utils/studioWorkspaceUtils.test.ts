@@ -5,20 +5,33 @@ import { createShowcaseMasterpieceProject } from './livingCatalog';
 import { createDefaultThreeActComposition, generateCompositionJson } from './multiActExporter';
 import { parseCompositionBackup } from './projectStorage';
 import {
+  computeOptimizationSavings,
+  computeResizedDimensions,
+  optimizeProjectPlatesForExport,
+} from './exportOptimizer';
+import {
+  buildLoopVideoFilename,
+  evaluateLoopSweepProgress,
+  getLoopVideoDimensions,
+} from './livingLoopVideoExporter';
+import {
   cloneProjectSnapshot,
   computeKeyboardScrubProgress,
   createEmptyHistory,
   filterProjectsByQuery,
   findNextPasteSlotIndex,
   findSyncableActIds,
+  getDriveSyncTimestamps,
   getSavedStepForProject,
   getSavedUiMode,
+  hasUnpushedDriveEdits,
   isActOutOfSync,
   isStudioJsonImportFile,
   normalizeProjectTitle,
   popRedo,
   popUndo,
   pushHistorySnapshot,
+  recordProjectDriveSynced,
   reorderStageMedia,
   resolveAltStepJump,
   resolveStep5PaintShortcut,
@@ -315,6 +328,107 @@ describe('Studio workspace convenience utilities', () => {
     assert.equal(resolveAltStepJump({ key: '9', code: 'Digit9', altKey: true }), null);
     assert.equal(resolveAltStepJump({ key: '5', altKey: false }), null);
     assert.equal(resolveAltStepJump({ key: '5', altKey: true, ctrlKey: true }), null);
+  });
+
+  it('evaluates smooth 0 -> 1 -> 0 loop video sweep curve, dimensions, and filenames', () => {
+    assert.ok(Math.abs(evaluateLoopSweepProgress(0) - 0) < 1e-6);
+    assert.ok(Math.abs(evaluateLoopSweepProgress(0.25) - 0.5) < 1e-6);
+    assert.ok(Math.abs(evaluateLoopSweepProgress(0.5) - 1) < 1e-6);
+    assert.ok(Math.abs(evaluateLoopSweepProgress(0.75) - 0.5) < 1e-6);
+    assert.ok(Math.abs(evaluateLoopSweepProgress(1) - 0) < 1e-6);
+    assert.equal(evaluateLoopSweepProgress(-0.5), 0);
+    assert.equal(evaluateLoopSweepProgress(1.5), 0);
+
+    assert.deepEqual(getLoopVideoDimensions('16:9'), { width: 1280, height: 720 });
+    assert.deepEqual(getLoopVideoDimensions('9:16'), { width: 720, height: 1280 });
+
+    assert.equal(
+      buildLoopVideoFilename('Celestial Observatory', '16:9', 'video/webm;codecs=vp9', 6),
+      'celestial-observatory-16x9-6s-loop.webm'
+    );
+    assert.equal(
+      buildLoopVideoFilename('Celestial Observatory', '9:16', 'video/mp4', 6),
+      'celestial-observatory-9x16-6s-loop.mp4'
+    );
+  });
+
+  it('computes WebP optimizer savings and aspect-preserving downscaled dimensions', () => {
+    assert.deepEqual(computeOptimizationSavings(1_000_000, 680_000), {
+      originalBytes: 1_000_000,
+      optimizedBytes: 680_000,
+      savedBytes: 320_000,
+      savedPercent: 32,
+    });
+    // Never reports negative savings
+    assert.deepEqual(computeOptimizationSavings(100_000, 120_000), {
+      originalBytes: 100_000,
+      optimizedBytes: 120_000,
+      savedBytes: 0,
+      savedPercent: 0,
+    });
+    // Preserves aspect ratio and never upscales
+    assert.deepEqual(computeResizedDimensions(1920, 1080, 1440), { width: 1440, height: 810 });
+    assert.deepEqual(computeResizedDimensions(1024, 576, 1440), { width: 1024, height: 576 });
+  });
+
+  it('optimizes project plates non-destructively and never replaces plates with larger output', async () => {
+    const project = createShowcaseMasterpieceProject();
+    const originalFirstSrc = project.stages[0].imageSrc;
+
+    // Mock re-encoder: shrinks 16:9 plates by 40%, but returns larger bytes for 9:16 so those keep originals
+    const result = await optimizeProjectPlatesForExport(project, 'balanced', async (src, opts) => {
+      const origBytes = 200_000;
+      const isMobile = opts.maxWidth <= 900;
+      return {
+        originalBytes: origBytes,
+        reencoded: {
+          dataUrl: `data:image/webp;base64,opt-${src.slice(-6)}`,
+          bytes: isMobile ? 250_000 : 120_000,
+          width: isMobile ? 720 : 1440,
+          height: isMobile ? 1280 : 810,
+        },
+      };
+    });
+
+    // Source project stays completely untouched
+    assert.equal(project.stages[0].imageSrc, originalFirstSrc);
+    // 16:9 plates adopted smaller WebP output
+    assert.ok(result.project.stages[0].imageSrc?.startsWith('data:image/webp;base64,opt-'));
+    assert.equal(result.project.stages[0].imageBytes, 120_000);
+    // 9:16 plates kept original source because mock re-encode was larger
+    assert.equal(
+      result.project.aspectSets?.['9:16'].stages[0].imageSrc,
+      project.aspectSets?.['9:16'].stages[0].imageSrc
+    );
+    assert.equal(result.summary.savedBytes, 4 * 80_000);
+    assert.ok(result.summary.savedPercent > 0);
+  });
+
+  it('tracks Google Drive sync freshness and flags unpushed local edits accurately', () => {
+    const map = new Map<string, string>();
+    const mockStorage = {
+      getItem: (key: string) => map.get(key) ?? null,
+      setItem: (key: string, val: string) => {
+        map.set(key, val);
+      },
+    };
+
+    // Never synced -> should NOT show noisy Unpushed edits warning
+    assert.equal(
+      hasUnpushedDriveEdits({ id: 'proj-1', updatedAt: 1000 }, getDriveSyncTimestamps(mockStorage)),
+      false
+    );
+
+    // Right after Drive sync -> clean
+    const synced1 = recordProjectDriveSynced('proj-1', 2000, mockStorage);
+    assert.equal(hasUnpushedDriveEdits({ id: 'proj-1', updatedAt: 2000 }, synced1), false);
+
+    // Local edit after Drive sync -> flagged as unpushed
+    assert.equal(hasUnpushedDriveEdits({ id: 'proj-1', updatedAt: 2500 }, synced1), true);
+
+    // Pushing again clears the indicator
+    const synced2 = recordProjectDriveSynced('proj-1', 3000, mockStorage);
+    assert.equal(hasUnpushedDriveEdits({ id: 'proj-1', updatedAt: 2500 }, synced2), false);
   });
 });
 

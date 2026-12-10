@@ -190,6 +190,9 @@ export interface LivingRendererConfig {
   chargeLevel?: number;
   onShatterEvent?: () => void;
   onBoltEvent?: () => void;
+  preserveDrawingBuffer?: boolean;
+  manualStepping?: boolean;
+  fixedSize?: { width: number; height: number };
 }
 
 /**
@@ -257,7 +260,9 @@ export class LivingHyperframeRenderer {
     this.syncSpriteImages();
     this.syncOcclusionBrush();
     this.lastNow = performance.now();
-    this.rafId = requestAnimationFrame(this.loop);
+    if (!initialConfig.manualStepping) {
+      this.rafId = requestAnimationFrame(this.loop);
+    }
   }
 
   private spawnFalling(isSoft: boolean, initialScatter: boolean): FallingEntity {
@@ -351,6 +356,7 @@ export class LivingHyperframeRenderer {
         alpha: false,
         antialias: true,
         powerPreference: 'high-performance',
+        preserveDrawingBuffer: Boolean(this.config.preserveDrawingBuffer),
       });
       if (!gl) return false;
 
@@ -597,10 +603,19 @@ export class LivingHyperframeRenderer {
   }
 
   public resize() {
-    const rect = this.glCanvas.getBoundingClientRect();
-    const dpr = this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 2);
-    const w = Math.max(1, Math.round(rect.width || this.glCanvas.clientWidth || 640));
-    const h = Math.max(1, Math.round(rect.height || this.glCanvas.clientHeight || 360));
+    const fixed = this.config.fixedSize;
+    const rect = fixed ? null : this.glCanvas.getBoundingClientRect();
+    const dpr = fixed
+      ? 1
+      : this.isSoftwareGl
+        ? 1
+        : Math.min(window.devicePixelRatio || 1, 2);
+    const w = fixed
+      ? Math.max(1, Math.round(fixed.width))
+      : Math.max(1, Math.round(rect?.width || this.glCanvas.clientWidth || 640));
+    const h = fixed
+      ? Math.max(1, Math.round(fixed.height))
+      : Math.max(1, Math.round(rect?.height || this.glCanvas.clientHeight || 360));
     const cw = Math.round(w * dpr);
     const ch = Math.round(h * dpr);
 
@@ -1096,6 +1111,43 @@ export class LivingHyperframeRenderer {
       this.rafId = requestAnimationFrame(this.loop);
     }
   };
+
+  /**
+   * Waits briefly for all configured keyframe images to finish decoding before deterministic capture.
+   */
+  public async waitUntilAssetsReady(timeoutMs = 4500): Promise<void> {
+    const expectedCount = this.loadedSrcs.filter(Boolean).length;
+    if (expectedCount === 0) return;
+    const deadline = performance.now() + Math.max(250, timeoutMs);
+    while (!this.destroyed && performance.now() < deadline) {
+      const readyCount = this.images.filter((img) => Boolean(img && img.naturalWidth > 0)).length;
+      if (readyCount >= expectedCount) {
+        this.resize();
+        return;
+      }
+      await new Promise<void>((resolve) => {
+        window.setTimeout(resolve, 40);
+      });
+    }
+    this.resize();
+  }
+
+  /**
+   * Renders a single deterministic frame (WebGL + 2D FX) for offline loop video capture.
+   */
+  public renderFrameAt(elapsedSec: number, dtSec: number, progress: number): void {
+    if (this.destroyed) return;
+    const clampedProgress = clamp(progress, 0, 1);
+    const safeDt = Math.min(0.05, Math.max(0.008, dtSec));
+    this.config = { ...this.config, progress: clampedProgress };
+    const wind = getUnifiedWindGust(
+      elapsedSec,
+      this.config.fxSettings.windBase,
+      this.config.fxSettings.windGustStrength
+    );
+    this.renderBase(elapsedSec, clampedProgress, wind);
+    this.renderFx(elapsedSec, safeDt, clampedProgress, wind, 0);
+  }
 
   public destroy() {
     this.destroyed = true;

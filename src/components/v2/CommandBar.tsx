@@ -63,6 +63,7 @@ interface CommandBarProps {
   onOpenProductSite: () => void;
   driveUser: GoogleAccountProfile | null;
   driveConnected: boolean;
+  hasUnpushedDriveEdits?: boolean;
   isSigningIn: boolean;
   onGoogleSignIn: () => void;
   onOpenDriveSync: () => void;
@@ -95,6 +96,7 @@ export function CommandBar({
   onOpenProductSite,
   driveUser,
   driveConnected,
+  hasUnpushedDriveEdits = false,
   isSigningIn,
   onGoogleSignIn,
   onOpenDriveSync,
@@ -376,43 +378,65 @@ export function CommandBar({
             <span className="font-mono tabular-nums text-[11px] opacity-90">({projectCount})</span>
           </button>
 
-          {/* Google Account Sign-In / Drive Sync */}
-          {driveConnected && driveUser ? (
-            <button
-              type="button"
-              onClick={onOpenDriveSync}
-              title={`Connected to Google Drive as ${driveUser.email || driveUser.displayName}`}
-              className="inline-flex items-center gap-1.5 px-2 sm:px-2.5 py-1.5 text-[11px] sm:text-xs font-medium rounded-lg border border-blue-200 dark:border-blue-800 bg-blue-50 dark:bg-blue-950/50 text-blue-800 dark:text-blue-200 hover:bg-blue-100 dark:hover:bg-blue-900/60 transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
-            >
-              {driveUser.photoURL ? (
-                <img
-                  src={driveUser.photoURL}
-                  alt={driveUser.displayName}
-                  referrerPolicy="no-referrer"
-                  className="w-4 h-4 rounded-full shrink-0"
+          {/* Google Account Sign-In / Drive Sync + Cloud Freshness Indicator */}
+          <div className="inline-flex items-center gap-1.5 shrink-0">
+            {hasUnpushedDriveEdits && (
+              <button
+                type="button"
+                onClick={driveUser ? onOpenDriveSync : onGoogleSignIn}
+                data-testid="drive-unpushed-badge"
+                title="Local edits are newer than your last Google Drive save — click to push latest changes"
+                className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-amber-300 dark:border-amber-700/80 bg-amber-50 dark:bg-amber-950/50 text-amber-800 dark:text-amber-200 text-[11px] font-medium hover:bg-amber-100 dark:hover:bg-amber-900/50 transition-colors whitespace-nowrap shrink-0"
+              >
+                <span
+                  aria-hidden="true"
+                  className="w-1.5 h-1.5 rounded-full bg-amber-500 shrink-0"
                 />
-              ) : (
-                <Cloud className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400 shrink-0" />
-              )}
-              <span className="hidden md:inline max-w-[110px] truncate">
-                {driveUser.displayName}
-              </span>
-              <span className="md:hidden">Drive</span>
-            </button>
-          ) : (
-            <GoogleSignInButton
-              compact
-              onClick={driveUser ? onOpenDriveSync : onGoogleSignIn}
-              disabled={isSigningIn}
-              label={
-                isSigningIn
-                  ? 'Signing in...'
-                  : driveUser
-                    ? 'Reconnect Drive'
-                    : 'Sign in with Google'
-              }
-            />
-          )}
+                <span className="hidden lg:inline">Unpushed edits</span>
+                <span className="lg:hidden">Sync</span>
+              </button>
+            )}
+            {driveConnected && driveUser ? (
+              <button
+                type="button"
+                onClick={onOpenDriveSync}
+                title={
+                  hasUnpushedDriveEdits
+                    ? `Connected as ${driveUser.email || driveUser.displayName} · Unpushed local edits`
+                    : `Connected to Google Drive as ${driveUser.email || driveUser.displayName}`
+                }
+                className="inline-flex items-center gap-1.5 px-2 sm:px-2.5 py-1.5 text-[11px] sm:text-xs font-medium rounded-lg border border-blue-200 dark:border-blue-800 bg-blue-50 dark:bg-blue-950/50 text-blue-800 dark:text-blue-200 hover:bg-blue-100 dark:hover:bg-blue-900/60 transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
+              >
+                {driveUser.photoURL ? (
+                  <img
+                    src={driveUser.photoURL}
+                    alt={driveUser.displayName}
+                    referrerPolicy="no-referrer"
+                    className="w-4 h-4 rounded-full shrink-0"
+                  />
+                ) : (
+                  <Cloud className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400 shrink-0" />
+                )}
+                <span className="hidden md:inline max-w-[110px] truncate">
+                  {driveUser.displayName}
+                </span>
+                <span className="md:hidden">Drive</span>
+              </button>
+            ) : (
+              <GoogleSignInButton
+                compact
+                onClick={driveUser ? onOpenDriveSync : onGoogleSignIn}
+                disabled={isSigningIn}
+                label={
+                  isSigningIn
+                    ? 'Signing in...'
+                    : driveUser
+                      ? 'Reconnect Drive'
+                      : 'Sign in with Google'
+                }
+              />
+            )}
+          </div>
 
           {/* Compact More / Workspace Options Menu (Full Mobile/Tablet Parity + Simple/Advanced Mode) */}
           <div ref={moreMenuRef} className="relative shrink-0">

@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Archive,
@@ -11,19 +11,24 @@ import {
   Code2,
   Columns2,
   Copy,
+  ExternalLink,
   FileCode2,
   FolderOpen,
+  Gauge,
   Loader2,
   Monitor,
   PackageCheck,
+  Rocket,
   ShieldAlert,
   ShieldCheck,
   Smartphone,
+  Square,
+  Video,
   Volume2,
   Wrench,
   Zap,
 } from 'lucide-react';
-import type { LivingProject, LivingQaCheck } from '../../types/livingHyperframe';
+import type { LivingProject, LivingQaCheck, NativeAspectKey } from '../../types/livingHyperframe';
 import { ensureDualAspectSets } from '../../utils/livingCatalog';
 import {
   buildProductionSplitZip,
@@ -48,6 +53,13 @@ import {
 } from '../../utils/googleDriveSync';
 import { saveLastDriveAction } from '../../utils/driveActionChooser';
 import type { WorkspaceUiMode } from '../../utils/studioWorkspaceUtils';
+import {
+  WEB_OPTIMIZER_PRESETS,
+  optimizeProjectPlatesForExport,
+  type OptimizedProjectResult,
+  type WebOptimizerPreset,
+} from '../../utils/exportOptimizer';
+import { recordLivingLoopVideo } from '../../utils/livingLoopVideoExporter';
 
 type DriveExportTarget = 'netlify-zip' | 'standalone-zip' | 'offline-html';
 
@@ -56,6 +68,20 @@ interface PendingDriveExportConfirm {
   fileName: string;
   destination: SelectedDriveFolder;
   existingFileId?: string;
+}
+
+interface ClosedLoopServerStatus {
+  built?: boolean;
+  liveUrl?: string;
+  driveBridgeConfigured: boolean;
+  oauthRefreshConfigured?: boolean;
+  serviceAccountConfigured?: boolean;
+}
+
+interface ServerBridgePublishResult {
+  liveUrl: string;
+  buildHash?: string;
+  uploadedCount?: number;
 }
 
 interface Step8QaExportProps {
@@ -67,6 +93,7 @@ interface Step8QaExportProps {
   onGoogleSignIn?: () => void;
   onOpenDriveSync?: () => void;
   onDriveTokenExpired?: () => void;
+  onProjectDriveSynced?: (projectId: string, syncedAtMs: number) => void;
   onUpdateProject: (patch: Partial<LivingProject>) => void;
   onPrevStep: () => void;
   onSaveAsTemplate: () => void;
@@ -82,6 +109,7 @@ export function Step8QaExport({
   onGoogleSignIn,
   onOpenDriveSync,
   onDriveTokenExpired,
+  onProjectDriveSynced,
   onUpdateProject,
   onPrevStep,
   onSaveAsTemplate,
@@ -95,6 +123,22 @@ export function Step8QaExport({
   const [savedAsTemplate, setSavedAsTemplate] = useState(false);
   const [showDeveloperDetails, setShowDeveloperDetails] = useState(false);
 
+  // Pre-export WebP payload optimizer state (non-destructive)
+  const [optimizerPreset, setOptimizerPreset] = useState<WebOptimizerPreset>('original');
+  const [isOptimizingPlates, setIsOptimizingPlates] = useState(false);
+  const [optimizedResult, setOptimizedResult] = useState<OptimizedProjectResult | null>(null);
+
+  // 1-Click 6s Loop Video quick export state
+  const [clipAspect, setClipAspect] = useState<NativeAspectKey>(project.activeAspectSet || '16:9');
+  const [isRecordingClip, setIsRecordingClip] = useState(false);
+  const [recordProgressPct, setRecordProgressPct] = useState(0);
+  const recordAbortRef = useRef<AbortController | null>(null);
+
+  // Self-hosted closed-loop server bridge status & 1-click publish state
+  const [serverBridgeStatus, setServerBridgeStatus] = useState<ClosedLoopServerStatus | null>(null);
+  const [isPublishingViaBridge, setIsPublishingViaBridge] = useState(false);
+  const [lastBridgePublish, setLastBridgePublish] = useState<ServerBridgePublishResult | null>(null);
+
   const [selectedFolder, setSelectedFolder] = useState<SelectedDriveFolder | null>(() =>
     getSelectedDriveFolder()
   );
@@ -104,6 +148,72 @@ export function Step8QaExport({
 
   const isAdvanced = uiMode === 'advanced' || showDeveloperDetails;
   const projectSlug = sanitizeSlug(project.slug || project.title) || 'hyperframe-project';
+
+  // Detect optional self-hosted closed-loop Drive server bridge silently on mount
+  useEffect(() => {
+    let cancelled = false;
+    fetch('/api/closed-loop/status')
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (cancelled || !data || typeof data !== 'object') return;
+        setServerBridgeStatus({
+          built: Boolean(data.built),
+          liveUrl: typeof data.liveUrl === 'string' ? data.liveUrl : '/closed-loop-live/',
+          driveBridgeConfigured: Boolean(data.driveBridgeConfigured),
+          oauthRefreshConfigured: Boolean(data.oauthRefreshConfigured),
+          serviceAccountConfigured: Boolean(data.serviceAccountConfigured),
+        });
+      })
+      .catch(() => {
+        // Static hosting fallback: no server bridge present
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // Re-run WebP payload optimization whenever preset or project plates change
+  useEffect(() => {
+    if (optimizerPreset === 'original') {
+      setOptimizedResult(null);
+      setIsOptimizingPlates(false);
+      return;
+    }
+    let cancelled = false;
+    setIsOptimizingPlates(true);
+    optimizeProjectPlatesForExport(project, optimizerPreset)
+      .then((res) => {
+        if (!cancelled) {
+          setOptimizedResult(res);
+        }
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          setOptimizerPreset('original');
+          setOptimizedResult(null);
+          onNotify(err instanceof Error ? err.message : 'Unable to optimize plates for web.');
+        }
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setIsOptimizingPlates(false);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [optimizerPreset, project, onNotify]);
+
+  useEffect(() => {
+    return () => {
+      recordAbortRef.current?.abort();
+    };
+  }, []);
+
+  const exportProject = useMemo(
+    () => (optimizerPreset !== 'original' && optimizedResult ? optimizedResult.project : project),
+    [optimizerPreset, optimizedResult, project]
+  );
 
   useEffect(() => {
     const syncFolder = () => setSelectedFolder(getSelectedDriveFolder());
@@ -148,10 +258,11 @@ export function Step8QaExport({
     window.setTimeout(() => setSavedAsTemplate(false), 2600);
   };
 
-  const qaReport = useMemo(() => runLivingQaGate(project), [project]);
+  const qaReport = useMemo(() => runLivingQaGate(exportProject), [exportProject]);
+  const baseQaReport = useMemo(() => runLivingQaGate(project), [project]);
   const embedCode = useMemo(
-    () => generateLivingEmbedSnippet(project, embedTarget),
-    [embedTarget, project]
+    () => generateLivingEmbedSnippet(exportProject, embedTarget),
+    [embedTarget, exportProject]
   );
 
   const handleAutoFix = (action: LivingQaCheck['fixAction']) => {
@@ -183,11 +294,15 @@ export function Step8QaExport({
   const handleDownloadSplitZip = async () => {
     setIsExportingZip(true);
     try {
-      const zipBytes = await buildProductionSplitZip(project);
+      const zipBytes = await buildProductionSplitZip(exportProject);
       const blob = new Blob([new Uint8Array(zipBytes)], { type: 'application/zip' });
       triggerFileDownload(`${project.slug}-hyperframe-v3-netlify.zip`, blob);
+      const optNote =
+        optimizerPreset !== 'original' && optimizedResult?.summary.savedBytes
+          ? ` (${WEB_OPTIMIZER_PRESETS[optimizerPreset].shortLabel}, saved ${formatBytes(optimizedResult.summary.savedBytes)})`
+          : '';
       onNotify(
-        `Exported Lean Split-Asset Netlify ZIP (${formatBytes(zipBytes.byteLength)}) with index.html (${formatBytes(qaReport.splitHtmlBytes)}).`
+        `Exported Lean Split-Asset Netlify ZIP (${formatBytes(zipBytes.byteLength)})${optNote} with index.html (${formatBytes(qaReport.splitHtmlBytes)}).`
       );
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'ZIP packaging failed.');
@@ -199,7 +314,7 @@ export function Step8QaExport({
   const handleDownloadStandaloneZip = async () => {
     setIsExportingStandaloneZip(true);
     try {
-      const zipBytes = await buildStandalonePreviewZip(project);
+      const zipBytes = await buildStandalonePreviewZip(exportProject);
       const blob = new Blob([new Uint8Array(zipBytes)], { type: 'application/zip' });
       triggerFileDownload(`${project.slug}-standalone-preview-v3.zip`, blob);
       onNotify(
@@ -215,7 +330,7 @@ export function Step8QaExport({
   const handleDownloadOfflineHtml = async () => {
     setIsExportingHtml(true);
     try {
-      const html = await buildSelfContainedOfflineHtml(project);
+      const html = await buildSelfContainedOfflineHtml(exportProject);
       const blob = new Blob([html], { type: 'text/html;charset=utf-8' });
       triggerFileDownload(`${project.slug}-offline-preview.html`, blob);
       onNotify(`Exported Self-Contained Offline Preview HTML (${formatBytes(blob.size)}).`);
@@ -223,6 +338,88 @@ export function Step8QaExport({
       onNotify(err instanceof Error ? err.message : 'Offline HTML export failed.');
     } finally {
       setIsExportingHtml(false);
+    }
+  };
+
+  const handleRecordLoopVideo = async () => {
+    if (isRecordingClip) {
+      recordAbortRef.current?.abort();
+      return;
+    }
+    const controller = new AbortController();
+    recordAbortRef.current = controller;
+    setIsRecordingClip(true);
+    setRecordProgressPct(2);
+    try {
+      const result = await recordLivingLoopVideo(project, {
+        aspect: clipAspect,
+        durationSec: 6,
+        fps: 24,
+        signal: controller.signal,
+        onProgress: (pct) => setRecordProgressPct(pct),
+      });
+      triggerFileDownload(result.filename, result.blob);
+      onNotify(
+        `Recorded ${result.durationSec}s ${clipAspect} loop video (${formatBytes(result.blob.size)}): ${result.filename}`
+      );
+    } catch (err) {
+      if (controller.signal.aborted) {
+        onNotify('Loop video recording cancelled.');
+      } else {
+        onNotify(err instanceof Error ? err.message : 'Unable to record loop video.');
+      }
+    } finally {
+      recordAbortRef.current = null;
+      setIsRecordingClip(false);
+      setRecordProgressPct(0);
+    }
+  };
+
+  const handlePublishViaServerBridge = async () => {
+    if (isPublishingViaBridge) return;
+    setIsPublishingViaBridge(true);
+    try {
+      const headers: Record<string, string> = {
+        'Content-Type': 'application/json',
+      };
+      if (driveToken) {
+        headers.Authorization = `Bearer ${driveToken}`;
+      }
+      const resp = await fetch('/api/closed-loop/build-and-publish-drive', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          mode: 'single',
+          projectSlug,
+          folderId: selectedFolder?.id || undefined,
+        }),
+      });
+      const data = (await resp.json().catch(() => ({}))) as {
+        ok?: boolean;
+        error?: string;
+        liveUrl?: string;
+        report?: { buildHash?: string };
+        published?: { uploaded?: unknown[] };
+      };
+      if (!resp.ok || !data.ok) {
+        throw new Error(data.error || `Server bridge returned HTTP ${resp.status}.`);
+      }
+      const liveUrl = data.liveUrl || serverBridgeStatus?.liveUrl || '/closed-loop-live/';
+      const buildHash = data.report?.buildHash;
+      const uploadedCount = Array.isArray(data.published?.uploaded)
+        ? data.published?.uploaded.length
+        : undefined;
+      setLastBridgePublish({ liveUrl, buildHash, uploadedCount });
+      onProjectDriveSynced?.(project.id, Date.now());
+      onNotify(
+        `Published live build via Server Bridge${buildHash ? ` (#${buildHash.slice(0, 8)})` : ''}.`
+      );
+    } catch (err) {
+      onNotify(
+        err instanceof Error ? err.message : 'Server Bridge publish failed.'
+      );
+    } finally {
+      setIsPublishingViaBridge(false);
     }
   };
 
@@ -318,13 +515,13 @@ export function Step8QaExport({
       let bytes: Uint8Array;
       let mimeType: string;
       if (job.target === 'netlify-zip') {
-        bytes = await buildProductionSplitZip(project);
+        bytes = await buildProductionSplitZip(exportProject);
         mimeType = 'application/zip';
       } else if (job.target === 'standalone-zip') {
-        bytes = await buildStandalonePreviewZip(project);
+        bytes = await buildStandalonePreviewZip(exportProject);
         mimeType = 'application/zip';
       } else {
-        const html = await buildSelfContainedOfflineHtml(project);
+        const html = await buildSelfContainedOfflineHtml(exportProject);
         bytes = new TextEncoder().encode(html);
         mimeType = 'text/html; charset=UTF-8';
       }
@@ -342,6 +539,7 @@ export function Step8QaExport({
         folderName: job.destination.name,
         projectTitle: project.title,
       });
+      onProjectDriveSynced?.(project.id, Date.now());
       onNotify(
         `Saved ${job.fileName} (${formatBytes(bytes.byteLength)}) to "${job.destination.name}" in Google Drive.`
       );
@@ -617,6 +815,164 @@ export function Step8QaExport({
         </div>
       </section>
 
+      {/* Pre-Export Web Payload Optimizer & Quick 6s Loop Video Bar */}
+      <section className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+        <div
+          data-testid="step8-optimizer-panel"
+          className="lg:col-span-7 bg-white dark:bg-[#0E1525] border border-slate-200 dark:border-slate-800 rounded-xl p-4 flex flex-col justify-between gap-3"
+        >
+          <div className="flex flex-wrap items-start justify-between gap-2">
+            <div className="flex items-start gap-2.5 min-w-0">
+              <Gauge className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0 mt-0.5" />
+              <div className="min-w-0">
+                <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-900 dark:text-white">
+                  Optimize for Web (Pre-Export Compressor)
+                </h2>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                  {WEB_OPTIMIZER_PRESETS[optimizerPreset].description}
+                </p>
+              </div>
+            </div>
+
+            <div
+              data-testid="step8-optimizer-savings"
+              className="text-xs font-mono tabular-nums shrink-0"
+            >
+              {isOptimizingPlates ? (
+                <span className="inline-flex items-center gap-1.5 text-blue-600 dark:text-blue-400">
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  <span>Re-encoding plates...</span>
+                </span>
+              ) : optimizerPreset !== 'original' && optimizedResult ? (
+                optimizedResult.summary.savedBytes > 0 ? (
+                  <span className="px-2 py-0.5 rounded bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300 font-semibold">
+                    Saved {formatBytes(optimizedResult.summary.savedBytes)} (-
+                    {optimizedResult.summary.savedPercent}%)
+                  </span>
+                ) : (
+                  <span className="text-slate-500 dark:text-slate-400">
+                    Already optimal ({formatBytes(optimizedResult.summary.optimizedBytes)})
+                  </span>
+                )
+              ) : (
+                <span className="text-slate-500 dark:text-slate-400">
+                  Est. Bundle ~{formatBytes(baseQaReport.estimatedZipBytes)}
+                </span>
+              )}
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div
+              role="group"
+              aria-label="Web export compression preset"
+              className="inline-flex flex-wrap rounded-lg bg-slate-100 dark:bg-slate-900 p-0.5 border border-slate-200 dark:border-slate-800"
+            >
+              {(['original', 'balanced', 'ultra-light'] as const).map((presetId) => {
+                const spec = WEB_OPTIMIZER_PRESETS[presetId];
+                const active = optimizerPreset === presetId;
+                return (
+                  <button
+                    key={presetId}
+                    type="button"
+                    onClick={() => setOptimizerPreset(presetId)}
+                    aria-pressed={active}
+                    className={`px-2.5 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+                      active
+                        ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-xs'
+                        : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                    }`}
+                  >
+                    {spec.label}
+                  </button>
+                );
+              })}
+            </div>
+            {optimizerPreset !== 'original' && optimizedResult && (
+              <span className="text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400">
+                {formatBytes(optimizedResult.summary.originalBytes)} →{' '}
+                <strong className="text-slate-800 dark:text-slate-200">
+                  {formatBytes(optimizedResult.summary.optimizedBytes)}
+                </strong>
+              </span>
+            )}
+          </div>
+        </div>
+
+        {/* 1-Click Shareable 6s Loop Video Card */}
+        <div
+          data-testid="step8-loop-video-panel"
+          className="lg:col-span-5 bg-white dark:bg-[#0E1525] border border-slate-200 dark:border-slate-800 rounded-xl p-4 flex flex-col justify-between gap-3"
+        >
+          <div className="flex items-start gap-2.5">
+            <Video className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0 mt-0.5" />
+            <div>
+              <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-900 dark:text-white">
+                Shareable 6s Loop Preview Clip
+              </h2>
+              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                Smooth 0% → 100% → 0% living WebGL + VFX clip ready for Slack, WhatsApp, or social teasers.
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div
+              role="group"
+              aria-label="Loop video aspect ratio"
+              className="inline-flex rounded-lg bg-slate-100 dark:bg-slate-900 p-0.5 border border-slate-200 dark:border-slate-800"
+            >
+              {(['16:9', '9:16'] as const).map((aspect) => (
+                <button
+                  key={aspect}
+                  type="button"
+                  disabled={isRecordingClip}
+                  onClick={() => setClipAspect(aspect)}
+                  aria-pressed={clipAspect === aspect}
+                  className={`inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium rounded-md whitespace-nowrap ${
+                    clipAspect === aspect
+                      ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-xs'
+                      : 'text-slate-600 dark:text-slate-400'
+                  }`}
+                >
+                  {aspect === '16:9' ? (
+                    <Monitor className="w-3 h-3" />
+                  ) : (
+                    <Smartphone className="w-3 h-3" />
+                  )}
+                  <span>{aspect}</span>
+                </button>
+              ))}
+            </div>
+
+            <button
+              type="button"
+              onClick={handleRecordLoopVideo}
+              data-testid="step8-record-loop-btn"
+              disabled={Math.max(desktopLoadedCount, mobileLoadedCount) < 1}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg border whitespace-nowrap transition-colors disabled:opacity-40 ${
+                isRecordingClip
+                  ? 'border-rose-500 bg-rose-50 dark:bg-rose-950/50 text-rose-700 dark:text-rose-300'
+                  : 'border-blue-600 bg-blue-600 hover:bg-blue-700 text-white'
+              }`}
+            >
+              {isRecordingClip ? (
+                <>
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  <span>Recording {recordProgressPct}%</span>
+                  <Square className="w-2.5 h-2.5 fill-current ml-0.5" />
+                </>
+              ) : (
+                <>
+                  <Video className="w-3.5 h-3.5" />
+                  <span>Record 6s Loop Video</span>
+                </>
+              )}
+            </button>
+          </div>
+        </div>
+      </section>
+
       {/* Direct Google Drive Export Destination Bar */}
       <section className="bg-white dark:bg-[#0E1525] border border-slate-200 dark:border-slate-800 rounded-xl px-4 py-3 flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-2.5 min-w-0">
@@ -670,6 +1026,70 @@ export function Step8QaExport({
           )}
         </div>
       </section>
+
+      {/* Self-Hosted Closed-Loop Server Bridge 1-Click Publish Bar (visible only when configured) */}
+      {serverBridgeStatus?.driveBridgeConfigured && (
+        <section
+          data-testid="step8-server-bridge-panel"
+          className="bg-emerald-50/70 dark:bg-emerald-950/25 border border-emerald-200 dark:border-emerald-800/80 rounded-xl px-4 py-3.5 flex flex-wrap items-center justify-between gap-3"
+        >
+          <div className="flex items-start gap-2.5 min-w-0">
+            <Rocket className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
+            <div className="min-w-0 text-xs">
+              <div className="font-semibold text-slate-900 dark:text-white">
+                Self-Hosted Server Bridge Connected
+              </div>
+              <p className="text-slate-600 dark:text-slate-300 mt-0.5">
+                {lastBridgePublish ? (
+                  <>
+                    Published live
+                    {lastBridgePublish.buildHash
+                      ? ` (#${lastBridgePublish.buildHash.slice(0, 8)})`
+                      : ''}
+                    {typeof lastBridgePublish.uploadedCount === 'number'
+                      ? ` · ${lastBridgePublish.uploadedCount} Drive release artifact${lastBridgePublish.uploadedCount === 1 ? '' : 's'} updated`
+                      : ''}
+                    .
+                  </>
+                ) : (
+                  'Pull latest Drive plates, run server QA, publish release artifacts, and update HANDOVER_CURRENT.md in one click.'
+                )}
+              </p>
+            </div>
+          </div>
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            {lastBridgePublish?.liveUrl && (
+              <a
+                href={lastBridgePublish.liveUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg border border-emerald-300 dark:border-emerald-700 bg-white dark:bg-slate-900 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-50 dark:hover:bg-emerald-950/40 whitespace-nowrap"
+              >
+                <ExternalLink className="w-3.5 h-3.5" />
+                <span>Open Live Build</span>
+              </a>
+            )}
+            <button
+              type="button"
+              onClick={handlePublishViaServerBridge}
+              disabled={isPublishingViaBridge}
+              data-testid="step8-server-bridge-publish"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white whitespace-nowrap transition-colors"
+            >
+              {isPublishingViaBridge ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <Rocket className="w-3.5 h-3.5" />
+              )}
+              <span>
+                {isPublishingViaBridge
+                  ? 'Building & Publishing...'
+                  : 'Publish Live via Server Bridge'}
+              </span>
+            </button>
+          </div>
+        </section>
+      )}
 
       {/* Top Export Targets Row */}
       <section className="grid grid-cols-1 lg:grid-cols-12 gap-4">
@@ -881,7 +1301,7 @@ export function Step8QaExport({
                 </div>
               </div>
 
-              {check.fixAction && check.fixLabel && (
+              {check.fixAction && check.fixLabel ? (
                 <button
                   type="button"
                   onClick={() => handleAutoFix(check.fixAction)}
@@ -890,7 +1310,22 @@ export function Step8QaExport({
                   <Wrench className="w-3.5 h-3.5" />
                   <span>{check.fixLabel}</span>
                 </button>
-              )}
+              ) : check.id === 'payload-budget' && check.status !== 'pass' && optimizerPreset !== 'ultra-light' ? (
+                <button
+                  type="button"
+                  onClick={() =>
+                    setOptimizerPreset(optimizerPreset === 'original' ? 'balanced' : 'ultra-light')
+                  }
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold whitespace-nowrap shrink-0 self-start sm:self-center"
+                >
+                  <Gauge className="w-3.5 h-3.5" />
+                  <span>
+                    {optimizerPreset === 'original'
+                      ? 'Optimize WebP (Balanced)'
+                      : 'Switch to Ultra-Light'}
+                  </span>
+                </button>
+              ) : null}
             </div>
           ))}
         </div>

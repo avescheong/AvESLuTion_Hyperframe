@@ -428,5 +428,76 @@ export function resolveAltStepJump(e: {
   return null;
 }
 
+const DRIVE_SYNC_TIMESTAMPS_KEY = 'aveslution_hf_v3_drive_sync_ts';
+
+/**
+ * Reads per-project last Google Drive sync timestamps (ms since epoch).
+ */
+export function getDriveSyncTimestamps(
+  storage?: Pick<Storage, 'getItem'> | null
+): Record<string, number> {
+  try {
+    const store = storage ?? (typeof window !== 'undefined' ? window.localStorage : null);
+    if (!store) return {};
+    const raw = store.getItem(DRIVE_SYNC_TIMESTAMPS_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+    const out: Record<string, number> = {};
+    for (const [id, val] of Object.entries(parsed)) {
+      if (typeof val === 'number' && Number.isFinite(val) && val > 0) {
+        out[id] = val;
+      }
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+/**
+ * Persists the timestamp when a project was saved to or loaded from Google Drive.
+ */
+export function recordProjectDriveSynced(
+  projectId: string,
+  syncedAtMs: number,
+  storage?: Pick<Storage, 'getItem' | 'setItem'> | null
+): Record<string, number> {
+  const current = getDriveSyncTimestamps(storage);
+  if (!projectId || !Number.isFinite(syncedAtMs) || syncedAtMs <= 0) {
+    return current;
+  }
+  const next: Record<string, number> = {
+    ...current,
+    [projectId]: Math.round(syncedAtMs),
+  };
+  const keys = Object.keys(next);
+  if (keys.length > 50) {
+    for (const oldKey of keys.slice(0, keys.length - 50)) {
+      delete next[oldKey];
+    }
+  }
+  try {
+    const store = storage ?? (typeof window !== 'undefined' ? window.localStorage : null);
+    store?.setItem(DRIVE_SYNC_TIMESTAMPS_KEY, JSON.stringify(next));
+  } catch {
+    // ignore storage quota errors
+  }
+  return next;
+}
+
+/**
+ * Returns true when a project was previously synced with Google Drive and has
+ * local edits newer than the last Drive sync timestamp.
+ */
+export function hasUnpushedDriveEdits(
+  project: Pick<LivingProject, 'id' | 'updatedAt'>,
+  syncTimestamps: Record<string, number>
+): boolean {
+  const lastSyncedAt = syncTimestamps[project.id];
+  if (!lastSyncedAt || !Number.isFinite(lastSyncedAt)) return false;
+  return (project.updatedAt || 0) > lastSyncedAt;
+}
+
 
 
