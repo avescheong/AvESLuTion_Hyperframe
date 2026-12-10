@@ -1,13 +1,17 @@
 import type { LivingProject, SavedReferenceTemplate } from '../types/livingHyperframe';
+import type { MultiActCompositionConfig } from './multiActExporter';
 import { sanitizeSlug } from './hyperframeMath';
 
 const DB_NAME = 'aveslution_hyperframe_v2';
-const DB_VERSION = 2;
+const DB_VERSION = 3;
 const STORE_NAME = 'projects';
 const TEMPLATES_STORE_NAME = 'templates';
+const COMPOSITIONS_STORE_NAME = 'compositions';
+const ACTIVE_COMPOSITION_KEY = 'active-composition';
 const ACTIVE_ID_KEY = 'aveslution_hf_v2_active_project';
 const FALLBACK_LS_KEY = 'aveslution_hf_v2_projects_fallback';
 const FALLBACK_TEMPLATES_LS_KEY = 'aveslution_hf_v2_templates_fallback';
+const FALLBACK_COMPOSITION_LS_KEY = 'aveslution_hf_v3_active_composition_fallback';
 
 function openDb(): Promise<IDBDatabase | null> {
   if (typeof indexedDB === 'undefined') return Promise.resolve(null);
@@ -21,6 +25,9 @@ function openDb(): Promise<IDBDatabase | null> {
         }
         if (!db.objectStoreNames.contains(TEMPLATES_STORE_NAME)) {
           db.createObjectStore(TEMPLATES_STORE_NAME, { keyPath: 'id' });
+        }
+        if (!db.objectStoreNames.contains(COMPOSITIONS_STORE_NAME)) {
+          db.createObjectStore(COMPOSITIONS_STORE_NAME, { keyPath: 'id' });
         }
       };
       req.onsuccess = () => resolve(req.result);
@@ -424,3 +431,114 @@ export function parseProjectBackup(
     };
   }
 }
+
+export function parseCompositionBackup(
+  raw: string
+): { ok: true; composition: MultiActCompositionConfig } | { ok: false; error: string } {
+  try {
+    const parsed = JSON.parse(raw);
+    const candidate = parsed?.composition ?? parsed;
+    if (
+      !candidate ||
+      typeof candidate !== 'object' ||
+      !Array.isArray(candidate.acts) ||
+      candidate.acts.length === 0
+    ) {
+      return {
+        ok: false,
+        error: 'File is not a valid .hfcomp.json Multi-Act Page Composer manifest.',
+      };
+    }
+    const validActs = candidate.acts.filter(
+      (slot: unknown) =>
+        slot &&
+        typeof slot === 'object' &&
+        'project' in slot &&
+        Array.isArray((slot as { project?: { stages?: unknown[] } }).project?.stages)
+    );
+    if (validActs.length === 0) {
+      return {
+        ok: false,
+        error: 'Composition file must contain at least one valid Hyperframe act.',
+      };
+    }
+    const hydrated: MultiActCompositionConfig = {
+      ...candidate,
+      title: String(candidate.title || 'Imported Multi-Act Composition'),
+      brandTitle: String(candidate.brandTitle || 'AvEsLuTion'),
+      pureScrollMode: candidate.pureScrollMode !== false,
+      includeOrbitalVault: Boolean(candidate.includeOrbitalVault),
+      acts: validActs,
+    };
+    return { ok: true, composition: hydrated };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? `Invalid JSON: ${err.message}` : 'Unable to parse composition file.',
+    };
+  }
+}
+
+export async function loadSavedComposition(): Promise<MultiActCompositionConfig | null> {
+  const db = await openDb();
+  if (db && db.objectStoreNames.contains(COMPOSITIONS_STORE_NAME)) {
+    const fromIdb = await new Promise<MultiActCompositionConfig | null>((resolve) => {
+      try {
+        const tx = db.transaction(COMPOSITIONS_STORE_NAME, 'readonly');
+        const req = tx.objectStore(COMPOSITIONS_STORE_NAME).get(ACTIVE_COMPOSITION_KEY);
+        req.onsuccess = () => {
+          const rec = req.result as { id: string; composition?: MultiActCompositionConfig } | undefined;
+          if (rec?.composition && Array.isArray(rec.composition.acts) && rec.composition.acts.length > 0) {
+            resolve(rec.composition);
+          } else {
+            resolve(null);
+          }
+        };
+        req.onerror = () => resolve(null);
+      } catch {
+        resolve(null);
+      }
+    });
+    if (fromIdb) return fromIdb;
+  }
+
+  try {
+    const raw = window.localStorage.getItem(FALLBACK_COMPOSITION_LS_KEY);
+    if (!raw) return null;
+    const parsed = parseCompositionBackup(raw);
+    return parsed.ok ? parsed.composition : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function saveStoredComposition(
+  composition: MultiActCompositionConfig
+): Promise<void> {
+  const record = {
+    id: ACTIVE_COMPOSITION_KEY,
+    updatedAt: Date.now(),
+    composition,
+  };
+  const db = await openDb();
+  if (db && db.objectStoreNames.contains(COMPOSITIONS_STORE_NAME)) {
+    const savedToIdb = await new Promise<boolean>((resolve) => {
+      try {
+        const tx = db.transaction(COMPOSITIONS_STORE_NAME, 'readwrite');
+        tx.objectStore(COMPOSITIONS_STORE_NAME).put(record);
+        tx.oncomplete = () => resolve(true);
+        tx.onerror = () => resolve(false);
+      } catch {
+        resolve(false);
+      }
+    });
+    if (savedToIdb) return;
+  }
+
+  try {
+    window.localStorage.setItem(FALLBACK_COMPOSITION_LS_KEY, JSON.stringify({ composition }));
+  } catch {
+    // ignore storage quota errors
+  }
+}
+

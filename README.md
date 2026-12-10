@@ -24,7 +24,7 @@ Run **AvESLuTion Hyperframe** directly in your browser — local-first IndexedDB
 1. **Ideas & Reference Sanctuaries:** Start from 4 verified production references (`Tropical Rainforest Lake`, `Nordic Fjord`, `Sci-Fi Sacred Rune Portal`, `Celestial Sunken Observatory`), saved custom templates, starter archetypes, or Gemini Bridge / Direct API idea scouting.
 2. **Keyframe Plan & Scroll Arc:** Configure `4 / 6 / 8 / 10` keyframe tiers, scroll runway (`vh`), lighting-only vs. additive VFX vs. subject-outpaint progression, and editorial copy beats.
 3. **Gemini Prompt Studio:** Compile pixel-locked `16:9` & `9:16` prompts, subject reference prompts, and sprite cutout prompts with automatic prompt-hygiene checks and clipboard paste (`Ctrl+V`) return-upload.
-4. **Dual-Aspect Keyframes & Alignment Check:** Upload, batch-drop, or click any slot to paste directly (`Ctrl+V`), **drag cards (or use arrow buttons) to reorder frames** in place, slice contact sheets, normalize to WebP, and run automated camera alignment audits against KF1.
+4. **Dual-Aspect Keyframes, Visual Compare & 1-Click Mobile Crops:** Upload, batch-drop, or click any slot to paste directly (`Ctrl+V`), **drag cards (or use arrow buttons) to reorder frames** in place, slice contact sheets, normalize to WebP, run automated camera alignment audits against KF1, inspect any frame via the **Visual Alignment Compare modal (Onion-Skin opacity slider, Auto/Manual Blink, and Split Wipe)**, and generate native `720×1280` **9:16 mobile plates from 16:9 desktop frames** in one click with a live horizontal focal-point preview.
 5. **Motion Masks, 2.5D Occlusion & Spatial Emitter:** Paint 3-channel RGB motion masks (water shimmer, root-locked grass, canopy breeze) with 2x loupe and undo, plus optional advanced 2.5D foreground cutout polygons and per-stage spatial emitters.
 6. **60 FPS Ambient FX & Energy VFX:** Layer wind gusts, clouds, birds, falling petals/leaves/snow/embers, shattering sprites, and 7 plasma/optical VFX modules with instant mood presets.
 7. **Live Tactile Stage:** Audition responsive `16:9` and `9:16` scroll scrubbing, auto-breathe playback, draggable before/after wipe, hold-to-charge gravity vortex, Web Audio synth, and keyboard shortcuts (`Space` play/pause, `←`/`→` scrub, `Shift+←`/`→` fine scrub, `Home`/`End`).
@@ -32,6 +32,7 @@ Run **AvESLuTion Hyperframe** directly in your browser — local-first IndexedDB
 
 ### 2. Multi-Act Page Composer (`#composer`)
 - Combine multiple Living Hyperframe scenes into a unified multi-act landing page (Act I Hero, Act II Story, Act III Orbital/Helix Product Vault) with shared sprite deduplication, manifest generation (`vault-manifest.json`, `studio-manifest.json`), and modular ZIP packaging.
+- **Auto-Saved Locally & Synced with Studio:** Your multi-act sequence, custom titles, nav labels, seam bridges, and Orbital Vault configuration auto-save to IndexedDB across mode switches and browser reloads. Jump straight from any act card via **"Edit in Studio"**, and pull newer Studio edits back in one click via **"Sync Latest"** / **"Sync All Updated"**.
 
 ### 3. Google Account Sign-In & User-Controlled Google Drive Sync
 - **Choose What You Want After Sign-In:** Logging into Google opens a clean **"What would you like to do?"** menu — Save Current Project, Open from Drive, Choose/Browse Folders, Switch to Page Composer, or keep working in Studio — plus a **"Resume Last Action"** top shortcut (e.g., *Quick Save back to "Client Showcase"*) after reconnecting.
@@ -39,10 +40,11 @@ Run **AvESLuTion Hyperframe** directly in your browser — local-first IndexedDB
 - **Safe by Default & Automated Handover:** Browser OAuth access tokens stay strictly in memory (never written to `localStorage`), every write/update/archive requires explicit confirmation, superseded builds are timestamp-archived (`<slug>_<YYYYMMDD-HHMMSS>_<originalName>`) into `99_Archive_Superseded/` rather than deleted, and headless Drive publishes auto-update `HANDOVER_CURRENT.md` in the Drive root with the build hash, QA summary, and Drive links.
 
 ### 4. Everyday Studio Convenience & Accessibility
+- **Drag-and-Drop Import Anywhere:** Drop any `.hfproj.json` project backup or `.hfcomp.json` multi-act composition onto any screen in the studio to open and persist it immediately (while leaving Step 3 & Step 4 image dropzones completely untouched).
 - **Simple / Advanced Mode & Plain-Language Labels:** Switch between **Simple** (plain-English labels like *Scroll Length* and *Hide On-Screen Indicator*, with drift math, cutout polygons, and embed code tucked behind optional toggles) and **Advanced** (full technical telemetry) from the top-right **More** menu.
 - **Full Mobile & Tablet Parity:** A compact **More (`...`)** menu in the top bar gives phone and tablet users full access to **Undo / Redo**, **Save Work (`.hfproj.json`)**, **Gemini Bridge / Direct API**, and **Simple / Advanced** mode without crowding the header.
-- **Keyboard Shortcuts & Undo/Redo:** Undo (`Ctrl+Z` / `Cmd+Z`), Redo (`Ctrl+Shift+Z` / `Cmd+Shift+Z`), and Quick Local Backup (`Ctrl+S` / `Cmd+S`) work globally across the studio, alongside Step 7 playback shortcuts (`Space`, `←`/`→`, `Home`/`End`).
-- **Remember Where You Left Off:** Auto-saves changes locally with subtle `"Saving..."` / `"Saved"` feedback and remembers the last active step for each project across reloads.
+- **Keyboard Shortcuts & Undo/Redo:** Undo (`Ctrl+Z` / `Cmd+Z`), Redo (`Ctrl+Shift+Z` / `Cmd+Shift+Z`), and Quick Local Backup (`Ctrl+S` / `Cmd+S`) work globally across the studio, alongside Step 4 compare shortcuts (`Space` / `Esc`) and Step 7 playback shortcuts (`Space`, `←`/`→`, `Home`/`End`).
+- **Remember Where You Left Off:** Auto-saves both active Studio projects and Page Composer multi-act builds locally with subtle `"Saving..."` / `"Saved"` feedback and remembers the last active step for each project across reloads.
 - **My Projects Drawer & Inline Rename:** Rename the active project directly in the top bar or inside **My Projects**, browse projects with KF1 thumbnails and live search, jump straight to Google Drive, and delete safely with inline confirmation plus a 1-click **Undo** toast.
 
 ---
@@ -55,6 +57,7 @@ Run **AvESLuTion Hyperframe** directly in your browser — local-first IndexedDB
 | **Global Studio** | `Ctrl+Shift+Z` / `Cmd+Shift+Z` | Redo project edit |
 | **Global Studio** | `Ctrl+S` / `Cmd+S` | Quick local project backup (`.hfproj.json`) |
 | **Step 3 & Step 4** | `Ctrl+V` / `Cmd+V` | Paste clipboard image directly into active slot |
+| **Step 4 Visual Compare** | `Space` / `Esc` | Flip Blink frame (`KF1` ↔ `KFn`) or close Alignment Compare modal |
 | **Step 7 Live Stage** | `Space` | Play / Pause Auto-Breathe playback |
 | **Step 7 Live Stage** | `←` / `→` (`Shift` for fine) | Scrub scroll progress (`±5%`, or `±1%` with `Shift`) |
 | **Step 7 Live Stage** | `Home` / `End` | Jump to `0%` start or `100%` end of scroll arc |
@@ -70,7 +73,7 @@ npm install
 # Start Express + Vite dev server (http://localhost:3000)
 npm run dev
 
-# Type-check and run all unit tests (95 tests)
+# Type-check and run all unit tests (99 tests)
 npm run lint
 npm test
 
@@ -107,11 +110,12 @@ For full Docker, OAuth2 refresh token, and CLI instructions, see [`SELF_HOSTING.
 │   ├── components/
 │   │   ├── ProductWebsite.tsx              # Product landing site & interactive overview
 │   │   └── v2/
-│   │       ├── LivingHyperframeStudio.tsx  # Main workspace shell, undo/redo & project state
+│   │       ├── LivingHyperframeStudio.tsx  # Main workspace shell, undo/redo, persistence & drop import
 │   │       ├── CommandBar.tsx              # Header, inline rename, More menu & 8-step rail
 │   │       ├── ProjectsDrawer.tsx          # My Projects drawer (thumbnails, search, safe delete)
 │   │       ├── GoogleDriveSyncDrawer.tsx   # Post-login action chooser, Resume shortcut & Drive sync
-│   │       ├── PageComposerView.tsx        # Multi-act page composer & modular Drive sync
+│   │       ├── PageComposerView.tsx        # Auto-saved multi-act composer, Edit in Studio & sync
+│   │       ├── AlignmentCompareModal.tsx   # Step 4 Onion-Skin, Blink & Split Wipe alignment inspector
 │   │       └── Step1Ideas.tsx .. Step8QaExport.tsx
 │   ├── server/
 │   │   ├── appPaths.ts                     # APP_ROOT & compiled dist/server.mjs path resolution

@@ -1,13 +1,19 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
+import { computeFocalCoverCropRect } from './driftAuditor';
 import { createShowcaseMasterpieceProject } from './livingCatalog';
+import { createDefaultThreeActComposition, generateCompositionJson } from './multiActExporter';
+import { parseCompositionBackup } from './projectStorage';
 import {
   cloneProjectSnapshot,
   computeKeyboardScrubProgress,
   createEmptyHistory,
   filterProjectsByQuery,
+  findSyncableActIds,
   getSavedStepForProject,
   getSavedUiMode,
+  isActOutOfSync,
+  isStudioJsonImportFile,
   normalizeProjectTitle,
   popRedo,
   popUndo,
@@ -15,6 +21,7 @@ import {
   reorderStageMedia,
   saveStepForProject,
   saveUiMode,
+  syncActSlotWithProject,
 } from './studioWorkspaceUtils';
 
 describe('Studio workspace convenience utilities', () => {
@@ -156,6 +163,86 @@ describe('Studio workspace convenience utilities', () => {
     assert.equal(computeKeyboardScrubProgress(0.45, 'Home'), 0);
     assert.equal(computeKeyboardScrubProgress(0.45, 'End'), 1);
     assert.equal(computeKeyboardScrubProgress(0.45, 'KeyA'), null);
+  });
+
+  it('computes focal-point cover crop rects for 16:9 to 9:16 mobile adaptation', () => {
+    // 1376x768 (16:9-ish) -> 720x1280 (9:16): sw = 768 * (720/1280) = 432, maxOffset = 944
+    const leftCrop = computeFocalCoverCropRect(1376, 768, 720, 1280, 0, 0.5);
+    assert.deepEqual(leftCrop, { sx: 0, sy: 0, sw: 432, sh: 768 });
+
+    const centerCrop = computeFocalCoverCropRect(1376, 768, 720, 1280, 0.5, 0.5);
+    assert.deepEqual(centerCrop, { sx: 472, sy: 0, sw: 432, sh: 768 });
+
+    const rightCrop = computeFocalCoverCropRect(1376, 768, 720, 1280, 1, 0.5);
+    assert.deepEqual(rightCrop, { sx: 944, sy: 0, sw: 432, sh: 768 });
+
+    // Clamps out-of-range focal values cleanly
+    const clampedCrop = computeFocalCoverCropRect(1376, 768, 720, 1280, 2.5, -1);
+    assert.deepEqual(clampedCrop, { sx: 944, sy: 0, sw: 432, sh: 768 });
+
+    // Portrait source cropped into landscape target uses vertical focalY
+    const vertCrop = computeFocalCoverCropRect(720, 1280, 1280, 720, 0.5, 0.25);
+    assert.equal(vertCrop.sx, 0);
+    assert.equal(vertCrop.sw, 720);
+    assert.equal(vertCrop.sh, 405);
+    assert.equal(vertCrop.sy, 218.75);
+  });
+
+  it('detects JSON project/composition drop files without intercepting images', () => {
+    assert.equal(isStudioJsonImportFile('sanctuary.hfproj.json', 'application/json'), true);
+    assert.equal(isStudioJsonImportFile('composition.hfcomp.json', ''), true);
+    assert.equal(isStudioJsonImportFile('backup.JSON', 'text/plain'), true);
+    assert.equal(isStudioJsonImportFile('frame-kf1.webp', 'image/webp'), false);
+    assert.equal(isStudioJsonImportFile('keyframe.png', 'image/png'), false);
+    assert.equal(isStudioJsonImportFile('photo.jpg', ''), false);
+  });
+
+  it('parses canonical and raw .hfcomp.json multi-act composition backups safely', () => {
+    const project = createShowcaseMasterpieceProject();
+    const comp = createDefaultThreeActComposition([project]);
+    const serialized = generateCompositionJson(comp);
+
+    const parsedWrapped = parseCompositionBackup(serialized);
+    assert.equal(parsedWrapped.ok, true);
+    if (parsedWrapped.ok) {
+      assert.equal(parsedWrapped.composition.title, comp.title);
+      assert.equal(parsedWrapped.composition.acts.length, comp.acts.length);
+    }
+
+    const parsedDirect = parseCompositionBackup(JSON.stringify(comp));
+    assert.equal(parsedDirect.ok, true);
+
+    const parsedInvalid = parseCompositionBackup('{"hello":"world"}');
+    assert.equal(parsedInvalid.ok, false);
+  });
+
+  it('detects out-of-sync Page Composer acts and syncs latest Studio edits cleanly', () => {
+    const studioProject = createShowcaseMasterpieceProject();
+    const comp = createDefaultThreeActComposition([studioProject]);
+    const matchingSlot = comp.acts.find((a) => a.project.id === studioProject.id);
+    assert.ok(matchingSlot);
+
+    // Initially synchronized
+    assert.equal(isActOutOfSync(matchingSlot.project, studioProject), false);
+    assert.deepEqual(findSyncableActIds(comp, [studioProject]), []);
+
+    // Simulate editing project in Guided Studio
+    const editedProject = {
+      ...cloneProjectSnapshot(studioProject),
+      title: 'Celestial Observatory Updated',
+      updatedAt: (studioProject.updatedAt || 0) + 5000,
+    };
+    assert.equal(isActOutOfSync(matchingSlot.project, editedProject), true);
+    assert.deepEqual(findSyncableActIds(comp, [editedProject]), [matchingSlot.slotId]);
+
+    // Syncing updates the slot project while keeping slotId, navLabel, and bridgeAfter intact
+    const synced = syncActSlotWithProject(comp, matchingSlot.slotId, editedProject);
+    const updatedSlot = synced.acts.find((a) => a.slotId === matchingSlot.slotId);
+    assert.ok(updatedSlot);
+    assert.equal(updatedSlot.project.title, 'Celestial Observatory Updated');
+    assert.equal(updatedSlot.navLabel, matchingSlot.navLabel);
+    assert.equal(updatedSlot.bridgeAfter, matchingSlot.bridgeAfter);
+    assert.deepEqual(findSyncableActIds(synced, [editedProject]), []);
   });
 });
 

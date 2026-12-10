@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { X } from 'lucide-react';
+import { FileJson, X } from 'lucide-react';
 import type {
   AiMode,
   AmbientFxSettings,
@@ -19,6 +19,10 @@ import {
 } from '../../utils/livingCatalog';
 import { computeStepCompletion } from '../../utils/livingExporter';
 import {
+  createDefaultThreeActComposition,
+  type MultiActCompositionConfig,
+} from '../../utils/multiActExporter';
+import {
   buildTemplateFromProject,
   createLivingProjectFromTemplate,
   deleteSavedTemplate,
@@ -26,8 +30,11 @@ import {
   getLastActiveProjectId,
   listSavedTemplates,
   listStoredProjects,
+  loadSavedComposition,
+  parseCompositionBackup,
   parseProjectBackup,
   saveReferenceTemplate,
+  saveStoredComposition,
   saveStoredProject,
   serializeProjectBackup,
   setLastActiveProjectId,
@@ -44,6 +51,7 @@ import {
   createEmptyHistory,
   getSavedStepForProject,
   getSavedUiMode,
+  isStudioJsonImportFile,
   normalizeProjectTitle,
   popRedo,
   popUndo,
@@ -117,10 +125,14 @@ export function LivingHyperframeStudio({
   const [projects, setProjects] = useState<LivingProject[]>(() => [
     createShowcaseMasterpieceProject(),
   ]);
+  const [composition, setComposition] = useState<MultiActCompositionConfig>(() =>
+    createDefaultThreeActComposition(projects)
+  );
   const [savedTemplates, setSavedTemplates] = useState<SavedReferenceTemplate[]>([]);
   const [activeProjectId, setActiveProjectId] = useState<string>(() => projects[0].id);
   const [hydratedDb, setHydratedDb] = useState(false);
   const [saveStatus, setSaveStatus] = useState<'idle' | 'saving' | 'saved'>('idle');
+  const [globalJsonDropActive, setGlobalJsonDropActive] = useState(false);
   const [historyByProject, setHistoryByProject] = useState<
     Record<string, ProjectHistoryState<LivingProject>>
   >({});
@@ -132,6 +144,8 @@ export function LivingHyperframeStudio({
   const toastTimerRef = useRef<number | null>(null);
   const saveResetTimerRef = useRef<number | null>(null);
   const hasHydratedFirstSaveRef = useRef(false);
+  const hasHydratedFirstCompSaveRef = useRef(false);
+  const jsonDragDepthRef = useRef(0);
   const lastHistoryPushRef = useRef<{ projectId: string; at: number }>({ projectId: '', at: 0 });
 
   const showToast = useCallback(
@@ -259,66 +273,71 @@ export function LivingHyperframeStudio({
     };
   }, []);
 
-  // Hydrate projects & saved reference templates from IndexedDB on mount
+  // Hydrate projects, saved reference templates, and persisted Page Composer state from IndexedDB on mount
   useEffect(() => {
     let cancelled = false;
-    Promise.all([listStoredProjects(), listSavedTemplates()]).then(([stored, templates]) => {
-      if (cancelled) return;
-      let nextProjects = stored;
-      let nextTemplates = templates;
-      let activeId: string | null = null;
+    Promise.all([listStoredProjects(), listSavedTemplates(), loadSavedComposition()]).then(
+      ([stored, templates, savedComp]) => {
+        if (cancelled) return;
+        let nextProjects = stored;
+        let nextTemplates = templates;
+        let activeId: string | null = null;
 
-      let alreadySeeded = false;
-      try {
-        alreadySeeded = window.localStorage.getItem(SHOWCASE_SEEDED_KEY) === '1';
-      } catch {
-        alreadySeeded = false;
-      }
+        let alreadySeeded = false;
+        try {
+          alreadySeeded = window.localStorage.getItem(SHOWCASE_SEEDED_KEY) === '1';
+        } catch {
+          alreadySeeded = false;
+        }
 
-      if (!alreadySeeded) {
-        const showcase = createShowcaseMasterpieceProject();
-        const hasShowcaseProj = nextProjects.some((p) => p.id === SHOWCASE_MASTERPIECE_ID);
-        if (!hasShowcaseProj) {
-          nextProjects = [showcase, ...nextProjects];
+        if (!alreadySeeded) {
+          const showcase = createShowcaseMasterpieceProject();
+          const hasShowcaseProj = nextProjects.some((p) => p.id === SHOWCASE_MASTERPIECE_ID);
+          if (!hasShowcaseProj) {
+            nextProjects = [showcase, ...nextProjects];
+            saveStoredProject(showcase);
+          }
+          const showcaseTpl = buildTemplateFromProject(showcase);
+          const hasShowcaseTpl = nextTemplates.some((t) => t.id === showcaseTpl.id);
+          if (!hasShowcaseTpl) {
+            nextTemplates = [showcaseTpl, ...nextTemplates];
+            saveReferenceTemplate(showcaseTpl);
+          }
+          activeId = showcase.id;
+          try {
+            window.localStorage.setItem(SHOWCASE_SEEDED_KEY, '1');
+          } catch {
+            // ignore
+          }
+        }
+
+        // Normalize any legacy showcase presetId to canonical Reference #4 id
+        nextProjects = nextProjects.map((p) =>
+          p.presetId === 'celestial-sunken-observatory-showcase'
+            ? { ...p, presetId: 'celestial-sunken-observatory' }
+            : p
+        );
+
+        let hydratedProjects = nextProjects;
+        if (nextProjects.length > 0) {
+          setProjects(nextProjects);
+          const lastId = activeId ?? getLastActiveProjectId();
+          const found = nextProjects.find((p) => p.id === lastId) ?? nextProjects[0];
+          setActiveProjectId(found.id);
+          setActiveStep(getSavedStepForProject(found.id));
+        } else {
+          const showcase = createShowcaseMasterpieceProject();
+          hydratedProjects = [showcase];
+          setProjects(hydratedProjects);
+          setActiveProjectId(showcase.id);
+          setActiveStep(getSavedStepForProject(showcase.id));
           saveStoredProject(showcase);
         }
-        const showcaseTpl = buildTemplateFromProject(showcase);
-        const hasShowcaseTpl = nextTemplates.some((t) => t.id === showcaseTpl.id);
-        if (!hasShowcaseTpl) {
-          nextTemplates = [showcaseTpl, ...nextTemplates];
-          saveReferenceTemplate(showcaseTpl);
-        }
-        activeId = showcase.id;
-        try {
-          window.localStorage.setItem(SHOWCASE_SEEDED_KEY, '1');
-        } catch {
-          // ignore
-        }
+        setComposition(savedComp ?? createDefaultThreeActComposition(hydratedProjects));
+        setSavedTemplates(nextTemplates);
+        setHydratedDb(true);
       }
-
-      // Normalize any legacy showcase presetId to canonical Reference #4 id
-      nextProjects = nextProjects.map((p) =>
-        p.presetId === 'celestial-sunken-observatory-showcase'
-          ? { ...p, presetId: 'celestial-sunken-observatory' }
-          : p
-      );
-
-      if (nextProjects.length > 0) {
-        setProjects(nextProjects);
-        const lastId = activeId ?? getLastActiveProjectId();
-        const found = nextProjects.find((p) => p.id === lastId) ?? nextProjects[0];
-        setActiveProjectId(found.id);
-        setActiveStep(getSavedStepForProject(found.id));
-      } else {
-        const showcase = createShowcaseMasterpieceProject();
-        setProjects([showcase]);
-        setActiveProjectId(showcase.id);
-        setActiveStep(getSavedStepForProject(showcase.id));
-        saveStoredProject(showcase);
-      }
-      setSavedTemplates(nextTemplates);
-      setHydratedDb(true);
-    });
+    );
     return () => {
       cancelled = true;
     };
@@ -356,6 +375,31 @@ export function LivingHyperframeStudio({
       window.clearTimeout(timer);
     };
   }, [activeProject, hydratedDb]);
+
+  // Auto-save Page Composer composition to IndexedDB whenever modified after initial hydration
+  useEffect(() => {
+    if (!hydratedDb) return;
+    if (!hasHydratedFirstCompSaveRef.current) {
+      hasHydratedFirstCompSaveRef.current = true;
+      return;
+    }
+    let cancelled = false;
+    setSaveStatus('saving');
+    const timer = window.setTimeout(() => {
+      void saveStoredComposition(composition).then(() => {
+        if (cancelled) return;
+        setSaveStatus('saved');
+        if (saveResetTimerRef.current) window.clearTimeout(saveResetTimerRef.current);
+        saveResetTimerRef.current = window.setTimeout(() => {
+          setSaveStatus('idle');
+        }, 2200);
+      });
+    }, 280);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [composition, hydratedDb]);
 
   const activeHistory = historyByProject[activeProject.id] ?? createEmptyHistory<LivingProject>();
   const canUndo = activeHistory.past.length > 0;
@@ -612,28 +656,101 @@ export function LivingHyperframeStudio({
     [activeProject, notify]
   );
 
-  const handleImportBackup = useCallback(
+  const handleImportStudioJsonFile = useCallback(
     async (file: File) => {
       try {
         const text = await file.text();
-        const parsed = parseProjectBackup(text);
-        if (!parsed.ok) {
-          notify(parsed.error);
+        const lowerName = file.name.toLowerCase();
+        const tryCompositionFirst = lowerName.endsWith('.hfcomp.json');
+
+        if (tryCompositionFirst) {
+          const compParsed = parseCompositionBackup(text);
+          if (compParsed.ok) {
+            setComposition(compParsed.composition);
+            void saveStoredComposition(compParsed.composition);
+            setProjectsDrawerOpen(false);
+            onStudioModeChange('composer');
+            notify(`Imported composition "${compParsed.composition.title}" into Page Composer.`);
+            return;
+          }
+          notify(compParsed.error);
           return;
         }
-        const imported: LivingProject = {
-          ...parsed.project,
-          id: `hf-v3-import-${Date.now()}`,
-        };
-        handleCreateProject(imported);
-        setProjectsDrawerOpen(false);
-        notify(`Imported project "${imported.title}".`);
+
+        const projParsed = parseProjectBackup(text);
+        if (projParsed.ok) {
+          const imported: LivingProject = {
+            ...projParsed.project,
+            id: `hf-v3-import-${Date.now()}`,
+          };
+          handleCreateProject(imported);
+          setProjectsDrawerOpen(false);
+          onStudioModeChange('guided');
+          notify(`Imported project "${imported.title}".`);
+          return;
+        }
+
+        const compFallback = parseCompositionBackup(text);
+        if (compFallback.ok) {
+          setComposition(compFallback.composition);
+          void saveStoredComposition(compFallback.composition);
+          setProjectsDrawerOpen(false);
+          onStudioModeChange('composer');
+          notify(`Imported composition "${compFallback.composition.title}" into Page Composer.`);
+          return;
+        }
+
+        notify(projParsed.error);
       } catch {
-        notify('Unable to read backup file.');
+        notify('Unable to read dropped project or composition file.');
       }
     },
-    [handleCreateProject, notify]
+    [handleCreateProject, notify, onStudioModeChange]
   );
+
+  const handleImportBackup = handleImportStudioJsonFile;
+
+  const handleEditActInStudio = useCallback(
+    (actProject: LivingProject) => {
+      const existing = projectsRef.current.find((p) => p.id === actProject.id);
+      if (existing) {
+        setActiveProjectId(existing.id);
+        setLastActiveProjectId(existing.id);
+        setActiveStep(getSavedStepForProject(existing.id));
+      } else {
+        const cloned = cloneProjectSnapshot(actProject);
+        setProjects((prev) => [cloned, ...prev]);
+        setActiveProjectId(cloned.id);
+        setLastActiveProjectId(cloned.id);
+        setActiveStep(1);
+        void saveStoredProject(cloned);
+      }
+      onStudioModeChange('guided');
+      notify(`Editing "${actProject.title}" in Guided Studio. Return to Page Composer anytime to sync updates.`);
+    },
+    [notify, onStudioModeChange]
+  );
+
+  const isLikelyGlobalJsonDrag = useCallback((dt: DataTransfer | null): boolean => {
+    if (!dt) return false;
+    const types = Array.from(dt.types || []);
+    if (!types.includes('Files')) return false;
+    if (types.includes('application/x-hyperframe-slot')) return false;
+    const items = Array.from(dt.items || []);
+    if (items.length === 0) return false;
+    // Never hijack image drops meant for Step 3 or Step 4 image slots
+    if (items.some((item) => item.kind === 'file' && item.type.toLowerCase().startsWith('image/'))) {
+      return false;
+    }
+    return items.some(
+      (item) =>
+        item.kind === 'file' &&
+        (item.type === '' ||
+          item.type === 'application/json' ||
+          item.type === 'text/json' ||
+          item.type === 'text/plain')
+    );
+  }, []);
 
   const handleDuplicateProject = useCallback(
     (source: LivingProject) => {
@@ -751,7 +868,37 @@ export function LivingHyperframeStudio({
   );
 
   return (
-    <div className="min-h-screen flex flex-col bg-[#F6F7F9] dark:bg-[#080C16] text-[#0F172A] dark:text-slate-100 transition-colors">
+    <div
+      onDragEnter={(e) => {
+        if (!isLikelyGlobalJsonDrag(e.dataTransfer)) return;
+        jsonDragDepthRef.current += 1;
+        setGlobalJsonDropActive(true);
+      }}
+      onDragOver={(e) => {
+        if (!isLikelyGlobalJsonDrag(e.dataTransfer)) return;
+        e.preventDefault();
+        e.dataTransfer.dropEffect = 'copy';
+      }}
+      onDragLeave={(e) => {
+        if (!globalJsonDropActive) return;
+        if (!isLikelyGlobalJsonDrag(e.dataTransfer)) return;
+        jsonDragDepthRef.current = Math.max(0, jsonDragDepthRef.current - 1);
+        if (jsonDragDepthRef.current === 0) {
+          setGlobalJsonDropActive(false);
+        }
+      }}
+      onDrop={(e) => {
+        jsonDragDepthRef.current = 0;
+        setGlobalJsonDropActive(false);
+        const files = Array.from(e.dataTransfer?.files || []);
+        const jsonFile = files.find((f) => isStudioJsonImportFile(f.name, f.type));
+        if (!jsonFile) return;
+        e.preventDefault();
+        e.stopPropagation();
+        void handleImportStudioJsonFile(jsonFile);
+      }}
+      className="min-h-screen flex flex-col bg-[#F6F7F9] dark:bg-[#080C16] text-[#0F172A] dark:text-slate-100 transition-colors"
+    >
       <CommandBar
         projectTitle={activeProject.title}
         onRenameProject={(nextTitle) => handleRenameProject(activeProject.id, nextTitle)}
@@ -787,6 +934,9 @@ export function LivingHyperframeStudio({
         <main className="flex-1 pb-12">
           <PageComposerView
             projects={projects}
+            composition={composition}
+            onCompositionChange={setComposition}
+            onEditActInStudio={handleEditActInStudio}
             onNotify={notify}
             driveUser={driveUser}
             driveToken={driveToken}
@@ -942,6 +1092,24 @@ export function LivingHyperframeStudio({
         }}
         onNotify={notify}
       />
+
+      {globalJsonDropActive && (
+        <div
+          aria-live="polite"
+          className="fixed inset-0 z-50 pointer-events-none bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-6"
+        >
+          <div className="max-w-md w-full rounded-xl border-2 border-dashed border-blue-400 bg-white dark:bg-[#0E1525] px-8 py-7 text-center shadow-2xl space-y-2">
+            <FileJson className="w-8 h-8 text-blue-600 dark:text-blue-400 mx-auto" />
+            <p className="font-display text-lg font-bold text-slate-900 dark:text-white">
+              Drop Project or Composition to Import
+            </p>
+            <p className="text-xs text-slate-600 dark:text-slate-400">
+              Supports <span className="font-mono">.hfproj.json</span> single scenes (opens in Guided Studio) and{' '}
+              <span className="font-mono">.hfcomp.json</span> multi-act builds (opens in Page Composer).
+            </p>
+          </div>
+        </div>
+      )}
 
       {toast && (
         <div

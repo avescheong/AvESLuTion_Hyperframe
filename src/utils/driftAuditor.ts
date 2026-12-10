@@ -231,11 +231,62 @@ export async function auditKeyframePairInBrowser(
   return computeDriftMetricsFromRgba(dataA, dataB, analysisW, analysisH, maskData);
 }
 
+export interface CropRect {
+  sx: number;
+  sy: number;
+  sw: number;
+  sh: number;
+}
+
+/**
+ * Pure cover-fit crop rectangle calculator with configurable normalized focal point [0..1].
+ * Ideal for adapting 16:9 desktop plates into 9:16 mobile plates without losing the subject.
+ */
+export function computeFocalCoverCropRect(
+  srcWidth: number,
+  srcHeight: number,
+  targetWidth: number,
+  targetHeight: number,
+  focalX = 0.5,
+  focalY = 0.5
+): CropRect {
+  const safeSrcW = Math.max(1, srcWidth);
+  const safeSrcH = Math.max(1, srcHeight);
+  const safeDstW = Math.max(1, targetWidth);
+  const safeDstH = Math.max(1, targetHeight);
+  const fx = Number.isFinite(focalX) ? Math.min(1, Math.max(0, focalX)) : 0.5;
+  const fy = Number.isFinite(focalY) ? Math.min(1, Math.max(0, focalY)) : 0.5;
+
+  const srcAspect = safeSrcW / safeSrcH;
+  const dstAspect = safeDstW / safeDstH;
+
+  if (srcAspect > dstAspect) {
+    const sw = safeSrcH * dstAspect;
+    const maxOffset = Math.max(0, safeSrcW - sw);
+    return {
+      sx: Math.round(maxOffset * fx * 100) / 100,
+      sy: 0,
+      sw: Math.round(sw * 100) / 100,
+      sh: safeSrcH,
+    };
+  }
+  const sh = safeSrcW / dstAspect;
+  const maxOffset = Math.max(0, safeSrcH - sh);
+  return {
+    sx: 0,
+    sy: Math.round(maxOffset * fy * 100) / 100,
+    sw: safeSrcW,
+    sh: Math.round(sh * 100) / 100,
+  };
+}
+
 export async function normalizeImageToWebp(
   source: File | Blob | string,
   targetWidth = 1280,
   targetHeight = 720,
-  quality = 0.86
+  quality = 0.86,
+  focalX = 0.5,
+  focalY = 0.5
 ): Promise<{ dataUrl: string; bytes: number; width: number; height: number }> {
   const objectUrl = typeof source === 'string' ? source : URL.createObjectURL(source);
   try {
@@ -248,20 +299,14 @@ export async function normalizeImageToWebp(
     ctx.imageSmoothingEnabled = true;
     ctx.imageSmoothingQuality = 'high';
 
-    // Cover-fit crop so aspect ratio stays 100% locked
-    const srcAspect = img.naturalWidth / Math.max(1, img.naturalHeight);
-    const dstAspect = targetWidth / targetHeight;
-    let sx = 0;
-    let sy = 0;
-    let sw = img.naturalWidth;
-    let sh = img.naturalHeight;
-    if (srcAspect > dstAspect) {
-      sw = img.naturalHeight * dstAspect;
-      sx = (img.naturalWidth - sw) * 0.5;
-    } else {
-      sh = img.naturalWidth / dstAspect;
-      sy = (img.naturalHeight - sh) * 0.5;
-    }
+    const { sx, sy, sw, sh } = computeFocalCoverCropRect(
+      img.naturalWidth,
+      img.naturalHeight,
+      targetWidth,
+      targetHeight,
+      focalX,
+      focalY
+    );
     ctx.drawImage(img, sx, sy, sw, sh, 0, 0, targetWidth, targetHeight);
 
     let dataUrl = canvas.toDataURL('image/webp', quality);

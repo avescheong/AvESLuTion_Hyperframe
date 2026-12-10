@@ -1,4 +1,5 @@
 import type { GuidedStepId, LivingProject } from '../types/livingHyperframe';
+import type { MultiActCompositionConfig } from './multiActExporter';
 import { sanitizeSlug } from './hyperframeMath';
 
 export const MAX_PROJECT_HISTORY = 25;
@@ -267,4 +268,83 @@ export function computeKeyboardScrubProgress(
       return null;
   }
 }
+
+/**
+ * Returns true when a dropped file is a Studio project (.hfproj.json),
+ * Multi-Act composition (.hfcomp.json), or generic JSON manifest, while
+ * strictly returning false for image drops so Step 3 & Step 4 dropzones stay intact.
+ */
+export function isStudioJsonImportFile(fileName: string, mimeType = ''): boolean {
+  const lowerName = fileName.trim().toLowerCase();
+  const lowerMime = mimeType.trim().toLowerCase();
+  if (lowerMime.startsWith('image/')) return false;
+  if (
+    lowerName.endsWith('.hfproj.json') ||
+    lowerName.endsWith('.hfcomp.json') ||
+    lowerName.endsWith('.json')
+  ) {
+    return true;
+  }
+  return lowerMime === 'application/json' || lowerMime === 'text/json';
+}
+
+/**
+ * Determines whether a Page Composer act slot's embedded project copy lags behind
+ * the live project stored in Guided Studio.
+ */
+export function isActOutOfSync(
+  actProject: LivingProject,
+  studioProject: LivingProject | undefined
+): boolean {
+  if (!studioProject) return false;
+  if ((studioProject.updatedAt || 0) > (actProject.updatedAt || 0)) {
+    return true;
+  }
+  if (
+    studioProject.title !== actProject.title ||
+    studioProject.scrollRunwayVh !== actProject.scrollRunwayVh ||
+    studioProject.stages.length !== actProject.stages.length
+  ) {
+    return true;
+  }
+  const studioImages = studioProject.stages.map((s) => s.imageSrc || '').join('|');
+  const actImages = actProject.stages.map((s) => s.imageSrc || '').join('|');
+  return studioImages !== actImages;
+}
+
+/**
+ * Returns slotIds in a composition whose matching Guided Studio project has newer changes.
+ */
+export function findSyncableActIds(
+  composition: MultiActCompositionConfig,
+  studioProjects: LivingProject[]
+): string[] {
+  const byId = new Map(studioProjects.map((p) => [p.id, p]));
+  return composition.acts
+    .filter((slot) => isActOutOfSync(slot.project, byId.get(slot.project.id)))
+    .map((slot) => slot.slotId);
+}
+
+/**
+ * Replaces a single act slot's project payload with a deep-cloned copy of the latest
+ * Guided Studio project while preserving the slot's id, navLabel, and seam bridge.
+ */
+export function syncActSlotWithProject(
+  composition: MultiActCompositionConfig,
+  slotId: string,
+  latestProject: LivingProject
+): MultiActCompositionConfig {
+  return {
+    ...composition,
+    acts: composition.acts.map((slot) =>
+      slot.slotId === slotId
+        ? {
+            ...slot,
+            project: cloneProjectSnapshot(latestProject),
+          }
+        : slot
+    ),
+  };
+}
+
 

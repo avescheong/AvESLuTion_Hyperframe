@@ -6,6 +6,8 @@ import {
   Check,
   CheckCheck,
   Copy,
+  Crop,
+  Eye,
   FolderUp,
   Grid2x2,
   Grid3x3,
@@ -41,6 +43,7 @@ import {
   reorderStageMedia,
   type WorkspaceUiMode,
 } from '../../utils/studioWorkspaceUtils';
+import { AlignmentCompareModal } from './AlignmentCompareModal';
 
 const SLOT_REORDER_MIME = 'application/x-hyperframe-slot';
 
@@ -74,6 +77,11 @@ export function Step4Keyframes({
   const [isBatchUploading, setIsBatchUploading] = useState(false);
   const [copiedRerollIdx, setCopiedRerollIdx] = useState<number | null>(null);
   const [copiedStagePromptIdx, setCopiedStagePromptIdx] = useState<number | null>(null);
+  const [compareSlotIdx, setCompareSlotIdx] = useState<number | null>(null);
+  const [showAutoAdaptPanel, setShowAutoAdaptPanel] = useState(false);
+  const [mobileFocalXPercent, setMobileFocalXPercent] = useState(50);
+  const [onlyFillEmptyMobile, setOnlyFillEmptyMobile] = useState(false);
+  const [isAutoAdaptingMobile, setIsAutoAdaptingMobile] = useState(false);
 
   const [viewAspect, setViewAspect] = useState<NativeAspectKey>('16:9');
   const showDriftMetrics = uiMode === 'advanced' || showAdvancedMath;
@@ -81,6 +89,8 @@ export function Step4Keyframes({
   useEffect(() => {
     setViewAspect('16:9');
     setFocusedSlot(0);
+    setCompareSlotIdx(null);
+    setShowAutoAdaptPanel(false);
   }, [project.id]);
 
   const dualSets = ensureDualAspectSets(project);
@@ -131,7 +141,109 @@ export function Step4Keyframes({
     if (nextAspect === activeAspect) return;
     setViewAspect(nextAspect);
     setFocusedSlot(0);
+    setCompareSlotIdx(null);
+    if (nextAspect === '9:16' && count9x16 === 0 && count16x9 > 0) {
+      setOnlyFillEmptyMobile(false);
+      setShowAutoAdaptPanel(true);
+    }
     onNotify(`Switched Step 4 Keyframe Set to native ${nextAspect}.`);
+  };
+
+  const handleAutoAdapt16x9To9x16 = async () => {
+    const sets = ensureDualAspectSets(project);
+    const source16 = sets['16:9'].stages;
+    const current9 = sets['9:16'].stages;
+    const loadedSourceCount = source16.filter((s) => Boolean(s.imageSrc)).length;
+    if (loadedSourceCount === 0) {
+      onNotify('Upload at least one 16:9 desktop keyframe first.');
+      return;
+    }
+
+    setIsAutoAdaptingMobile(true);
+    setIsAuditing(true);
+    try {
+      const focalX = Math.min(1, Math.max(0, mobileFocalXPercent / 100));
+      let adaptedCount = 0;
+      const next9Stages = await Promise.all(
+        current9.map(async (st, idx) => {
+          const srcStage = source16[idx];
+          if (!srcStage?.imageSrc) return st;
+          if (onlyFillEmptyMobile && st.imageSrc) return st;
+          const cropped = await normalizeImageToWebp(
+            srcStage.imageSrc,
+            720,
+            1280,
+            0.93,
+            focalX,
+            0.5
+          );
+          adaptedCount++;
+          return {
+            ...st,
+            imageSrc: cropped.dataUrl,
+            imageBytes: cropped.bytes,
+            imageWidth: cropped.width,
+            imageHeight: cropped.height,
+            driftOverride: false,
+          };
+        })
+      );
+
+      if (adaptedCount === 0) {
+        onNotify('All 9:16 mobile slots already contain images. Uncheck "Only fill empty slots" to replace them.');
+        return;
+      }
+
+      const anchor9 = next9Stages[0]?.imageSrc;
+      const audited9Stages = anchor9
+        ? await Promise.all(
+            next9Stages.map(async (st, idx) => {
+              if (idx === 0) {
+                return {
+                  ...st,
+                  drift: {
+                    mae: 0,
+                    edgeCorrelation: 1,
+                    status: 'locked' as const,
+                    auditedAt: Date.now(),
+                    source: 'computed' as const,
+                  },
+                };
+              }
+              if (!st.imageSrc) return st;
+              try {
+                const metrics = await auditKeyframePairInBrowser(anchor9, st.imageSrc, null);
+                return { ...st, drift: metrics };
+              } catch {
+                return st;
+              }
+            })
+          )
+        : next9Stages;
+
+      const nextAspectSets = {
+        ...sets,
+        '9:16': {
+          ...sets['9:16'],
+          stages: audited9Stages,
+        },
+      };
+      onUpdateProject({
+        aspectSets: nextAspectSets,
+      });
+      setViewAspect('9:16');
+      setShowAutoAdaptPanel(false);
+      onNotify(
+        `Generated ${adaptedCount} portrait 9:16 mobile plates (720×1280 WebP, focal X ${mobileFocalXPercent}%) and audited alignment.`
+      );
+    } catch (err) {
+      onNotify(
+        err instanceof Error ? err.message : 'Unable to auto-adapt 16:9 keyframes into 9:16 mobile crops.'
+      );
+    } finally {
+      setIsAuditing(false);
+      setIsAutoAdaptingMobile(false);
+    }
   };
 
   const auditStagesAgainstKf1 = useCallback(
@@ -513,57 +625,197 @@ export function Step4Keyframes({
         </div>
       </div>
 
-      {/* Native Dual-Aspect Set Switcher Bar */}
-      <section className="bg-white dark:bg-[#0E1525] border border-slate-200 dark:border-slate-800 rounded-xl p-3.5 flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="text-xs font-semibold text-slate-700 dark:text-slate-200">
-            Active Native Aspect Set:
-          </span>
-          <div
-            role="tablist"
-            aria-label="Native aspect keyframe sets"
-            className="inline-flex rounded-lg bg-slate-100 dark:bg-slate-900 p-0.5 border border-slate-200 dark:border-slate-800"
-          >
-            <button
-              type="button"
-              role="tab"
-              aria-selected={activeAspect === '16:9'}
-              onClick={() => handleSwitchAspectSet('16:9')}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-semibold transition-colors ${
-                activeAspect === '16:9'
-                  ? 'bg-slate-900 dark:bg-blue-600 text-white'
-                  : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
-              }`}
+      {/* Native Dual-Aspect Set Switcher Bar + 1-Click 16:9 -> 9:16 Mobile Auto-Adapt */}
+      <section className="bg-white dark:bg-[#0E1525] border border-slate-200 dark:border-slate-800 rounded-xl p-3.5 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-xs font-semibold text-slate-700 dark:text-slate-200">
+              Active Native Aspect Set:
+            </span>
+            <div
+              role="tablist"
+              aria-label="Native aspect keyframe sets"
+              className="inline-flex rounded-lg bg-slate-100 dark:bg-slate-900 p-0.5 border border-slate-200 dark:border-slate-800"
             >
-              <Monitor className="w-3.5 h-3.5" />
-              <span>16:9 Desktop</span>
-              <span className="font-mono text-[10px] opacity-80 tabular-nums">
-                ({count16x9}/{dualSets['16:9'].stages.length})
-              </span>
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={activeAspect === '9:16'}
-              onClick={() => handleSwitchAspectSet('9:16')}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-semibold transition-colors ${
-                activeAspect === '9:16'
-                  ? 'bg-slate-900 dark:bg-blue-600 text-white'
-                  : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
-              }`}
-            >
-              <Smartphone className="w-3.5 h-3.5" />
-              <span>9:16 Mobile</span>
-              <span className="font-mono text-[10px] opacity-80 tabular-nums">
-                ({count9x16}/{dualSets['9:16'].stages.length})
-              </span>
-            </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeAspect === '16:9'}
+                onClick={() => handleSwitchAspectSet('16:9')}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-semibold transition-colors whitespace-nowrap ${
+                  activeAspect === '16:9'
+                    ? 'bg-slate-900 dark:bg-blue-600 text-white'
+                    : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                }`}
+              >
+                <Monitor className="w-3.5 h-3.5" />
+                <span>16:9 Desktop</span>
+                <span className="font-mono text-[10px] opacity-80 tabular-nums">
+                  ({count16x9}/{dualSets['16:9'].stages.length})
+                </span>
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeAspect === '9:16'}
+                onClick={() => handleSwitchAspectSet('9:16')}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-semibold transition-colors whitespace-nowrap ${
+                  activeAspect === '9:16'
+                    ? 'bg-slate-900 dark:bg-blue-600 text-white'
+                    : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                }`}
+              >
+                <Smartphone className="w-3.5 h-3.5" />
+                <span>9:16 Mobile</span>
+                <span className="font-mono text-[10px] opacity-80 tabular-nums">
+                  ({count9x16}/{dualSets['9:16'].stages.length})
+                </span>
+              </button>
+            </div>
+
+            {count16x9 > 0 && (
+              <button
+                type="button"
+                onClick={() => {
+                  setOnlyFillEmptyMobile(count9x16 > 0 && count9x16 < dualSets['9:16'].stages.length);
+                  setShowAutoAdaptPanel((v) => !v);
+                }}
+                aria-expanded={showAutoAdaptPanel}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-semibold whitespace-nowrap transition-colors ${
+                  showAutoAdaptPanel
+                    ? 'border-blue-500 bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-300'
+                    : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800'
+                }`}
+              >
+                <Crop className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
+                <span>Auto-Adapt 16:9 → 9:16</span>
+              </button>
+            )}
+          </div>
+
+          <div className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
+            Target: {targetDims.w}×{targetDims.h} WebP (q=0.93) · Chain:{' '}
+            {progressionMode === 'lighting-only' ? 'KF1 → KF(n)' : 'Sequential KF(n-1) → KF(n)'}
           </div>
         </div>
-        <div className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
-          Target: {targetDims.w}×{targetDims.h} WebP (q=0.93) · Chain:{' '}
-          {progressionMode === 'lighting-only' ? 'KF1 → KF(n)' : 'Sequential KF(n-1) → KF(n)'}
-        </div>
+
+        {showAutoAdaptPanel && count16x9 > 0 && (
+          <div className="pt-3 border-t border-slate-200 dark:border-slate-800 grid grid-cols-1 md:grid-cols-12 gap-4 items-center">
+            <div className="md:col-span-5">
+              <div className="relative aspect-video rounded-lg overflow-hidden border border-slate-200 dark:border-slate-700 bg-slate-950">
+                {dualSets['16:9'].stages[0]?.imageSrc ? (
+                  <>
+                    <img
+                      src={dualSets['16:9'].stages[0].imageSrc}
+                      alt="16:9 KF1 focal crop preview"
+                      className="w-full h-full object-cover opacity-65"
+                    />
+                    {/* Live 9:16 vertical crop window (width = (9/16) / (16/9) = 31.64% of 16:9 frame) */}
+                    <div
+                      className="absolute top-0 bottom-0 border-2 border-cyan-400 bg-cyan-400/15 shadow-[0_0_0_9999px_rgba(2,6,23,0.45)] pointer-events-none transition-[left] duration-75"
+                      style={{
+                        width: '31.64%',
+                        left: `${((100 - 31.64) * mobileFocalXPercent) / 100}%`,
+                      }}
+                    >
+                      <span className="absolute top-1.5 left-1/2 -translate-x-1/2 px-1.5 py-0.5 rounded bg-slate-950/85 text-[9px] font-mono font-semibold text-cyan-300 whitespace-nowrap">
+                        9:16 Crop
+                      </span>
+                    </div>
+                  </>
+                ) : (
+                  <div className="w-full h-full flex items-center justify-center text-xs text-slate-400">
+                    Load 16:9 KF1 to preview mobile crop frame
+                  </div>
+                )}
+              </div>
+            </div>
+
+            <div className="md:col-span-7 space-y-3">
+              <div>
+                <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                  1-Click Portrait Mobile Plates from 16:9 Desktop Frames
+                </h3>
+                <p className="text-xs text-slate-600 dark:text-slate-400 mt-0.5">
+                  Automatically crops all {count16x9} loaded 16:9 keyframes into native 720×1280 portrait WebP plates and runs alignment checks against 9:16 KF1.
+                </p>
+              </div>
+
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between text-xs">
+                  <label
+                    htmlFor="mobile-focal-x"
+                    className="font-medium text-slate-700 dark:text-slate-200"
+                  >
+                    Horizontal Focal Point (keeps subject centered on phones)
+                  </label>
+                  <span className="font-mono text-slate-600 dark:text-slate-300 tabular-nums">
+                    {mobileFocalXPercent}%
+                  </span>
+                </div>
+                <input
+                  id="mobile-focal-x"
+                  type="range"
+                  min={0}
+                  max={100}
+                  value={mobileFocalXPercent}
+                  onChange={(e) => setMobileFocalXPercent(Number(e.target.value))}
+                  className="w-full accent-blue-600"
+                />
+                <div className="flex justify-between text-[10px] font-mono text-slate-400">
+                  <span>0% Left</span>
+                  <span>50% Center</span>
+                  <span>100% Right</span>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+                {count9x16 > 0 ? (
+                  <label className="inline-flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={onlyFillEmptyMobile}
+                      onChange={(e) => setOnlyFillEmptyMobile(e.target.checked)}
+                      className="h-4 w-4 rounded border-slate-300 text-blue-600"
+                    />
+                    <span>Only fill empty 9:16 slots (keep {count9x16} existing)</span>
+                  </label>
+                ) : (
+                  <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                    You can still replace any 9:16 slot individually later.
+                  </span>
+                )}
+
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setShowAutoAdaptPanel(false)}
+                    className="px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 text-xs font-medium whitespace-nowrap"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    disabled={isAutoAdaptingMobile}
+                    onClick={() => void handleAutoAdapt16x9To9x16()}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white text-xs font-semibold whitespace-nowrap"
+                  >
+                    {isAutoAdaptingMobile ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <Smartphone className="w-3.5 h-3.5" />
+                    )}
+                    <span>
+                      {isAutoAdaptingMobile
+                        ? 'Generating 9:16 Plates...'
+                        : 'Generate 9:16 Mobile Crops'}
+                    </span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
       </section>
 
       {/* Mandatory KF1 Visual Gate + Batch Ingest & Grid Auto-Slicer */}
@@ -1078,6 +1330,20 @@ export function Step4Keyframes({
                       </div>
                     ) : null)}
 
+                  {idx > 0 && stage.imageSrc && kf1?.imageSrc && !isLockedOut && (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setCompareSlotIdx(idx);
+                      }}
+                      className="w-full inline-flex items-center justify-center gap-1.5 py-1.5 px-2.5 rounded-lg border border-blue-200 dark:border-blue-800/80 bg-blue-50/70 dark:bg-blue-950/35 text-blue-700 dark:text-blue-300 hover:bg-blue-100/80 dark:hover:bg-blue-900/50 text-[11px] font-semibold"
+                    >
+                      <Eye className="w-3.5 h-3.5" />
+                      <span>Compare vs KF1 (Blink / Onion)</span>
+                    </button>
+                  )}
+
                   {isWarning && (
                     <div className="grid grid-cols-2 gap-1.5 pt-0.5">
                       <button
@@ -1137,6 +1403,19 @@ export function Step4Keyframes({
           })}
         </div>
       </section>
+
+      <AlignmentCompareModal
+        open={compareSlotIdx !== null}
+        aspect={activeAspect}
+        kf1={kf1}
+        targetStage={compareSlotIdx !== null ? activeStages[compareSlotIdx] : undefined}
+        targetIndex={compareSlotIdx ?? 1}
+        showDriftMetrics={showDriftMetrics}
+        onClose={() => setCompareSlotIdx(null)}
+        onApproveShift={handleApproveStageShift}
+        onCopyReroll={handleCopyReroll}
+        copiedReroll={compareSlotIdx !== null && copiedRerollIdx === compareSlotIdx}
+      />
     </div>
   );
 }
